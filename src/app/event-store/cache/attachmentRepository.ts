@@ -416,22 +416,16 @@ export const prefetchEventAttachments = async (
   }
 };
 
-export class DownloadedLongTextReadError extends Error {}
-
-/** Read an already-downloaded body for this exact event revision without a network fallback. */
+/** Read this exact downloaded revision without a network fallback. */
 export const readDownloadedLongText = async (
   sessionId: string,
   source: LongTextSource,
-  durable = false
+  onReadFailure?: () => never
 ) => {
   const { owner, mxcUri } = source;
   if (!owner) return undefined;
   const raw = await loadCachedAttachmentWithReferences(sessionId, mxcUri).catch(
-    (error: unknown) => {
-      if (durable)
-        throw new DownloadedLongTextReadError('Downloaded long-text read failed', { cause: error });
-      return undefined;
-    }
+    onReadFailure ?? (() => undefined)
   );
   if (!raw || raw.byteLength > ESSENTIAL_BODY_MAX_BYTES || !hasCachedReference(raw, owner))
     return undefined;

@@ -50,10 +50,7 @@ import type { ThreadSummaryInfo } from '../matrix/protocol/threadSummary';
 import { recallRoomVisible, recallThreadRootId } from './recallSources';
 import { recallPut } from './recallText';
 import { addTo, createRecallProjection, editTarget, projectRecallBatch } from './recallProjection';
-import {
-  DownloadedLongTextReadError,
-  readDownloadedLongText,
-} from '../event-store/cache/attachmentRepository';
+import { readDownloadedLongText } from '../event-store/cache/attachmentRepository';
 import { createRecallRoomSources } from './recallRoomSources';
 import { createRecallWorker } from './recallWorkerClient';
 import type { RecallPut, RecallQuery } from './recallIndex';
@@ -143,6 +140,10 @@ export type RecallCoverage = {
 const PAGE = 200;
 export const DISK_PAGE = 24;
 const DISK_RETRY_MS = 15000;
+const SIDECAR_READ_FAILED = new Error('Downloaded sidecar read failed');
+const deferSidecarRead = () => {
+  throw SIDECAR_READ_FAILED;
+};
 const sameEntry = (row: RecallEntry, other?: RecallEntry) =>
   row.stamp === other?.stamp &&
   row.timestamp === other.timestamp &&
@@ -711,14 +712,19 @@ export function startRecallHistory(
       mx,
       load,
       projectionCurrent,
-      (source) => readDownloadedLongText(sessionId, source, !!durable),
+      (source) =>
+        readDownloadedLongText(
+          sessionId,
+          source,
+          committed || pressure ? deferSidecarRead : undefined
+        ),
       bundledEdits,
       loadRelations,
       committed,
       winnersFor
     ).catch((error: unknown) => {
-      if (!(error instanceof DownloadedLongTextReadError)) throw error;
-      // Leave the source cursor and any dirty rows unacknowledged for the scheduler.
+      if (error !== SIDECAR_READ_FAILED) throw error;
+      // Retry before advancing any source, dirty, or sparse restoration checkpoint.
       if (projectionCurrent()) scan.retryAt = Date.now() + DISK_RETRY_MS;
     });
     if (!batch) return false;

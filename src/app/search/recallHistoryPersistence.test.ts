@@ -3434,6 +3434,28 @@ it('projects unfinished source and dirty pages in RAM without advancing durable 
   }
 });
 
+const abortNextCachedAttachmentRead = (mxcUri: string) => {
+  const get = IDBObjectStore.prototype.get;
+  let aborted = false;
+  const read = vi.spyOn(IDBObjectStore.prototype, 'get').mockImplementation(function (
+    this: IDBObjectStore,
+    key: IDBValidKey | IDBKeyRange
+  ) {
+    const request = get.call(this, key);
+    if (
+      !aborted &&
+      this.name === ATTACHMENTS_STORE &&
+      this.transaction.mode === 'readonly' &&
+      key === mxcUri
+    ) {
+      aborted = true;
+      queueMicrotask(() => this.transaction.abort());
+    }
+    return request;
+  });
+  return { aborted: () => aborted, restore: () => read.mockRestore() };
+};
+
 it.each([
   'late download',
   'interrupted first scan',
@@ -3490,29 +3512,12 @@ it.each([
   const reader = vi.spyOn(attachments, 'readDownloadedLongText');
   if (scenario === 'interrupted first scan' || scenario === 'interrupted dirty replay') {
     const disk = (await store.openRecallKeywordHistory(session))!;
-    const get = IDBObjectStore.prototype.get;
-    let aborted = false;
-    const failRead = vi.spyOn(IDBObjectStore.prototype, 'get').mockImplementation(function (
-      this: IDBObjectStore,
-      key: IDBValidKey | IDBKeyRange
-    ) {
-      const request = get.call(this, key);
-      if (
-        !aborted &&
-        this.name === ATTACHMENTS_STORE &&
-        this.transaction.mode === 'readonly' &&
-        key === mxcUri
-      ) {
-        aborted = true;
-        queueMicrotask(() => this.transaction.abort());
-      }
-      return request;
-    });
+    const failure = abortNextCachedAttachmentRead(mxcUri);
     vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
     const interrupted = start(fakeClient([quiet]).mx, session);
     try {
       await vi.waitFor(() => {
-        expect(aborted).toBe(true);
+        expect(failure.aborted()).toBe(true);
         expect(interrupted.coverage().warming).toBe(false);
       });
       const [state, dirty] = await disk.roomWork(quiet, DISK_PAGE);
@@ -3529,7 +3534,7 @@ it.each([
       }
     } finally {
       interrupted.stop();
-      failRead.mockRestore();
+      failure.restore();
       vi.useRealTimers();
     }
     reader.mockClear();
@@ -3645,15 +3650,28 @@ it('recovers downloaded encrypted sidecars in plaintext rooms', async () => {
   const replay = vi.spyOn(store.RecallKeywordHistoryAccess.prototype, 'sourcePage');
   const reader = vi.spyOn(attachments, 'readDownloadedLongText');
   const changed = vi.fn();
+  const failure = abortNextCachedAttachmentRead(file.url);
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
   const reopened = start(fakeClient([quiet], false, baseUrl).mx, session, changed);
   let bounded: ReturnType<typeof start> | undefined;
   try {
-    await settled(reopened);
+    try {
+      await vi.waitFor(() => {
+        expect(failure.aborted()).toBe(true);
+        expect(reopened.coverage().warming).toBe(false);
+      });
+      expect(reader).toHaveBeenCalledOnce();
+      await vi.advanceTimersByTimeAsync(15_000);
+      await settled(reopened);
+    } finally {
+      failure.restore();
+      vi.useRealTimers();
+    }
     const ranks = await searchRanks(reopened, query, false);
     expect(ranks).toMatchObject([{ key }]);
     expect(ranks![0]!.start).toBeGreaterThan(1400);
     expect(replay).not.toHaveBeenCalled();
-    expect(reader).toHaveBeenCalledOnce();
+    expect(reader).toHaveBeenCalledTimes(2);
     const entry = (await reopened.resolve([key])).get(key)!;
     expect(entry).toMatchObject({ encrypted: true, text: body });
     expect([...reopened.entries.keys()]).toEqual([key]);
@@ -3678,7 +3696,7 @@ it('recovers downloaded encrypted sidecars in plaintext rooms', async () => {
     };
     await saveUnrelated('$new');
     expect(await searchRanks(reopened, query, false)).toMatchObject([{ key }]);
-    expect(reader).toHaveBeenCalledOnce();
+    expect(reader).toHaveBeenCalledTimes(2);
 
     // Opening the room loads its unchanged title into memory without a history write.
     await ensureThreadSummaryStateLoaded(session, quiet);
