@@ -14,6 +14,7 @@ import {
   isCacheStoreWriteLeaseCurrent,
   maybeScheduleEvictionCheck,
 } from './db';
+import { loadCachedAttachmentWithReferences } from './db/cacheStoreAttachments';
 import { loadCachedScaledPicture, putCachedScaledPicture } from './db/cacheStoreScaledPictures';
 
 import {
@@ -415,13 +416,25 @@ export const prefetchEventAttachments = async (
   }
 };
 
+export class DownloadedLongTextReadError extends Error {}
+
 /** Read an already-downloaded body for this exact event revision without a network fallback. */
-export const readDownloadedLongText = async (sessionId: string, source: LongTextSource) => {
+export const readDownloadedLongText = async (
+  sessionId: string,
+  source: LongTextSource,
+  durable = false
+) => {
   const { owner, mxcUri } = source;
-  if (!owner || !hasCachedReference(await getCachedAttachmentMetadata(sessionId, mxcUri), owner))
+  if (!owner) return undefined;
+  const raw = await loadCachedAttachmentWithReferences(sessionId, mxcUri).catch(
+    (error: unknown) => {
+      if (durable)
+        throw new DownloadedLongTextReadError('Downloaded long-text read failed', { cause: error });
+      return undefined;
+    }
+  );
+  if (!raw || raw.byteLength > ESSENTIAL_BODY_MAX_BYTES || !hasCachedReference(raw, owner))
     return undefined;
-  const raw = await loadCachedAttachment(sessionId, mxcUri);
-  if (!raw || raw.byteLength > ESSENTIAL_BODY_MAX_BYTES) return undefined;
   try {
     return readLongTextSidecarContent(await (await toConsumerBlob(raw, source)).text());
   } catch {

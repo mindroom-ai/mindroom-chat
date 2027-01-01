@@ -50,7 +50,10 @@ import type { ThreadSummaryInfo } from '../matrix/protocol/threadSummary';
 import { recallRoomVisible, recallThreadRootId } from './recallSources';
 import { recallPut } from './recallText';
 import { addTo, createRecallProjection, editTarget, projectRecallBatch } from './recallProjection';
-import { readDownloadedLongText } from '../event-store/cache/attachmentRepository';
+import {
+  DownloadedLongTextReadError,
+  readDownloadedLongText,
+} from '../event-store/cache/attachmentRepository';
 import { createRecallRoomSources } from './recallRoomSources';
 import { createRecallWorker } from './recallWorkerClient';
 import type { RecallPut, RecallQuery } from './recallIndex';
@@ -698,7 +701,7 @@ export function startRecallHistory(
       });
     const initial = await load(ids);
     if (!projectionCurrent()) return false;
-    const { dirty, candidates } = await projectRecallBatch(
+    const batch = await projectRecallBatch(
       committed ? createRecallProjection() : scan.projection,
       scan.room,
       ids,
@@ -708,12 +711,18 @@ export function startRecallHistory(
       mx,
       load,
       projectionCurrent,
-      (source) => readDownloadedLongText(sessionId, source),
+      (source) => readDownloadedLongText(sessionId, source, !!durable),
       bundledEdits,
       loadRelations,
       committed,
       winnersFor
-    );
+    ).catch((error: unknown) => {
+      if (!(error instanceof DownloadedLongTextReadError)) throw error;
+      // Leave the source cursor and any dirty rows unacknowledged for the scheduler.
+      if (projectionCurrent()) scan.retryAt = Date.now() + DISK_RETRY_MS;
+    });
+    if (!batch) return false;
+    const { dirty, candidates } = batch;
     const requeue = () => {
       if (!durable && !pressure && roomCurrent(scan)) dirty.forEach((id) => scan.pending.add(id));
       return false;

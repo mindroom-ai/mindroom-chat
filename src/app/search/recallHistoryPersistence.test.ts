@@ -51,6 +51,7 @@ import {
 import { keepThreadTitles } from '../threads/summary/threadTitleWatch';
 import { deleteRoomEventsFromCache } from '../event-store/cache/db/cacheStoreDeletes';
 import {
+  ATTACHMENTS_STORE,
   EMBEDDED_EVENTS_STORE,
   EMBED_OWNER_META,
   EVENTS_BY_ROOM_EVENT_INDEX,
@@ -3433,8 +3434,13 @@ it('projects unfinished source and dirty pages in RAM without advancing durable 
   }
 });
 
-it('repairs a downloaded long-text body once and retains its late passage offset offline', async () => {
-  const session = 'persistent-downloaded-body';
+it.each([
+  'late download',
+  'interrupted first scan',
+  'interrupted dirty replay',
+  'malformed body',
+] as const)('settles downloaded long-text coverage after %s', async (scenario) => {
+  const session = `persistent-downloaded-body-${scenario}`;
   const mxcUri = 'mxc://example.test/long-text';
   const preview = {
     ...raw(quiet, '$long', 'download preview'),
@@ -3457,34 +3463,85 @@ it('repairs a downloaded long-text body once and retains its late passage offset
     undefined,
     owners
   );
-  const initial = start(fakeClient([quiet]).mx, session);
-  try {
-    await settled(initial);
-    expect(initial.coverage().passages).toBe(0);
-  } finally {
-    initial.stop();
+  if (scenario !== 'interrupted first scan') {
+    const initial = start(fakeClient([quiet]).mx, session);
+    try {
+      await settled(initial);
+      expect(initial.coverage().passages).toBe(0);
+    } finally {
+      initial.stop();
+    }
   }
   const body = `${'ordinary prose. '.repeat(150)}recovered harbor`;
+  const malformed = scenario === 'malformed body';
   expect(
     await putCachedAttachment(
       session,
       {
         mxcUri,
         mimeType: 'application/json',
-        bytes: new TextEncoder().encode(JSON.stringify({ msgtype: 'm.text', body })).buffer,
+        bytes: new TextEncoder().encode(
+          malformed ? '{ invalid' : JSON.stringify({ msgtype: 'm.text', body })
+        ).buffer,
       },
       { ...owner, essential: true }
     )
   ).toBe('committed');
   const reader = vi.spyOn(attachments, 'readDownloadedLongText');
+  if (scenario === 'interrupted first scan' || scenario === 'interrupted dirty replay') {
+    const disk = (await store.openRecallKeywordHistory(session))!;
+    const get = IDBObjectStore.prototype.get;
+    let aborted = false;
+    const failRead = vi.spyOn(IDBObjectStore.prototype, 'get').mockImplementation(function (
+      this: IDBObjectStore,
+      key: IDBValidKey | IDBKeyRange
+    ) {
+      const request = get.call(this, key);
+      if (
+        !aborted &&
+        this.name === ATTACHMENTS_STORE &&
+        this.transaction.mode === 'readonly' &&
+        key === mxcUri
+      ) {
+        aborted = true;
+        queueMicrotask(() => this.transaction.abort());
+      }
+      return request;
+    });
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    const interrupted = start(fakeClient([quiet]).mx, session);
+    try {
+      await vi.waitFor(() => {
+        expect(aborted).toBe(true);
+        expect(interrupted.coverage().warming).toBe(false);
+      });
+      const [state, dirty] = await disk.roomWork(quiet, DISK_PAGE);
+      if (scenario === 'interrupted first scan') {
+        expect(state?.cursor).toBeUndefined();
+      } else {
+        expect(state?.cursor).toBeNull();
+        expect(dirty.map(({ id }) => id)).toEqual([preview.event_id]);
+        await vi.advanceTimersByTimeAsync(15_000);
+        await settled(interrupted);
+        expect(
+          await searchRanks(interrupted, parseRecallQuery('"recovered harbor"'), false)
+        ).toHaveLength(1);
+      }
+    } finally {
+      interrupted.stop();
+      failRead.mockRestore();
+      vi.useRealTimers();
+    }
+    reader.mockClear();
+  }
   const repaired = start(fakeClient([quiet]).mx, session);
   let ranks: Awaited<ReturnType<typeof searchRanks>>;
   try {
     await settled(repaired);
     ranks = await searchRanks(repaired, parseRecallQuery('"recovered harbor"'), false);
-    expect(ranks).toHaveLength(1);
-    expect(ranks![0]!.start).toBeGreaterThan(1400);
-    expect(reader).toHaveBeenCalledOnce();
+    expect(ranks).toHaveLength(malformed ? 0 : 1);
+    if (!malformed) expect(ranks![0]!.start).toBeGreaterThan(1400);
+    expect(reader).toHaveBeenCalledTimes(scenario === 'interrupted dirty replay' ? 0 : 1);
   } finally {
     repaired.stop();
   }

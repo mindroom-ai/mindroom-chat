@@ -290,33 +290,34 @@ export const putCachedAttachment = async (
   }
 };
 
+/** Read bytes and references from one snapshot; only a successful miss returns undefined. */
+export const loadCachedAttachmentWithReferences = async (sessionId: string, mxcUri: string) => {
+  if (isAttachmentAccountingKey(mxcUri)) return undefined;
+  const db = await openCacheStore(sessionId);
+  if (!db) throw new Error('Attachment cache unavailable');
+  const transaction = db.transaction([ATTACHMENTS_STORE, ATTACHMENT_REFERENCES_STORE], 'readonly');
+  const attachment = transaction.objectStore(ATTACHMENTS_STORE).get(mxcUri);
+  const references = transaction
+    .objectStore(ATTACHMENT_REFERENCES_STORE)
+    .index(ATTACHMENT_REFERENCES_BY_ATTACHMENT_INDEX)
+    .getAll(mxcUri);
+  const [record, refs] = await Promise.all([
+    requestResult(attachment) as Promise<CachedAttachmentRecord | undefined>,
+    requestResult(references) as Promise<CachedAttachmentReferenceRecord[]>,
+    transactionComplete(transaction),
+  ]);
+  return record && { ...record, references: refs };
+};
+
 export const getCachedAttachmentMetadata = async (
   sessionId: string,
   mxcUri: string
 ): Promise<CachedAttachmentMetadata | undefined> => {
-  if (isAttachmentAccountingKey(mxcUri)) return undefined;
   try {
-    const db = await openCacheStore(sessionId);
-    if (!db) return undefined;
-    const transaction = db.transaction(
-      [ATTACHMENTS_STORE, ATTACHMENT_REFERENCES_STORE],
-      'readonly'
-    );
-    const attachmentRequest = transaction.objectStore(ATTACHMENTS_STORE).get(mxcUri);
-    const referenceRequest = transaction
-      .objectStore(ATTACHMENT_REFERENCES_STORE)
-      .index(ATTACHMENT_REFERENCES_BY_ATTACHMENT_INDEX)
-      .getAll(mxcUri);
-    const [record, references] = await Promise.all([
-      requestResult(attachmentRequest),
-      requestResult(referenceRequest),
-    ]);
-    if (!record) return undefined;
-    const { bytes: _bytes, ...metadata } = record as CachedAttachmentRecord;
-    return {
-      ...metadata,
-      references: references as CachedAttachmentReferenceRecord[],
-    };
+    const raw = await loadCachedAttachmentWithReferences(sessionId, mxcUri);
+    if (!raw) return undefined;
+    const { bytes: _bytes, ...metadata } = raw;
+    return metadata;
   } catch {
     return undefined;
   }
