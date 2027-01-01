@@ -36,6 +36,7 @@ import {
 } from '../event-store/threads/loadedThreadSilentRuns';
 import { setKnownMindroomAgents } from '../matrix/protocol/agentTrustStore';
 import * as eventRepository from '../event-store/cache/eventRepository';
+import * as attachmentRepository from '../event-store/cache/attachmentRepository';
 import { getRenderableEvents, isRenderableEvent } from '../event-store/timeline/roomTimelineEvents';
 import {
   getInitialTimeline,
@@ -60,6 +61,8 @@ import {
 } from '../matrix/protocol/silentScheduleRun';
 import { trustAgentsOfViewer } from '../matrix/protocol/untrustedContent';
 import { RoomProvider } from '../matrix/hooks/useRoom';
+import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
+import { EXTERNAL_TRIGGER_KIND_KEY, SOURCE_KIND_KEY } from '../matrix/protocol/triggerWake';
 import { settingsAtom } from '../preferences/settings';
 import { readMessageNotice } from '../notifications/messageNotificationRules';
 import { getRoomActivityTimestamp } from '../sidebar/room-nav/roomActivity';
@@ -1430,6 +1433,117 @@ describe('silent scheduled audits', () => {
           '$audit-3',
         ]);
       }
+    }
+  );
+
+  it('opens a cold webhook wake from its Checked row and keeps the inline edit after hydration', async () => {
+    const { mx, room } = fixture();
+    vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: [] });
+    const response = defer<string>();
+    const hydrate = vi
+      .spyOn(attachmentRepository, 'hydrateCachedLongText')
+      .mockImplementation((client, source) =>
+        hydrateLongTextSource(source, () => response.promise, client)
+      );
+    const metadata = {
+      [SOURCE_KIND_KEY]: 'external_trigger',
+      [EXTERNAL_TRIGGER_KIND_KEY]: 'webhook.sample',
+    };
+    const target = event(
+      '$webhook-wake',
+      1,
+      'm.room.message',
+      withLongTextSidecarMetadata(
+        {
+          msgtype: 'm.file',
+          url: 'mxc://example.org/webhook-prompt',
+          body: 'Preview prompt',
+          ...metadata,
+        },
+        80_000
+      )
+    );
+    const audit = run('$webhook-audit', 2, { trigger_event_id: target.getId() }, reference());
+    room.getUnfilteredTimelineSet().addLiveEvent(audit, { addToState: false });
+    const rows = [event(ROOT, 0), target];
+    function CheckedRow() {
+      const runs = useThreadSilentRuns(room, ROOT);
+      const projected = projectThreadSilentRuns(rows, runs, ROOT, undefined, new Set(), room);
+      const fold = projected.view.breaks.get('$webhook-audit')?.audit;
+      return (
+        <>
+          {projected.rows.includes(target) && <span>Standalone webhook row</span>}
+          {fold && <SilentRunBreak runs={fold.runs} />}
+        </>
+      );
+    }
+    try {
+      render(
+        <MatrixClientProvider value={mx}>
+          <RoomProvider value={room}>
+            <CheckedRow />
+          </RoomProvider>
+        </MatrixClientProvider>
+      );
+      const checked = await screen.findByRole('button', { name: /Checked/ });
+      expect(screen.queryByText('Standalone webhook row')).toBeNull();
+      expect(hydrate).not.toHaveBeenCalled();
+      fireEvent.click(checked);
+      expect(hydrate).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole('button', { name: /Webhook/ }));
+      expect(screen.getByText('Preview prompt')).toBeTruthy();
+      expect(hydrate).toHaveBeenCalledTimes(1);
+      await act(async () => {
+        response.resolve(JSON.stringify({ msgtype: 'm.text', body: 'Full webhook prompt' }));
+      });
+      expect(screen.getByText('Full webhook prompt')).toBeTruthy();
+      act(() => {
+        target.makeReplaced(
+          event('$webhook-edit', 3, 'm.room.message', {
+            'm.relates_to': { rel_type: RelationType.Replace, event_id: target.getId() },
+            'm.new_content': { msgtype: 'm.text', body: 'Edited webhook prompt', ...metadata },
+          })
+        );
+        mx.emit(MatrixEventEvent.Replaced, target);
+      });
+      expect(screen.getByText('Edited webhook prompt')).toBeTruthy();
+      expect(screen.queryByText('Full webhook prompt')).toBeNull();
+      expect(hydrate).toHaveBeenCalledTimes(1);
+    } finally {
+      hydrate.mockRestore();
+    }
+  });
+
+  it.each(['github_pr.update', undefined])(
+    'keeps a cold wake separate when its wrapper kind is %s',
+    (kind) => {
+      const { room } = fixture();
+      const target = event(
+        '$cold-wake',
+        1,
+        'm.room.message',
+        withLongTextSidecarMetadata(
+          {
+            msgtype: 'm.file',
+            url: 'mxc://example.org/cold-wake',
+            body: 'Preview only.\n<untrusted_event_data>\n{"kind":"webhook.sample","data":{"repo":"example/app","number":1,"items":[{"type":"comment"}]}}\n</untrusted_event_data>',
+            [SOURCE_KIND_KEY]: 'external_trigger',
+            [EXTERNAL_TRIGGER_KIND_KEY]: kind,
+          },
+          80_000
+        )
+      );
+      const audit = run('$cold-audit', 2, { trigger_event_id: target.getId() }, reference());
+      const projected = projectThreadSilentRuns(
+        [event(ROOT, 0), target],
+        [audit],
+        ROOT,
+        undefined,
+        new Set(),
+        room
+      );
+      expect(projected.rows).toContain(target);
+      expect(projected.foldedRows.has(target.getId()!)).toBe(false);
     }
   );
 

@@ -23,6 +23,7 @@ import { subscribeLongTextHydration } from '../matrix/protocol/longText';
 import { getEditedEvent, getLatestMessageContent, getPendingEdits } from '../matrix/room';
 import { isEventOrderedAfter } from '../matrix/editEvent';
 import {
+  EXTERNAL_TRIGGER_KIND_KEY,
   getCachedTriggerWakeContent,
   isNonRoutinePrWake,
   readTriggerWake,
@@ -447,11 +448,15 @@ export const projectThreadSilentRuns = (
       const edit = getEditedEvent(id, trigger, timelineSet);
       const latest = getLatestMessageContent(trigger, edit);
       const content = getCachedTriggerWakeContent(latest, room.client);
-      const info = content && readCachedWake(content);
+      const info = readCachedWake(content ?? latest);
+      const kind = latest[EXTERNAL_TRIGGER_KIND_KEY];
+      // A cold preview needs a declared external kind; a PR still needs complete routine data.
       if (
         !edit?.status &&
         info &&
         !isNonRoutinePrWake(info) &&
+        (content ||
+          (info.sourceKind === 'external' && typeof kind === 'string' && kind.trim() !== '')) &&
         !getPendingEdits(id, trigger, timelineSet).some(
           (pending) => !edit || isEventOrderedAfter(pending, edit)
         )

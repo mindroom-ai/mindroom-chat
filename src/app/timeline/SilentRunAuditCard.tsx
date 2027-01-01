@@ -5,13 +5,18 @@ import { useAppLanguageCode } from '../i18n/useAppLanguageCode';
 import { formatWorkDuration, timeHourMinute, today, yesterday } from '../lib/time';
 import { localDigits } from '../lib/localDigits';
 import { getMxIdLocalPart } from '../matrix/matrix';
+import { useRoomOptionally } from '../matrix/hooks/useRoom';
+import { getEditedEvent, getLatestMessageContent } from '../matrix/room';
 import { AGENT_USERNAME_PREFIX } from '../matrix/protocol/agentIdentity';
 import { isTrustedMindroomAgent } from '../matrix/protocol/agentTrustStore';
 import { getAiRunInfo } from '../matrix/protocol/aiRun';
-import { SOURCE_KIND_KEY } from '../matrix/protocol/triggerWake';
+import { getEventAttachmentOwnerForEdit } from '../matrix/protocol/eventAttachments';
+import { getLongTextSource } from '../matrix/protocol/longText';
+import { readTriggerWake, SOURCE_KIND_KEY } from '../matrix/protocol/triggerWake';
 import { getAiRunCompactModelLabel } from '../matrix/protocol/aiRunModelLabel';
 import { Time } from '../messages/Time';
 import { TriggerWakeDetails, triggerWakeNameKey } from '../messages/TriggerWakeMarker';
+import { useResolvedMessageContent } from '../messages/content/useResolvedMessageContent';
 import { settingsAtom } from '../preferences/settings';
 import { useHour24Clock } from '../preferences/useHour24Clock';
 import { useSettingValue } from '../preferences/useSettingValue';
@@ -169,6 +174,24 @@ function SilentRunAuditCard({
   );
 }
 
+function AuditWakeDetails({ event, info }: NonNullable<FoldedSilentRun['wake']>) {
+  const room = useRoomOptionally();
+  const timelineSet =
+    event.getThread()?.getUnfilteredTimelineSet() ?? room?.getUnfilteredTimelineSet();
+  const edit = getEditedEvent(event.getId()!, event, timelineSet);
+  const latest = getLatestMessageContent(event, edit);
+  const source = latest.msgtype === 'm.file' ? getLongTextSource(latest) : undefined;
+  // Once absorbed, the wake no longer has a message row to hydrate it.
+  const resolved = useResolvedMessageContent({
+    outerContent: latest,
+    content: source?.previewContent ?? latest,
+    longTextSource: source && { ...source, owner: getEventAttachmentOwnerForEdit(event, edit) },
+    fromMindroomAgent: true,
+  });
+  const wake = (source && resolved.isCompleteContent && readTriggerWake(resolved.content)) || info;
+  return <TriggerWakeDetails wake={wake} roomId={event.getRoomId()} />;
+}
+
 function AuditRunRow({
   audit,
   sharedTitle,
@@ -231,7 +254,7 @@ function AuditRunRow({
       </button>
       {open && (
         <>
-          {wake && <TriggerWakeDetails wake={wake.info} roomId={wake.event.getRoomId()} />}
+          {wake && <AuditWakeDetails {...wake} />}
           <SilentRunAuditCard {...audit} embedded showSender={!sharedSender} />
         </>
       )}

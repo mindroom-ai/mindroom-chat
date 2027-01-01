@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { withLongTextSidecarMetadata } from './longText';
 import { TRIGGER_HEALTH_KEY, TRIGGER_HEALTH_SOURCE_KIND } from './triggerHealth';
 import {
   EXTERNAL_TRIGGER_EVENT_ID_KEY,
@@ -64,6 +65,28 @@ describe('readTriggerWake', () => {
       body: `PR sample/widgets#42\n\`\`\`json\n${JSON.stringify({ data: pr })}\n\`\`\``,
     });
     expect(wake?.pullRequest).toBeUndefined();
+  });
+
+  it('identifies PR wakes without trusting an incomplete payload or a sidecar preview', () => {
+    const body = `Sample update.\n<untrusted_event_data>\n${JSON.stringify({
+      source_type: 'github_pr',
+      data: pr,
+    })}`;
+    const notice = { msgtype: 'm.text', [SOURCE_KIND_KEY]: 'external_trigger', body };
+    const preview = withLongTextSidecarMetadata(
+      {
+        ...notice,
+        msgtype: 'm.file',
+        url: 'mxc://example.org/preview',
+        body: `${body}\n</untrusted_event_data>`,
+      },
+      80_000
+    );
+    for (const content of [notice, preview]) {
+      const wake = readTriggerWake(content);
+      expect(isPrTriggerWake(wake)).toBe(true);
+      expect(wake?.pullRequest).toBeUndefined();
+    }
   });
 
   it.each([

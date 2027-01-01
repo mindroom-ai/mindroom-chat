@@ -1,5 +1,5 @@
 import { isRecord } from '../../lib/isRecord';
-import { getCachedLongTextContent, getLongTextSource } from './longText';
+import { getCachedLongTextContent, getLongTextSource, hasLongTextMetadata } from './longText';
 import { ORIGINAL_SENDER_KEY } from './originalSender';
 import { TRIGGER_HEALTH_KEY } from './triggerHealth';
 
@@ -95,6 +95,7 @@ const TEXT_MSGTYPES: ReadonlySet<unknown> = new Set(['m.text', 'm.notice']);
 const UNTRUSTED_OPEN = /(?:^|\n)[ \t]*<untrusted_event_data>[ \t]*(?:\n|$)/;
 const UNTRUSTED_CLOSE = /[ \t]*<\/untrusted_event_data>/;
 const FENCE_OPEN = /^```(?:json)?[ \t]*\n/i;
+const FENCE_END = /\n?```[ \t]*$/;
 const TRAILING_JSON_OPEN = /(?:^|\n)[ \t]*```json[ \t]*\n/gi;
 const FENCE_CLOSE_LINE = /(?:^|\n)[ \t]*```[ \t]*(?:\n|$)/;
 const CONTEXT_LINE = /^[ \t]*Reactive trigger context:[ \t]*(.*)$/gm;
@@ -125,10 +126,14 @@ const extractPayload = (body: string) => {
     const after = body.slice(untrusted.index + untrusted[0].length);
     const close = UNTRUSTED_CLOSE.exec(after);
     const inner = (close ? after.slice(0, close.index) : after).trim();
-    const rawJson = nonEmpty(
-      FENCE_OPEN.test(inner) ? inner.replace(FENCE_OPEN, '').replace(/\n?```[ \t]*$/, '') : inner
-    );
-    return { head: body.slice(0, untrusted.index), rawJson, fromUntrusted: true };
+    const fenced = FENCE_OPEN.test(inner);
+    const rawJson = nonEmpty(fenced ? inner.replace(FENCE_OPEN, '').replace(FENCE_END, '') : inner);
+    return {
+      head: body.slice(0, untrusted.index),
+      rawJson,
+      fromUntrusted: true,
+      complete: close !== null && (!fenced || FENCE_END.test(inner)),
+    };
   }
   const lastOpen = [...body.matchAll(TRAILING_JSON_OPEN)].at(-1);
   if (lastOpen?.index === undefined) return { head: body, fromUntrusted: false };
@@ -207,7 +212,9 @@ export const readTriggerWake = (content: Record<string, unknown>): TriggerWakeIn
   if (!sourceKind) return null;
 
   const rawBody = content.body;
-  const { head, rawJson, fromUntrusted } = extractPayload(rawBody.replace(/\r\n?/g, '\n'));
+  const { head, rawJson, fromUntrusted, complete } = extractPayload(
+    rawBody.replace(/\r\n?/g, '\n')
+  );
   const contextMatch =
     sourceKind === 'reactive' ? [...head.matchAll(CONTEXT_LINE)].at(-1) : undefined;
   const ctx = contextMatch ? parseContextFields(contextMatch[1] ?? '') : {};
@@ -234,6 +241,9 @@ export const readTriggerWake = (content: Record<string, unknown>): TriggerWakeIn
     ...(eventJson !== undefined && { eventJson }),
     rawBody,
   };
-  const pullRequest = isPrTriggerWake(wake) ? readPullRequest(json?.data) : undefined;
+  const pullRequest =
+    complete && !hasLongTextMetadata(content) && isPrTriggerWake(wake)
+      ? readPullRequest(json?.data)
+      : undefined;
   return pullRequest ? { ...wake, pullRequest } : wake;
 };
