@@ -20,10 +20,13 @@ it('clears a pending timer and skips scheduling when already aborted', async () 
 it('removes the abort listener when the timer wins, even before a same-tick abort', async () => {
   vi.useFakeTimers();
   const controller = new AbortController();
+  const addListener = vi.spyOn(controller.signal, 'addEventListener');
   const removeListener = vi.spyOn(controller.signal, 'removeEventListener');
   const pending = abortableDelay(10, controller.signal);
   vi.advanceTimersByTime(10);
-  expect(removeListener).toHaveBeenCalledWith('abort', expect.any(Function));
+  const registered = addListener.mock.calls[0]?.[1];
+  expect(registered).toBeTypeOf('function');
+  expect(removeListener).toHaveBeenCalledWith('abort', registered);
   controller.abort();
   await expect(pending).resolves.toBe(true);
 });
