@@ -11,6 +11,7 @@ import {
 } from '../../messages/workflow-run/workflowRunEvents.test-utils';
 import { SUBMISSION_CONTENT_KEY } from '../../matrix/protocol/submission';
 import { SOURCE_KIND_KEY } from '../../matrix/protocol/triggerWake';
+import { STREAM_STATUS_KEY } from '../../matrix/protocol/aiRun';
 import { SILENT_SCHEDULE_RUN_EVENT_TYPE } from '../../matrix/protocol/silentScheduleRun';
 import { MessageLayout } from '../../preferences/settings';
 import { toggleReaction } from '../../messages/reactions/reactionToggle';
@@ -84,6 +85,7 @@ const openTimeline = async ({
   runCount = 2,
   withPr = false,
   prDays = 0,
+  quietPrReply = false,
   readingMemory,
   scroller,
 }: {
@@ -99,6 +101,7 @@ const openTimeline = async ({
   runCount?: number;
   withPr?: boolean;
   prDays?: number;
+  quietPrReply?: boolean;
   readingMemory?: ThreadReadingMemory;
   scroller?: object;
 } = {}) => {
@@ -154,7 +157,23 @@ const openTimeline = async ({
   if (withPr) rows.push(prWake('$pr', START + 3000));
   for (let day = 1; day <= prDays; day += 1) {
     const ts = START + day * 86_400_000;
-    rows.push(prWake(`$pr-${day}-1`, ts), prWake(`$pr-${day}-2`, ts + 1000));
+    rows.push(prWake(`$pr-${day}-1`, ts));
+    if (quietPrReply && ts === prReadingDay) {
+      rows.push(
+        makeEvent('$quiet-pr-reply', {
+          sender: timelineAgent,
+          ts: ts + 500,
+          threadRootId: threadId,
+          content: {
+            msgtype: 'm.text',
+            body: 'NO_REPLY',
+            [STREAM_STATUS_KEY]: 'completed',
+            'm.relates_to': { 'io.mindroom.in_reply_to': { event_id: '$pr-4-1' } },
+          },
+        })
+      );
+    }
+    rows.push(prWake(`$pr-${day}-2`, ts + 1000));
   }
   if (replyTo !== undefined) {
     const ts = prDays ? prReadingDay + 2000 : START + 3000;
@@ -317,12 +336,13 @@ const mockReturnAudit = async (saved: string, endedAt: number, onMount: boolean)
 
 it.each([
   { saved: '$run2', auditTiming: 'none' },
+  { saved: '$run2', auditTiming: 'initial' },
   { saved: '$pr', auditTiming: 'initial' },
   { saved: '$pr', auditTiming: 'late' },
 ])('restores $saved on guarded return (audit=$auditTiming)', async ({ saved, auditTiming }) => {
   let deliverAudit: (() => void) | undefined;
   if (auditTiming !== 'none') {
-    deliverAudit = await mockReturnAudit(saved, START + 4000, auditTiming === 'initial');
+    deliverAudit = await mockReturnAudit('$pr', START + 4000, auditTiming === 'initial');
   }
   const place = { eventId: saved, offset: -30 };
   const scrollBy = vi.fn();
@@ -367,6 +387,12 @@ it.each([
     await act(async () => deliverAudit!());
     expect(scrollBy).not.toHaveBeenCalled();
   }
+  if (saved === '$run2' && auditTiming === 'initial') {
+    expect(drawn()).toEqual([threadId, '$run1', '$run2', '$reply']);
+    expect(shelves()).toHaveLength(0);
+    expect(checked()).toHaveLength(1);
+    return;
+  }
   expect(drawn()).toEqual([threadId, '$run1', '$run2', '$pr', '$reply']);
   expect(activityButton().props['aria-expanded']).toBe(true);
   if (auditTiming === 'none') return;
@@ -380,10 +406,11 @@ it.each([
   expect(drawn()).toContain('$pr');
 });
 
-it.each(['none', 'after exit', 'already projected'])(
+it.each(['none', 'after exit', 'already projected', 'quiet pair after exit'])(
   'restores closed activity on guarded return from daily PR summaries (audit=%s)',
   async (auditTiming) => {
     const anchor = '$pr-4-1';
+    const quietPair = auditTiming === 'quiet pair after exit';
     const readingMemory: ThreadReadingMemory = {};
     const key = 'data-thread-activity-place';
     let anchorTop = -12;
@@ -418,7 +445,17 @@ it.each(['none', 'after exit', 'already projected'])(
       scrollHeight: 1200,
       scrollTop: 400,
       clientHeight: 200,
-      querySelectorAll: (selector: string) => (selector === `[${key}]` ? activityBoxes() : []),
+      querySelectorAll: (selector: string) => {
+        if (selector === `[${key}]`) return activityBoxes();
+        if (selector !== '[data-message-id]' || !renderer?.toJSON() || !drawn().includes(anchor))
+          return [];
+        return [
+          {
+            getAttribute: (name: string) => (name === 'data-message-id' ? anchor : null),
+            getBoundingClientRect: () => ({ top: anchorTop, bottom: anchorTop + 95, height: 95 }),
+          },
+        ];
+      },
       querySelector: (selector: string) =>
         activityBoxes().find(({ index }) => selector === `[data-index="${index}"] [${key}]`) ??
         null,
@@ -432,6 +469,7 @@ it.each(['none', 'after exit', 'already projected'])(
         thread: true,
         runCount: 0,
         prDays: 8,
+        quietPrReply: quietPair,
         replyTo: null,
         readingMemory,
         scroller,
@@ -455,13 +493,14 @@ it.each(['none', 'after exit', 'already projected'])(
     readingMemory.recalledTurnEventIds = readingMemory.openTurnEventIds;
     scrollBy.mockClear();
     anchorTop = 20;
-    if (auditTiming === 'after exit') await mockReturnAudit(anchor, prReadingDay + 4000, true);
+    if (auditTiming === 'after exit' || quietPair)
+      await mockReturnAudit(quietPair ? '$pr-4-2' : anchor, prReadingDay + 4000, true);
     await open();
     expect(scrollBy).toHaveBeenCalledExactlyOnceWith({ top: 32, behavior: 'instant' });
-    expect(drawn()).toEqual([threadId, '$reply']);
-    expect(summaries()).toHaveLength(8);
+    expect(drawn()).toEqual(quietPair ? [threadId, anchor, '$reply'] : [threadId, '$reply']);
+    expect(summaries()).toHaveLength(quietPair ? 7 : 8);
     expect(renderer!.root.findAllByProps({ 'data-silent-run-break': '' })).toHaveLength(
-      auditTiming === 'after exit' ? 1 : 0
+      quietPair ? 2 : auditTiming === 'after exit' ? 1 : 0
     );
     for (const summary of summaries())
       expect(summary.findByType('button').props['aria-expanded']).toBe(false);

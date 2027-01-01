@@ -186,7 +186,8 @@ const isRoutineCompletion = ({ status, counts, error }: WorkflowRunView) =>
 const groupWorkflowRunShelves = (
   segments: readonly WorkflowCandidate[][],
   getLive?: GetLive,
-  excludedEventIds?: ReadonlySet<string>
+  excludedEventIds?: ReadonlySet<string>,
+  standaloneEventId?: string
 ): WorkflowRunShelfPlan => {
   const hiddenEventIds = new Set<string>();
   const byAnchor = new Map<string, WorkflowRunShelfGroup>();
@@ -231,7 +232,7 @@ const groupWorkflowRunShelves = (
       finished = [];
     };
     for (const candidate of segment) {
-      if (excludedEventIds?.has(candidate.eventId)) {
+      if (candidate.eventId === standaloneEventId || excludedEventIds?.has(candidate.eventId)) {
         flush();
         continue;
       }
@@ -332,12 +333,13 @@ const useForwardOpenWorkflowCards = (roomId: string, records: readonly WorkflowC
 
 export const useGroupedWorkflowRunShelves = (
   { roomId, segments, getLive, snapshot }: ReturnType<typeof useWorkflowRunLookup>,
-  claimedWorkflowIds?: ReadonlySet<string>
+  claimedWorkflowIds?: ReadonlySet<string>,
+  standaloneEventId?: string
 ): WorkflowRunShelfPlan => {
   const plan = useMemo(() => {
     void snapshot;
-    return groupWorkflowRunShelves(segments, getLive, claimedWorkflowIds);
-  }, [claimedWorkflowIds, getLive, segments, snapshot]);
+    return groupWorkflowRunShelves(segments, getLive, claimedWorkflowIds, standaloneEventId);
+  }, [claimedWorkflowIds, getLive, segments, snapshot, standaloneEventId]);
   const hiddenRecords = useMemo(() => {
     const records = [...plan.byAnchor.values()].flatMap(({ members }) =>
       members.map(({ record }) => record)

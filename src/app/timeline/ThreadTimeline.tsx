@@ -374,10 +374,11 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   const pendingTarget = session.targets.getPending();
   // Keep the saved native source out of audit absorption for the visit without pinning it.
   const savedId = restore?.eventId;
-  const [savedNativeId] = useViewScopedState(visit, () => {
-    if (restore?.closedActivity) return restore.closedActivity === 'native' ? savedId : undefined;
-    return savedId && threadReadingMemory?.recalledTurnEventIds?.has(savedId) ? savedId : undefined;
+  const [savedNative] = useViewScopedState(visit, () => {
+    if (restore?.closedActivity) return restore.closedActivity === 'native' ? restore : undefined;
+    return savedId && threadReadingMemory?.recalledTurnEventIds?.has(savedId) ? restore : undefined;
   });
+  const savedNativeId = savedNative?.eventId;
   const newlyRevealed = [
     eventId ??
       (restore?.closedActivity === 'audit' || savedId === savedNativeId ? undefined : savedId),
@@ -1048,7 +1049,8 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
   ]);
   const workflowRunShelves = useGroupedWorkflowRunShelves(
     workflowLookup,
-    activityPlan.claimedWorkflowIds
+    activityPlan.claimedWorkflowIds,
+    savedNativeId
   );
   const activityEventIds = activityPlan.claimedActivityIds;
   const collectBreakBeforeEventIds = useCallback(() => {
@@ -1172,7 +1174,9 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       isSkipped: scheduledTurns.isSkipped,
       breakBefore: (_event, index) => index - 1 === threadLoadOlderAt,
       audits: silentRuns,
+      // Recalled open members already carry their expansion into quiet folds.
       protects: (event, id) =>
+        (savedNative?.closedActivity === 'native' && savedNative.eventId === id) ||
         groupRows.forkPrefixEventIds.has(id) ||
         !!pluginGroups?.byAnchor.has(id) ||
         keepsGroupedSourceRow(groupRows, event, id),
@@ -1184,6 +1188,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     planQuiet,
     pluginGroups,
     room,
+    savedNative,
     scheduledTurns,
     silentRuns,
     threadLoadOlderAt,
