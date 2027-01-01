@@ -1,12 +1,4 @@
-import {
-  type ReactNode,
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { MatrixClient, Room } from 'matrix-js-sdk';
 import { atom, type PrimitiveAtom, useAtomValue } from 'jotai';
@@ -113,13 +105,7 @@ function WorkflowRunAttemptControls({
   );
   const resuming = useAtomValue(resumeRequest, { store: appJotaiStore })?.state === 'pending';
 
-  const setError = useCallback(
-    (message: string | null) => {
-      if (onError) onError(message);
-      else setActionError(message);
-    },
-    [onError]
-  );
+  const setError = onError ?? setActionError;
 
   const active = !readOnly && canActOnWorkflowRun(view, viewerId, room);
   const showStop = active && isLive && !!jobId && canCancel;
@@ -172,11 +158,12 @@ function WorkflowRunAttemptControls({
     set(pending, (prev) => new Map(prev).set(resumeKey, { id, state: 'pending' }));
     const update = (state?: ResumeRequest['state']) => {
       const requests = get(pending);
-      if (requests.get(resumeKey)?.id !== id) return;
+      if (requests.get(resumeKey)?.id !== id) return false;
       const next = new Map(requests);
       if (state) next.set(resumeKey, { id, state });
       else next.delete(resumeKey);
       set(pending, next);
+      return true;
     };
     let sent = false;
     // Reopen after timeout without forgetting which unresolved send was the latest.
@@ -187,7 +174,8 @@ function WorkflowRunAttemptControls({
       if (get(pending).get(resumeKey)?.state === 'expired') update();
     } catch {
       window.clearTimeout(timer);
-      update('failed');
+      // Hidden shelves retain the sender's local state but disconnect its subscription.
+      if (update('failed') && !onError) setActionError(t('activity.actions.failed'));
       update();
     }
   };
