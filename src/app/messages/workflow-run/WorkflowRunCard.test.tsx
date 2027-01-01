@@ -748,8 +748,15 @@ describe('WorkflowRunCard', () => {
 
   it('keeps a sent Run again guarded across receipt remounts and in the Graph controls', async () => {
     vi.useFakeTimers();
-    const first = Promise.withResolvers<{ event_id: string }>();
-    const second = Promise.withResolvers<{ event_id: string }>();
+    const pendingSend = () => {
+      let reject!: (error: Error) => void;
+      const promise = new Promise<{ event_id: string }>((_, fail) => {
+        reject = fail;
+      });
+      return { promise, reject };
+    };
+    const first = pendingSend();
+    const second = pendingSend();
     const sendEvent = vi
       .fn()
       .mockReturnValueOnce(first.promise)
