@@ -2275,6 +2275,12 @@
         "hide_one": "{{count}} mesajı gizle",
         "hide_other": "{{count}} mesajı gizle"
       },
+      "threadActivityFold": {
+        "prUpdates_one": "{{count}} PR güncellemesi",
+        "prUpdates_other": "{{count}} PR güncellemesi",
+        "workflows_one": "{{count}} iş akışı",
+        "workflows_other": "{{count}} iş akışı"
+      },
       "silentRun": {
         "checksOnce": "Bir kez kontrol edildi",
         "checks_one": "{{count, number}} kez kontrol edildi",

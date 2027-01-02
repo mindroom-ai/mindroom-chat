@@ -217,10 +217,10 @@ export const useThreadTurnFolds = ({
       lastTurnBusy,
     });
     return turns.concat(
-      quietFolds.map(({ eventIds, count, lastTs }) => ({
+      quietFolds.map(({ eventIds, count, lastTs, activity }) => ({
         hiddenIds: eventIds,
         count,
-        quiet: { lastTs },
+        quiet: { lastTs, activity },
       }))
     );
   }, [

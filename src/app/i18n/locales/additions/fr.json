@@ -2311,6 +2311,14 @@
         "hide_many": "Masquer {{count}} messages",
         "hide_other": "Masquer {{count}} messages"
       },
+      "threadActivityFold": {
+        "prUpdates_one": "{{count}} mise à jour de PR",
+        "prUpdates_many": "{{count}} mises à jour de PR",
+        "prUpdates_other": "{{count}} mises à jour de PR",
+        "workflows_one": "{{count}} workflow",
+        "workflows_many": "{{count}} workflows",
+        "workflows_other": "{{count}} workflows"
+      },
       "silentRun": {
         "checksOnce": "Vérifié une fois",
         "checks_many": "Vérifié {{count, number}} fois",

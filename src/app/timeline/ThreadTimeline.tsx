@@ -1105,8 +1105,9 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     ]
   );
   const routeFoldTarget = useMemo(() => ({ eventId }), [eventId]);
-  const quiet = useMemo(
-    () => ({
+  const quiet = useMemo(() => {
+    const { workflowRunShelves, ...protectedRows } = groupRows;
+    return {
       room,
       mx,
       timelineSetFor: groupRows.timelineSetFor,
@@ -1114,13 +1115,16 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       isSkipped: scheduledTurns.isSkipped,
       breakBefore: (_event: MatrixEvent, index: number) => index - 1 === threadLoadOlderAt,
       audits: silentRuns,
+      activity: {
+        workflows: workflowRunShelves,
+        splitBefore: groupRows.splitGroupBefore,
+      },
       protects: (event: MatrixEvent, id: string) =>
         groupRows.forkPrefixEventIds.has(id) ||
         !!pluginGroups?.byAnchor.has(id) ||
-        keepsGroupedSourceRow(groupRows, event, id),
-    }),
-    [groupRows, mx, pluginGroups, room, scheduledTurns, silentRuns, threadLoadOlderAt]
-  );
+        keepsGroupedSourceRow(protectedRows, event, id),
+    };
+  }, [groupRows, mx, pluginGroups, room, scheduledTurns, silentRuns, threadLoadOlderAt]);
   const turnFolds = useThreadTurnFolds({
     room,
     threadId,
