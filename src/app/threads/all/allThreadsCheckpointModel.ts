@@ -50,7 +50,7 @@ import {
 import {
   latestThreadReplyPoint,
   reconcileThreadReplyCount,
-  serverThreadReplyBoundary,
+  listedThreadReplyBoundary,
   threadReplyPoint,
   type ThreadReplyObservation,
 } from '../../matrix/client/threadReplyCounts';
@@ -67,7 +67,7 @@ import {
   isReplyUnread,
   getUnreadThreadReply,
   getThreadListRoot,
-  hasCompleteServerThreadList,
+  isListedThread,
 } from '../../event-store/threads/roomThreadList';
 import {
   buildCrossRoomThreadIndexEntry,
@@ -260,11 +260,14 @@ export const createThreadDiscoveryReader = (room: Room) => {
   const userId = room.myUserId;
   const receipts: RoomReceiptLookup = { room, targets: new Map() };
   const readTs = getMainTimelineReadTs(room, userId, receipts);
-  return (event: MatrixEvent | undefined, thread: Thread | null): AllThreadsFact | undefined => {
+  return (
+    event: MatrixEvent | undefined,
+    thread: Thread | null,
+    summary = thread?.serverThreadSummary
+  ): AllThreadsFact | undefined => {
     if (!event) return undefined;
     const id = event.getId();
     // Opening a standalone can create an empty SDK thread without discovering any replies.
-    const summary = thread?.serverThreadSummary;
     const wire = summary?.count === 0 ? undefined : summary;
     if (
       !id?.startsWith('$') ||
@@ -289,7 +292,7 @@ export const createThreadDiscoveryReader = (room: Room) => {
       rootEvent: event,
       bundledPreviews,
     });
-    const latest = wire && serverThreadReplyBoundary(thread);
+    const latest = listedThreadReplyBoundary(room, wire);
     const senderId = event.getSender();
     const participated = !!latest?.eventId && wire?.current_user_participated === true;
     const fact: AllThreadsFact = {
@@ -375,7 +378,6 @@ export const createCheckpointRoomReader = (
   snapshot = createCrossRoomThreadEntrySnapshot(room, getRoomThreadSchedules(room).statusMap),
   removed?: (id: string) => boolean
 ) => {
-  const fullyListed = hasCompleteServerThreadList(room);
   const receipts: RoomReceiptLookup = { room, targets: new Map() };
   const mainReadTs = getMainTimelineReadTs(room, userId, receipts);
   const gone = (id: string) => removed?.(id) || isKnownRedactedEventId(room, id);
@@ -433,7 +435,7 @@ export const createCheckpointRoomReader = (
     if (
       !record &&
       (indexed
-        ? fullyListed && !listed && !complete
+        ? isListedThread(room, id) === false && !complete
         : root &&
           !isUnreadableYet(root) &&
           !isZeroReplyStandaloneThreadRootEvent(root, undefined, room))

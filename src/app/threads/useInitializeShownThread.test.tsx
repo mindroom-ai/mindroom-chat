@@ -1,4 +1,5 @@
 import 'fake-indexeddb/auto';
+import { Capacitor } from '@capacitor/core';
 import { IDBFactory } from 'fake-indexeddb';
 import { Activity, StrictMode } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
@@ -24,7 +25,12 @@ import {
 } from '../event-store/cache/db';
 import { clearThreadSummarySharedState } from '../event-store/threads/threadSummaryState';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
-import { getThreadUnread } from '../event-store/threads/roomThreadList';
+import {
+  getThreadUnread,
+  loadRoomThreads,
+  readOlderThreads,
+  loadSkippedThread,
+} from '../event-store/threads/roomThreadList';
 import { buildThreadRecord } from '../event-store/threads/threadRecord';
 import { registerNavigationMotion } from '../navigation/motionState';
 import { deferred } from './open/test-utils/deferred';
@@ -63,7 +69,21 @@ const listedRoot = (count: number): IEvent => ({
   },
 });
 
-const fixture = (createNodeMock: () => unknown = () => ({}), warm?: 'plain' | 'encrypted') => {
+type FixtureOptions = {
+  createNodeMock?: () => unknown;
+  warm?: 'plain' | 'encrypted';
+  cardId?: string;
+  skip?: 'saved' | 'fail' | 'no bundle';
+  fetchRoot?: (signal?: AbortSignal | null) => Promise<Response>;
+};
+
+const fixture = ({
+  createNodeMock = () => ({}),
+  warm,
+  cardId = rootId,
+  skip,
+  fetchRoot,
+}: FixtureOptions = {}) => {
   const summaryId = '$summary-notice';
   const clear = message(summaryId, 310, bob, rootId);
   clear.content = {
@@ -84,6 +104,7 @@ const fixture = (createNodeMock: () => unknown = () => ({}), warm?: 'plain' | 'e
         }
       : clear;
   const requests: string[] = [];
+  let fail = skip === 'fail';
   const json = (body: unknown) =>
     new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } });
   const mx = createClient({
@@ -91,10 +112,29 @@ const fixture = (createNodeMock: () => unknown = () => ({}), warm?: 'plain' | 'e
     userId: me,
     accessToken: 'token',
     timelineSupport: true,
-    fetchFn: async (input) => {
+    fetchFn: async (input, options) => {
       const path = decodeURIComponent(new URL(String(input)).pathname);
       requests.push(path);
-      if (path.includes('/event/')) return json(listedRoot(2));
+      if (path.endsWith('/threads'))
+        return json(
+          new URL(String(input)).searchParams.get('from')
+            ? { chunk: [listedRoot(2)] }
+            : {
+                chunk: Array.from({ length: 30 }, (_, i) => ({
+                  ...listedRoot(2),
+                  event_id: `$recent-${i}`,
+                })),
+                next_batch: 'older',
+              }
+        );
+      if (path.includes('/event/')) {
+        if (fetchRoot) return fetchRoot(options?.signal);
+        if (fail) {
+          fail = false;
+          return new Response(JSON.stringify({ errcode: 'M_UNKNOWN' }), { status: 502 });
+        }
+        return json(skip === 'no bundle' ? message(rootId, 100) : listedRoot(2));
+      }
       const reply = message('$summary-reply', 300, bob, rootId);
       return json({ chunk: warm ? [summary, reply] : [reply], next_batch: 'older' });
     },
@@ -114,7 +154,7 @@ const fixture = (createNodeMock: () => unknown = () => ({}), warm?: 'plain' | 'e
     });
   }
   engine?.start();
-  room.processThreadRoots([mx.getEventMapper()(listedRoot(2))], true);
+  if (!skip) room.processThreadRoots([mx.getEventMapper()(listedRoot(2))], true);
   const thread = room.getThread(rootId)!;
   // Alice read the thread up to ts 200.
   room.addReceipt(
@@ -125,7 +165,7 @@ const fixture = (createNodeMock: () => unknown = () => ({}), warm?: 'plain' | 'e
     })
   );
   const Card = ({ scrollRoot }: { scrollRoot: { current: Element } | undefined }) => (
-    <div ref={useInitializeShownThread(roomId, rootId, scrollRoot)} />
+    <div ref={useInitializeShownThread(roomId, cardId, scrollRoot)} />
   );
   let renderer: ReactTestRenderer | undefined;
   const render = (mode: 'visible' | 'hidden' = 'visible', scrollRoot?: { current: Element }) =>
@@ -167,21 +207,33 @@ const fixture = (createNodeMock: () => unknown = () => ({}), warm?: 'plain' | 'e
 };
 
 describe('useInitializeShownThread', () => {
-  let support: FeatureSupport;
+  let serverSupport: Pick<typeof Thread, 'hasServerSideSupport' | 'hasServerSideListSupport'>;
   let unregisterMotion: (() => void) | undefined;
   beforeEach(() => {
     vi.useFakeTimers();
-    support = Thread.hasServerSideSupport;
+    const { hasServerSideSupport, hasServerSideListSupport } = Thread;
+    serverSupport = { hasServerSideSupport, hasServerSideListSupport };
     Thread.hasServerSideSupport = FeatureSupport.Stable;
   });
   afterEach(() => {
     unregisterMotion?.();
     unregisterMotion = undefined;
     vi.useRealTimers();
-    Thread.hasServerSideSupport = support;
+    Object.assign(Thread, serverSupport);
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
+
+  const skippedList = async (options: FixtureOptions, cutoff = Infinity) => {
+    Thread.hasServerSideListSupport = FeatureSupport.Stable;
+    const f = fixture({ skip: 'saved', ...options });
+    const signal = new AbortController().signal;
+    await loadRoomThreads(f.room, undefined, signal, { resume: true, cutoff });
+    const older = readOlderThreads(f.room, { hasRow: () => true, signal, isSaved: () => true });
+    await vi.advanceTimersByTimeAsync(5);
+    await older;
+    return f;
+  };
 
   it('loads a shown thread once after the first live sync', async () => {
     const f = fixture();
@@ -221,6 +273,76 @@ describe('useInitializeShownThread', () => {
     f.unmount();
   });
 
+  it.each(['saved', 'fail', 'no bundle', 'standalone'] as const)(
+    'dwells before loading a skipped card, with no empty SDK thread (%s)',
+    async (mode) => {
+      vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('ios');
+      vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
+      const f = await skippedList(
+        mode === 'standalone' ? { cardId: '$standalone' } : { skip: mode },
+        1000
+      );
+      try {
+        f.requests.length = 0;
+        f.render();
+        f.goLive();
+        expect(f.requests).toEqual([]);
+        expect(f.room.getThread(rootId)).toBeNull();
+        await f.settle();
+        if (mode === 'fail') {
+          expect(f.requests).toEqual([expect.stringContaining('/event/')]);
+          expect(f.room.getThread(rootId)).toBeNull();
+          f.goLive(SyncState.Reconnecting);
+          await f.settle();
+        }
+        if (mode === 'standalone' || mode === 'no bundle') {
+          expect(f.requests).toHaveLength(mode === 'standalone' ? 0 : 1);
+          expect(f.room.getThread(rootId)).toBeNull();
+        } else {
+          expect(f.room.getThread(rootId)?.rootEvent?.getId()).toBe(rootId);
+          expect(f.room.getThread(rootId)?.initialEventsFetched).toBe(false);
+          expect(f.requests.filter((path) => path.includes('/relations/'))).toHaveLength(0);
+          await f.settle();
+          expect(f.room.getThread(rootId)?.initialEventsFetched).toBe(true);
+          expect(f.requests.filter((path) => path.includes('/event/'))).toHaveLength(
+            mode === 'fail' ? 3 : 2
+          );
+          expect(f.requests.filter((path) => path.includes('/relations/'))).toHaveLength(1);
+        }
+      } finally {
+        f.unmount();
+      }
+    }
+  );
+
+  it('aborts skipped root fetches when the client stops', async () => {
+    const rootResponse = deferred<Response>();
+    let transportSignal: AbortSignal | null | undefined;
+    const f = await skippedList({
+      fetchRoot: (signal) => {
+        transportSignal = signal;
+        signal?.addEventListener('abort', () => rootResponse.reject(signal.reason), { once: true });
+        return rootResponse.promise;
+      },
+    });
+    try {
+      const request = loadSkippedThread(f.room, rootId);
+      const outcome = request?.catch(() => undefined);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(transportSignal?.aborted).toBe(false);
+      f.mx.stopClient();
+      expect(transportSignal?.aborted).toBe(true);
+      await outcome;
+      expect(f.room.getThread(rootId)).toBeNull();
+    } finally {
+      rootResponse.resolve(
+        new Response(JSON.stringify(listedRoot(2)), {
+          headers: { 'Content-Type': 'application/json' },
+        })
+      );
+    }
+  });
+
   it.each(['plain', 'encrypted'] as const)(
     'warms replies and %s summaries without a second relations request',
     async (mode) => {
@@ -228,7 +350,7 @@ describe('useInitializeShownThread', () => {
       resetCacheStoreForTesting();
       clearThreadSummarySharedState();
       vi.useRealTimers();
-      const f = fixture(undefined, mode);
+      const f = fixture({ warm: mode });
       const { sessionId } = f.engine!;
       try {
         f.render();
@@ -290,7 +412,7 @@ describe('useInitializeShownThread', () => {
   it('loads only cards that stay on screen', async () => {
     stubObserver();
     const card = {} as Element;
-    const f = fixture(() => card);
+    const f = fixture({ createNodeMock: () => card });
     const initialize = vi.spyOn(f.thread, 'initialize').mockReturnValue(undefined);
     f.render();
     f.goLive();
@@ -321,7 +443,7 @@ describe('useInitializeShownThread', () => {
     const otherList = projectedList();
     const mount = (view: EventTarget) => {
       const element = {} as Element;
-      const f = fixture(() => element);
+      const f = fixture({ createNodeMock: () => element });
       const initialize = vi.spyOn(f.thread, 'initialize').mockReturnValue(undefined);
       f.render('visible', { current: view as Element });
       f.goLive();
@@ -402,7 +524,7 @@ describe('useInitializeShownThread', () => {
     stubObserver();
     const cards = Array.from({ length: 5 }, () => {
       const element = {} as Element;
-      const f = fixture(() => element);
+      const f = fixture({ createNodeMock: () => element });
       const initialize = vi.spyOn(f.thread, 'initialize').mockReturnValue(undefined);
       f.render();
       f.goLive();

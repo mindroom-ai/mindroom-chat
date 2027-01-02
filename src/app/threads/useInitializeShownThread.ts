@@ -6,7 +6,9 @@ import {
   type MatrixClient,
   type Thread,
 } from 'matrix-js-sdk';
-import { type RefObject, useCallback, useEffect, useLayoutEffect, useRef } from 'react';
+import { type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import { isNativeIOS } from '../native/nativeSso';
+import { loadSkippedThread } from '../event-store/threads/roomThreadList';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { INTERACTION_IDLE_POLL_MS, isNavigationMotionActive } from '../navigation/interactionIdle';
 
@@ -24,8 +26,10 @@ export const SHOWN_THREAD_DWELL_MS = 500;
 
 const MAX_SPECULATIVE_INITS = 2;
 type ListTravel = { blockedUntil: number };
+type LoadSkipped = () => ReturnType<typeof loadSkippedThread>;
 type ShownInit = {
-  thread: Thread;
+  thread?: Thread | null;
+  load?: LoadSkipped;
   syncCount: number;
   engine?: SyncEngine;
   travel?: ListTravel | undefined;
@@ -96,8 +100,8 @@ const startShownInits = () => {
     }
     shownInits.delete(attempt);
     const { engine, thread } = attempt;
-    const roomPersist = engine?.persist.forRoom(thread.room);
-    const pending = thread.initialize();
+    const roomPersist = thread && engine?.persist.forRoom(thread.room);
+    const pending = thread ? thread.initialize() : attempt.load?.();
     if (!pending) continue;
     activeInits += 1;
     const release = () => {
@@ -107,7 +111,7 @@ const startShownInits = () => {
     // A failed initialization can be tried again on reconnect; it must release its lane.
     void pending.then(() => {
       release();
-      if (engine && roomPersist?.isCurrent() && hasLoadedFirstThreadPage(thread))
+      if (thread && engine && roomPersist?.isCurrent() && hasLoadedFirstThreadPage(thread))
         void persistShownThreadPage(engine, thread, roomPersist).catch(() => undefined);
     }, release);
   }
@@ -243,6 +247,7 @@ type ShownCard = {
   unobserveViewport?: (() => void) | undefined;
   unobserveList?: (() => void) | undefined;
   thread?: Thread | null | undefined;
+  load?: LoadSkipped | undefined;
   syncCount: number;
   timer?: ReturnType<typeof setTimeout> | undefined;
   armed?: ShownInit | undefined;
@@ -256,20 +261,22 @@ const cancelDwell = (card: ShownCard) => {
 };
 
 const syncDwell = (card: ShownCard) => {
-  const { thread, syncCount, visible, near, engine } = card;
-  if (!thread || !(visible || near) || syncCount === 0) {
+  const { thread, load, syncCount, visible, near, engine } = card;
+  if ((!thread && !load) || !(visible || near) || syncCount === 0) {
     cancelDwell(card);
     return;
   }
   // Discovering the same thread in render after ThreadEvent.New must not restart its dwell.
   if (
-    card.armed?.thread === thread &&
+    card.armed &&
+    card.armed.thread === thread &&
+    card.armed.load === load &&
     card.armed.syncCount === syncCount &&
     card.armed.engine === engine
   )
     return;
   cancelDwell(card);
-  const attempt = { thread, syncCount, engine, travel: card.scroll?.travel };
+  const attempt: ShownInit = { thread, load, syncCount, engine, travel: card.scroll?.travel };
   card.armed = attempt;
   card.timer = setTimeout(() => {
     card.timer = undefined;
@@ -324,6 +331,13 @@ export const useInitializeShownThread = (
   const engine = useOptionalSyncEngine();
   const room = mx.getRoom(roomId);
   const thread = threadRootId ? room?.getThread(threadRootId) : undefined;
+  const load = useMemo(
+    () =>
+      isNativeIOS() && room && threadRootId
+        ? () => loadSkippedThread(room, threadRootId, true)
+        : undefined,
+    [room, threadRootId]
+  );
   const controller = useRef<ShownCard>({ mounted: false, syncCount: 0 });
 
   useEffect(() => {
@@ -361,6 +375,7 @@ export const useInitializeShownThread = (
     };
     const waiting = !thread && room && threadRootId;
     if (waiting) room.on(ThreadEvent.New, onNewThread);
+    card.load = load;
     card.thread = thread ?? (waiting ? room.getThread(threadRootId) : undefined);
     liveSync.listeners.add(onSync);
     onSync();
@@ -368,7 +383,7 @@ export const useInitializeShownThread = (
       liveSync.listeners.delete(onSync);
       if (waiting) room.removeListener(ThreadEvent.New, onNewThread);
     };
-  }, [engine, mx, room, thread, threadRootId]);
+  }, [engine, load, mx, room, thread, threadRootId]);
 
   return useCallback((node: Element | null) => {
     const card = controller.current;

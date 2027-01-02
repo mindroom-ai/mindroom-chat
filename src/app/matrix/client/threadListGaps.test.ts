@@ -1,5 +1,5 @@
 import { EventEmitter } from 'events';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import {
   ClientEvent,
   ConnectionError,
@@ -14,10 +14,12 @@ import {
   SyncState,
   Thread,
   ThreadEvent,
+  ThreadFilterType,
   type IEvent,
   type MatrixClient,
   type SyncStateData,
 } from 'matrix-js-sdk';
+import { loadRoomThreads, readOlderThreads } from '../../event-store/threads/roomThreadList';
 import { logger } from 'matrix-js-sdk/lib/logger';
 import { setReplacementRetentionPolicy } from 'matrix-js-sdk/lib/models/relations';
 import { SyncApi } from 'matrix-js-sdk/lib/sync';
@@ -158,7 +160,57 @@ const fixtureThread = (
   };
 };
 
+const sdkRoom = () => {
+  const { hasServerSideListSupport, hasServerSideSupport } = Thread;
+  Thread.hasServerSideListSupport = Thread.hasServerSideSupport = FeatureSupport.Stable;
+  const mx = createClient({ baseUrl: 'https://example.org', userId: READER });
+  const room = new Room(ROOM, mx, READER, { timelineSupport: true });
+  mx.store.storeRoom(room);
+  vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+  onTestFinished(() => {
+    Object.assign(Thread, { hasServerSideListSupport, hasServerSideSupport });
+  });
+  return { mx, room };
+};
+
 describe('relistThreadsAfterGaps', () => {
+  it('loads a skipped root with its surviving reply without extending the gap read', async () => {
+    const { mx, room } = sdkRoom();
+    const head = listedRoot('$recent', 6000, {
+      latest_event: sdkReply('$recent', '$recent-reply', 6000),
+    });
+    const skipped = listedRoot('$skipped', 5000, {
+      latest_event: sdkReply('$skipped', '$removed', 5000),
+      count: 2,
+    });
+    const surviving = listedRoot('$skipped', 5000, {
+      latest_event: sdkReply('$skipped', '$surviving', 4500),
+    });
+    const list = vi
+      .spyOn(mx, 'createThreadListMessagesRequest')
+      .mockImplementation(async (_id, from, _limit, _dir, filter) => {
+        if (filter === ThreadFilterType.My) return { chunk: [] };
+        return from ? { chunk: [skipped] } : { chunk: [head], end: 'older' };
+      });
+    const signal = new AbortController().signal;
+    const stop = relistThreadsAfterGaps(mx);
+    try {
+      await loadRoomThreads(room, undefined, signal, { resume: true, cutoff: Infinity });
+      await readOlderThreads(room, { hasRow: () => true, signal, isSaved: () => true });
+      expect(room.getThread('$skipped')).toBeNull();
+      list.mockClear().mockResolvedValue({ chunk: [surviving], end: 'not-needed' });
+      room.emit(RoomEvent.TimelineReset, room, room.getUnfilteredTimelineSet(), false);
+      await settle();
+      expect(list.mock.calls.map(([, from]) => from)).toEqual([null]);
+      expect(room.getThread('$skipped')?.serverThreadSummary).toMatchObject({
+        count: 1,
+        latest_event: { event_id: '$surviving' },
+      });
+    } finally {
+      stop();
+    }
+  });
+
   it('reads the list after a gap down to the activity the room knew before it', async () => {
     const { requests, gap, listedIds } = setup(
       [
@@ -281,12 +333,7 @@ describe('relistThreadsAfterGaps', () => {
     { name: 'retries past a changed SDK tie on a mixed page after a 429', boundary: 'changed' },
   ])('$name', async ({ boundary }) => {
     const retry = boundary === 'missing' || boundary === 'changed';
-    const { hasServerSideListSupport, hasServerSideSupport } = Thread;
-    Thread.hasServerSideListSupport = Thread.hasServerSideSupport = FeatureSupport.Stable;
-    const mx = createClient({ baseUrl: 'https://example.org', userId: READER });
-    const room = new Room(ROOM, mx, READER, { timelineSupport: true });
-    mx.store.storeRoom(room);
-    vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+    const { mx, room } = sdkRoom();
     vi.spyOn(mx.http, 'authedRequest').mockResolvedValue({ chunk: [] });
     const root = (id: string, ts = 700, replyId = `${id}-reply`) => ({
       ...listedRoot(id, ts, { latest_event: sdkReply(id, replyId, ts) }),
@@ -381,7 +428,6 @@ describe('relistThreadsAfterGaps', () => {
       stop();
       vi.useRealTimers();
       warn.mockRestore();
-      Object.assign(Thread, { hasServerSideListSupport, hasServerSideSupport });
     }
   });
 

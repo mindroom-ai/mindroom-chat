@@ -44,7 +44,11 @@ import { pendingThreadReplyCount } from './threadReplyCounts';
 // refresh known threads' summaries and recent history.
 
 /** Roots per thread list page. */
-const PAGE_SIZE = 30;
+export const THREAD_LIST_PAGE_SIZE = 30;
+
+export type SkippedThreads = Map<string, 'saved' | 'no replies'>;
+// The event store writes this map; the gap reader looks for 'saved' roots.
+export const skippedThreadRoots = new WeakMap<Room, SkippedThreads>();
 const MAX_TIMER_DELAY_MS = 2 ** 31 - 1; // Browsers store timeout delays as signed 32-bit integers.
 
 const isRateLimited = (error: unknown): boolean =>
@@ -103,7 +107,7 @@ const isUsableWireEvent = (
   !event.unsigned?.redacted_because &&
   !isKnownRedactedEventId(room, event.event_id);
 
-const getWireBundle = (raw: Partial<IEvent>) =>
+export const getWireBundle = (raw: Partial<IEvent>) =>
   raw.unsigned?.['m.relations']?.[THREAD_RELATION_TYPE.name] as ThreadBundle | undefined;
 
 /** Whether a listed root still shows one of these redaction targets. */
@@ -297,7 +301,7 @@ const relistSince = async (
       page = await mx.createThreadListMessagesRequest(
         room.roomId,
         from,
-        PAGE_SIZE,
+        THREAD_LIST_PAGE_SIZE,
         Direction.Backward,
         ThreadFilterType.All
       );
@@ -313,6 +317,7 @@ const relistSince = async (
     // Let the server decide whether a redaction counts: read the same page again.
     if (page.chunk.some((raw) => showsRedacted(raw, redacted))) continue;
     // The mapper can update an existing root's unsigned bundle. Compare all wire evidence first.
+    const skippedRoots = skippedThreadRoots.get(room);
     const entries = page.chunk.map((raw) => {
       const bundle = getWireBundle(raw);
       if (from === null) {
@@ -325,6 +330,8 @@ const relistSince = async (
       }
       const ts = wireActivityTs(raw, bundle);
       const thread = raw.event_id ? room.getThread(raw.event_id) : undefined;
+      if (!thread && raw.event_id && skippedRoots?.get(raw.event_id) === 'saved')
+        return { raw, ts, stale: false, skipped: true };
       // A missing root can share the watermark, with more ties on the next page.
       if (!thread) return { raw, ts, stale: Boolean(raw.event_id) && since > 0 && ts === since };
       const previous: ThreadBundle | undefined = thread.serverThreadSummary;
@@ -348,7 +355,9 @@ const relistSince = async (
       const stale = catchUp || summaryChanged(previousBundle, bundle);
       return { raw, ts, stale, existing: { thread, previous, catchUp, bundle } };
     });
-    const news = entries.filter(({ ts, stale }) => since === 0 || ts > since || stale);
+    const news = entries.filter(
+      ({ ts, stale, skipped }) => since === 0 || ts > since || stale || skipped
+    );
     const wire = news.map(({ raw }) => raw);
     const roots = wire.map((raw) => mapper({ ...raw, room_id: room.roomId }));
     if (roots.length) room.processListedThreadRoots(roots, false, wire);

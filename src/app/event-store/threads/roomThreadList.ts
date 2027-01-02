@@ -1,7 +1,7 @@
 /* eslint-disable no-console */
 
 import { Direction } from 'matrix-js-sdk/lib/models/event-timeline';
-import { MatrixEvent, THREAD_RELATION_TYPE, type EventTimeline, type IEvent } from 'matrix-js-sdk';
+import { MatrixEvent, ThreadFilterType, type EventTimeline, type IEvent } from 'matrix-js-sdk';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
 import { Thread, ThreadEvent } from 'matrix-js-sdk/lib/models/thread';
 import { hasLoadedFirstThreadPage } from '../sdk/threadBootstrapSdk';
@@ -12,6 +12,12 @@ import {
   type ThreadReceiptState,
 } from '../../matrix/receiptReadTs';
 import { getBundledEditActivityTs } from '../../matrix/editEvent';
+import {
+  getWireBundle,
+  skippedThreadRoots,
+  THREAD_LIST_PAGE_SIZE,
+  type SkippedThreads,
+} from '../../matrix/client/threadListGaps';
 import { findReply } from '../../matrix/client/unopenedThreadEdits';
 import { getSyncedEdit, isStreamedReply } from '../../matrix/client/syncedEdits';
 import { isThreadSummaryContent, isThreadSummaryEvent } from '../../matrix/protocol/threadSummary';
@@ -209,12 +215,15 @@ const listRevisions = new WeakMap<Room, number>();
 type PageActivity = { ts: number; roomTimeline: WeakRef<EventTimeline> };
 const lastFullPage = new WeakMap<EventTimeline, PageActivity | undefined>();
 
-const fullPageActivity = (roots: readonly Partial<IEvent>[], limit: number) => {
-  if (roots.length < limit) return;
+const pageActivity = (
+  roots: readonly Partial<IEvent>[],
+  limit: number,
+  roomTimeline?: EventTimeline
+): PageActivity | undefined => {
+  if (!roomTimeline || roots.length < limit) return;
   let newest = 0;
   for (const root of roots) {
-    const bundle = root.unsigned?.['m.relations']?.[THREAD_RELATION_TYPE.name] as
-      { latest_event?: IEvent; 'io.mindroom.latest_reply'?: IEvent } | undefined;
+    const bundle = getWireBundle(root);
     let activity = 0;
     for (const event of [root, bundle?.latest_event, bundle?.['io.mindroom.latest_reply']]) {
       if (event) activity = Math.max(activity, getBundledEditActivityTs(event));
@@ -222,15 +231,18 @@ const fullPageActivity = (roots: readonly Partial<IEvent>[], limit: number) => {
     if (!activity) return;
     newest = Math.max(newest, activity);
   }
-  return newest || undefined;
+  return newest ? { ts: newest, roomTimeline: new WeakRef(roomTimeline) } : undefined;
+};
+
+const readPageActivity = (room: Room, page?: PageActivity) => {
+  // A sync gap replaces the room timeline, but not the /threads timeline.
+  // Tuwunel orders by ingestion, so even a full old page is only an activity heuristic.
+  return page && page.roomTimeline.deref() === room.getLiveTimeline() ? page.ts : Infinity;
 };
 
 const committedPageActivity = (room: Room) => {
   const timeline = getAllThreadsLiveTimeline(room);
-  const page = timeline && lastFullPage.get(timeline);
-  // A sync gap replaces the room timeline, but not the /threads timeline.
-  // Tuwunel orders by ingestion, so even a full old page is only an activity heuristic.
-  return page && page.roomTimeline.deref() === room.getLiveTimeline() ? page.ts : Infinity;
+  return readPageActivity(room, timeline && lastFullPage.get(timeline));
 };
 
 /** Before the first page, the room knows only what sync and the cache showed. */
@@ -294,19 +306,28 @@ export const cancelRoomThreadListUpdate = (room: Room, notify: () => void): bool
   return true;
 };
 
+const waitForPage = async (signal: AbortSignal) => {
+  // afterNextPaint yields while the tab is hidden.
+  await waitForScheduledWork(signal, afterNextPaint);
+  await waitForInteractionIdle(signal);
+};
+
 const waitBeforePage = async (load: RoomThreadListLoad) => {
   let wait: AbortController;
   do {
     wait = new AbortController();
     load.pageWait = wait;
-    // afterNextPaint intentionally yields while the tab is hidden.
     // eslint-disable-next-line no-await-in-loop
-    await waitForScheduledWork(wait.signal, afterNextPaint);
-    // eslint-disable-next-line no-await-in-loop
-    await waitForInteractionIdle(wait.signal);
+    await waitForPage(wait.signal);
   } while (wait.signal.aborted && load.consumers.size > 0);
   load.pageWait = undefined;
 };
+
+// An infinite cutoff asks only for the first page, even if its activity is unknown.
+const listCoversCutoff = (room: Room, cutoff: number | undefined) =>
+  cutoff === Infinity
+    ? roomThreadListHasFirstPage(room)
+    : cutoff !== undefined && committedPageActivity(room) < cutoff;
 
 const reportToConsumers = (room: Room, load: RoomThreadListLoad) => {
   load.consumers.forEach(({ progress }) => {
@@ -317,9 +338,8 @@ const reportToConsumers = (room: Room, load: RoomThreadListLoad) => {
       console.warn('[threadList] progress listener failed:', err);
     }
   });
-  const activity = committedPageActivity(room);
   load.consumers.forEach(({ cutoff, covered }) => {
-    if (cutoff !== undefined && activity < cutoff) covered?.();
+    if (listCoversCutoff(room, cutoff)) covered?.();
   });
 };
 
@@ -386,8 +406,7 @@ const loadRoomThreadsOnce = async (
       pendingPage = undefined;
       const roomTimeline = room.getLiveTimeline?.();
       return (roots: readonly Partial<IEvent>[], limit: number) => {
-        const ts = fullPageActivity(roots, limit);
-        pendingPage = ts && roomTimeline ? { ts, roomTimeline: new WeakRef(roomTimeline) } : null;
+        pendingPage = pageActivity(roots, limit, roomTimeline) ?? null;
       };
     };
     const pageArrived = () => {
@@ -462,13 +481,7 @@ export const loadRoomThreads = (
   if (signal?.aborted) return Promise.resolve();
 
   let load = roomThreadListLoads.get(room);
-  if (
-    resume &&
-    cutoff !== undefined &&
-    !load?.firstPagePending &&
-    committedPageActivity(room) < cutoff
-  )
-    return Promise.resolve();
+  if (resume && !load?.firstPagePending && listCoversCutoff(room, cutoff)) return Promise.resolve();
   if (!load) {
     const consumers = new Set<ListConsumer>();
     const retry = createThreadListRetry(room, () => consumers.size > 0);
@@ -511,5 +524,146 @@ export const loadRoomThreads = (
   return wait.finally(() => {
     signal?.removeEventListener('abort', removeConsumer);
     removeConsumer();
+  });
+};
+
+type OlderList = {
+  next: string | null;
+  activity?: PageActivity;
+  skipped: SkippedThreads;
+  onLoaded?: () => void;
+};
+const olderThreadLists = new WeakMap<Room, OlderList>();
+const requestedRoots = new WeakMap<Room, Set<string>>();
+
+const processListedRoots = (room: Room, roots: Partial<IEvent>[]) => {
+  const mapper = room.client.getEventMapper();
+  room.processListedThreadRoots(
+    roots.map((raw) => mapper({ ...raw, room_id: room.roomId })),
+    true,
+    roots
+  );
+};
+
+// Keep a separate cursor so a room view can still load every thread through the SDK.
+export const readOlderThreads = async (
+  room: Room,
+  {
+    hasRow,
+    isSaved,
+    signal,
+    cutoff = -Infinity,
+    onLoaded,
+  }: {
+    hasRow: (id: string) => boolean;
+    isSaved: (raw: Partial<IEvent>, id: string) => boolean;
+    signal: AbortSignal;
+    cutoff?: number;
+    onLoaded?: () => void;
+  }
+): Promise<void> => {
+  const timeline = getAllThreadsLiveTimeline(room);
+  if (!timeline || !roomThreadListHasFirstPage(room) || signal.aborted) return;
+  const next = timeline.getPaginationToken(Direction.Backward);
+  if (next === null) return;
+  let state = olderThreadLists.get(room);
+  if (
+    !state ||
+    [...state.skipped].some(
+      ([id, status]) => status === 'saved' && !hasRow(id) && !room.getThread(id)
+    )
+  ) {
+    state = { next, activity: lastFullPage.get(timeline), skipped: new Map() };
+    olderThreadLists.set(room, state);
+    skippedThreadRoots.set(room, state.skipped);
+  }
+  state.onLoaded = onLoaded;
+  const current = () =>
+    !signal.aborted && olderThreadLists.get(room) === state && !hasCompleteServerThreadList(room);
+  const retry = createThreadListRetry(room, current);
+  signal.addEventListener('abort', retry.wake, { once: true });
+  try {
+    while (state.next !== null && readPageActivity(room, state.activity) >= cutoff && current()) {
+      const from = state.next;
+      const obsolete = () => !current() || state.next !== from;
+      // eslint-disable-next-line no-await-in-loop
+      await waitForPage(signal);
+      if (obsolete()) continue;
+      const roomTimeline = room.getLiveTimeline();
+      let page;
+      try {
+        // eslint-disable-next-line no-await-in-loop
+        page = await room.client.createThreadListMessagesRequest(
+          room.roomId,
+          from,
+          THREAD_LIST_PAGE_SIZE,
+          Direction.Backward,
+          ThreadFilterType.All,
+          timeline.getTimelineSet().getFilter()
+        );
+      } catch (error) {
+        if (obsolete()) continue;
+        const again = retry.after(error, from);
+        if (!again) throw error;
+        // eslint-disable-next-line no-await-in-loop
+        if (!(await again)) return;
+        continue;
+      }
+      if (obsolete()) continue;
+      const roots = page.chunk.filter((raw) => {
+        const id = raw.event_id;
+        if (!id) return false;
+        const requested = requestedRoots.get(room)?.delete(id);
+        if (requested || room.getThread(id) || !isSaved(raw, id)) return true;
+        state.skipped.set(id, 'saved');
+        return false;
+      });
+      state.next = page.end ?? null;
+      if (state.next === null) requestedRoots.delete(room);
+      state.activity = pageActivity(page.chunk, THREAD_LIST_PAGE_SIZE, roomTimeline);
+      if (roots.length) processListedRoots(room, roots);
+      if (roots.length || state.next === null) state.onLoaded?.();
+      if (state.next === from) return;
+    }
+  } finally {
+    signal.removeEventListener('abort', retry.wake);
+  }
+};
+
+export const hasReadWholeThreadList = (room: Room): boolean =>
+  hasCompleteServerThreadList(room) || olderThreadLists.get(room)?.next === null;
+
+// Undefined means the listing has not proved whether the thread is present.
+export const isListedThread = (room: Room, id: string): boolean | undefined => {
+  if (hasCompleteServerThreadList(room)) return !!getThreadListRoot(room, id);
+  const older = olderThreadLists.get(room);
+  const skipped = older?.skipped.get(id);
+  if (older?.next !== null && skipped !== 'no replies') return undefined;
+  return skipped === 'saved' || !!room.getThread(id) || !!getThreadListRoot(room, id);
+};
+
+export const loadSkippedThread = (
+  room: Room,
+  id: string,
+  whenListed = false
+): Promise<void> | undefined => {
+  const signal = room.client.getBackgroundAbortSignal();
+  if (signal.aborted || room.getThread(id)) return;
+  const state = olderThreadLists.get(room);
+  const status = state?.skipped.get(id);
+  if (whenListed && !status && !hasReadWholeThreadList(room)) {
+    const requested = requestedRoots.get(room) ?? new Set<string>();
+    requested.add(id);
+    requestedRoots.set(room, requested);
+  }
+  if (!state || status !== 'saved') return;
+  return room.client.fetchRoomEvent(room.roomId, id, { abortSignal: signal }).then((root) => {
+    if (signal.aborted || olderThreadLists.get(room) !== state) return;
+    if (!room.getThread(id)) {
+      const bundle = getWireBundle(root);
+      if (bundle?.latest_event && bundle.count > 0) processListedRoots(room, [root]);
+      else state.skipped.set(id, 'no replies');
+    }
+    state.onLoaded?.();
   });
 };

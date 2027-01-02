@@ -274,6 +274,7 @@ export function useAllThreadsController(
     global: outsideView ? undefined : global,
     space,
     showLiveWhileRestoring,
+    skipSavedThreads: nativeIOS,
     scrollMemory,
     scopeKey,
     roomsVersion: checkpointVersion,
@@ -290,7 +291,8 @@ export function useAllThreadsController(
     checkpoint.priority,
     checkpoint.onListed,
     checkpoint.refresh,
-    withinDays
+    withinDays,
+    checkpoint.readOlder
   );
   const mergedEntries = useMemo(
     () =>
@@ -551,6 +553,7 @@ export function useAllThreadsController(
   const countPending = !checkpoint.ready || (!!space && !standalonesReady);
   const isSettled =
     !countPending &&
+    !checkpoint.olderRestorePending &&
     indexSnapshot.bootstrapped &&
     (outsideView || (threadListsSettled && standalonesReady));
   const showLoading =

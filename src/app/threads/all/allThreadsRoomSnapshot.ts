@@ -17,6 +17,7 @@ import {
 import { arePlainValuesEqual } from '../../lib/arePlainValuesEqual';
 import { directlyMentions } from '../../event-store/threads/threadInvolvement';
 import { getThreadMessagePreviewText } from '../../event-store/threads/threadMessagePreview';
+import { loadSkippedThread } from '../../event-store/threads/roomThreadList';
 import { getSyncedEdit } from '../../matrix/client/syncedEdits';
 import {
   resolveThreadRevision,
@@ -132,16 +133,20 @@ export const createAllThreadsRoomSnapshot = (
       const encrypted = room.hasEncryptionStateEvent();
       rows.forEach(({ fact, local, replies }, id) => {
         const valid = scrubAllThreadsFact(fact, removed);
-        if (!valid) rows.delete(id);
-        else
-          rows.set(id, {
-            fact: encrypted && valid.presentation ? { ...valid, presentation: undefined } : valid,
-            local:
-              encrypted && valid.presentation
-                ? undefined
-                : scrubAllThreadsLocalEvents(local, removed),
-            replies: valid === fact ? replies : undefined,
-          });
+        if (!valid) {
+          rows.delete(id);
+          return;
+        }
+        // A skipped thread isn't in the SDK, so nothing else tells us what remains after deletion.
+        if (valid !== fact) void loadSkippedThread(room, id)?.catch(() => undefined);
+        rows.set(id, {
+          fact: encrypted && valid.presentation ? { ...valid, presentation: undefined } : valid,
+          local:
+            encrypted && valid.presentation
+              ? undefined
+              : scrubAllThreadsLocalEvents(local, removed),
+          replies: valid === fact ? replies : undefined,
+        });
       });
     }
     return rows;

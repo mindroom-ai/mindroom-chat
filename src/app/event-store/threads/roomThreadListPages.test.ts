@@ -11,6 +11,10 @@ import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   hasCompleteServerThreadList,
+  hasReadWholeThreadList,
+  isListedThread,
+  loadSkippedThread,
+  readOlderThreads,
   loadRoomThreads,
   roomThreadListIsComplete,
   roomThreadListIsListed,
@@ -75,7 +79,8 @@ const serve = (
   fail?: (request: ListRequest) => Failure | undefined,
   pageRoots?: (roots: IEvent[], start: number) => Partial<IEvent>[],
   threadCount = THREADS,
-  beforeResponse?: (request: ListRequest) => Promise<void> | undefined
+  beforeResponse?: (request: ListRequest) => Promise<void> | undefined,
+  nextToken?: (from: string | null) => string | undefined
 ) => {
   const all = Array.from({ length: threadCount }, (_, index) => listedRoot(index));
   const lists: Record<string, IEvent[]> = {
@@ -125,7 +130,7 @@ const serve = (
       const roots = list.slice(start, end);
       return json({
         chunk: include === 'all' && pageRoots ? pageRoots(roots, start) : roots,
-        next_batch: end < list.length ? String(end) : undefined,
+        next_batch: nextToken?.(from) ?? (end < list.length ? String(end) : undefined),
       });
     },
   });
@@ -524,12 +529,135 @@ describe('room thread list pages', () => {
       return passed;
     };
 
+    const settleLoad = async (load: Promise<void>, limit = 100, step = 5) => {
+      const outcome = watch(load);
+      await runClockUntil(() => outcome.settled, limit, step);
+      return outcome;
+    };
+
     beforeEach(() => {
       vi.useFakeTimers();
     });
     afterEach(() => {
       vi.useRealTimers();
     });
+
+    const bounded = async (room: Room) => {
+      const load = await settleLoad(
+        loadRoomThreads(room, undefined, undefined, { resume: true, cutoff: 510_000 })
+      );
+      expect(load).toEqual({ settled: true });
+    };
+
+    it('leaves matching roots and the SDK cursor alone, and resumes an interrupted read', async () => {
+      const { room, requests } = serve(undefined, undefined, undefined, 65);
+      await bounded(room);
+      const timeline = room.threadsTimelineSets[0]!.getLiveTimeline();
+      const first = new AbortController();
+      const options = {
+        hasRow: () => true,
+        isSaved: (root: Partial<IEvent>) => root.event_id !== '$thread-35',
+        cutoff: 0,
+      };
+      await settleLoad(
+        readOlderThreads(room, { ...options, signal: first.signal, onLoaded: () => first.abort() })
+      );
+      expect(roomPages(requests)).toEqual([null, '30']);
+      expect(isListedThread(room, '$omitted')).toBeUndefined();
+      await settleLoad(
+        readOlderThreads(room, { ...options, signal: new AbortController().signal })
+      );
+      await readOlderThreads(room, { ...options, signal: new AbortController().signal });
+      expect(roomPages(requests)).toEqual([null, '30', '60']);
+      expect(isListedThread(room, '$thread-63')).toBe(true);
+      expect(isListedThread(room, '$omitted')).toBe(false);
+      expect(timeline.getPaginationToken(Direction.Backward)).toBe('30');
+      expect(room.getThreads()).toHaveLength(46);
+      expect(room.getThread('$thread-35')?.serverThreadSummary?.count).toBe(1);
+      await settleLoad(loadRoomThreads(room, undefined, undefined, { resume: true }));
+      expect(room.getThreads()).toHaveLength(65);
+    });
+
+    it('does not carry root requests from a scrub or a finished list into a new read', async () => {
+      let listed = false;
+      const { room } = serve(
+        undefined,
+        undefined,
+        (roots, start) =>
+          start === 30 && !listed
+            ? roots.filter(({ event_id }) => event_id !== '$thread-35')
+            : roots,
+        65
+      );
+      await bounded(room);
+      const options = {
+        signal: new AbortController().signal,
+        isSaved: () => true,
+        hasRow: () => true,
+      };
+      expect(loadSkippedThread(room, '$thread-39')).toBeUndefined();
+      await settleLoad(readOlderThreads(room, options));
+      expect(hasReadWholeThreadList(room)).toBe(true);
+      expect(room.getThread('$thread-39')).toBeNull();
+      expect(loadSkippedThread(room, '$thread-35', true)).toBeUndefined();
+      listed = true;
+      await settleLoad(readOlderThreads(room, { ...options, hasRow: (id) => id !== '$thread-37' }));
+      expect(room.getThread('$thread-35')).toBeNull();
+    });
+
+    it.each(['between reads', 'during the request'])(
+      'does not reuse the older page age across a sync gap %s',
+      async (when) => {
+        const { room, requests } = serve((room) => {
+          if (when === 'during the request' && requests.at(-1)?.from === '30')
+            room.resetLiveTimeline('sync-back', null);
+        });
+        await bounded(room);
+        const options = {
+          hasRow: () => true,
+          isSaved: () => true,
+          cutoff: 480_000,
+          signal: new AbortController().signal,
+        };
+        const read = await settleLoad(readOlderThreads(room, options));
+        expect(read).toEqual({ settled: true });
+        if (when === 'between reads') {
+          expect(roomPages(requests)).toEqual([null, '30']);
+          room.resetLiveTimeline('sync-back', null);
+          const resumed = await settleLoad(readOlderThreads(room, options));
+          expect(resumed).toEqual({ settled: true });
+        }
+        expect(roomPages(requests)).toEqual([null, '30', '60']);
+      }
+    );
+
+    it.each(['error', 'abort', 'repeat', 'cutoff'])(
+      'does not prove an omission on %s',
+      async (stop) => {
+        const life = new AbortController();
+        const { room } = serve(
+          stop === 'abort' ? () => life.abort() : undefined,
+          ({ from }) => (stop === 'error' && from ? 403 : undefined),
+          undefined,
+          65,
+          undefined,
+          (from) => (stop === 'repeat' && from ? from : undefined)
+        );
+        await bounded(room);
+        const read = await settleLoad(
+          readOlderThreads(room, {
+            hasRow: () => true,
+            isSaved: () => false,
+            cutoff: stop === 'cutoff' ? 510_000 : 0,
+            signal: life.signal,
+          })
+        );
+        expect(read.settled).toBe(true);
+        expect(hasReadWholeThreadList(room)).toBe(false);
+        expect(isListedThread(room, '$omitted')).toBeUndefined();
+        if (stop === 'abort') expect(room.getThread('$thread-35')).toBeNull();
+      }
+    );
 
     it('settles a bounded caller that joins while an older shared page is in flight', async () => {
       const { room, requests } = serve();
@@ -585,8 +713,7 @@ describe('room thread list pages', () => {
         return 'dropped';
       });
 
-      const load = watch(loadRoomThreads(room));
-      await runClockUntil(() => load.settled, 60_000);
+      const load = await settleLoad(loadRoomThreads(room), 60_000);
 
       expect(load).toEqual({ settled: true });
       expect(room.getThreads()).toHaveLength(THREADS);
@@ -606,8 +733,7 @@ describe('room thread list pages', () => {
         return 502;
       });
 
-      const load = watch(loadRoomThreads(room));
-      await runClockUntil(() => load.settled, 60_000);
+      const load = await settleLoad(loadRoomThreads(room), 60_000);
 
       expect(load).toEqual({ settled: true });
       expect(roomThreadListIsComplete(room)).toBe(true);
@@ -697,8 +823,7 @@ describe('room thread list pages', () => {
       expect(requests).toHaveLength(asked);
       expect(roomThreadListIsComplete(room)).toBe(false);
 
-      const second = watch(loadRoomThreads(room));
-      await runClockUntil(() => second.settled, 60_000);
+      const second = await settleLoad(loadRoomThreads(room), 60_000);
 
       expect(second).toEqual({ settled: true });
       expect(roomThreadListIsComplete(room)).toBe(true);
@@ -711,8 +836,7 @@ describe('room thread list pages', () => {
         include === 'all' && from === '90' ? 502 : undefined
       );
 
-      const load = watch(loadRoomThreads(room));
-      await runClockUntil(() => load.settled, 120_000, 100);
+      const load = await settleLoad(loadRoomThreads(room), 120_000, 100);
 
       expect(load.settled).toBe(true);
       expect(load.error).toMatchObject({ httpStatus: 502 });
@@ -728,8 +852,7 @@ describe('room thread list pages', () => {
       });
       vi.spyOn(room.client, 'getSyncState').mockReturnValue(SyncState.Reconnecting);
 
-      const load = watch(loadRoomThreads(room));
-      await runClockUntil(() => load.settled, 300_000, 100);
+      const load = await settleLoad(loadRoomThreads(room), 300_000, 100);
 
       expect(load).toEqual({ settled: true });
       expect(roomThreadListIsComplete(room)).toBe(true);
@@ -741,8 +864,7 @@ describe('room thread list pages', () => {
         include === 'all' && from === '90' ? 403 : undefined
       );
 
-      const load = watch(loadRoomThreads(room));
-      await runClockUntil(() => load.settled, 60_000);
+      const load = await settleLoad(loadRoomThreads(room), 60_000);
 
       expect(load.settled).toBe(true);
       expect(load.error).toMatchObject({ httpStatus: 403 });

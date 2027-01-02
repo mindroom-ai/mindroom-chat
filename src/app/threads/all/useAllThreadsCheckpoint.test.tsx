@@ -130,7 +130,11 @@ import {
 } from '../../event-store/cache/eventRepository';
 import { hasLoadedEveryThreadReply } from '../../event-store/threads/threadUtils';
 import { DAY_MS } from '../../event-store/threads/threadTimeFilter';
-import { loadRoomThreads, roomThreadListIsListed } from '../../event-store/threads/roomThreadList';
+import {
+  hasReadWholeThreadList,
+  loadRoomThreads,
+  roomThreadListIsListed,
+} from '../../event-store/threads/roomThreadList';
 import type { ScrollAnchorMemory, ScrollAnchorSnapshot } from '../../ui/scrollAnchorMemory';
 import { ROOM_OVERVIEW_HEIGHT } from '../../ui/styles/threadHeaderInset';
 import {
@@ -139,6 +143,10 @@ import {
   getCrossRoomThreadIndexKey,
   type CrossRoomThreadIndexEntry,
 } from '../cross-room/crossRoomThreadIndex';
+import {
+  clearThreadSidebarPreferencesStore,
+  makeThreadSidebarPreferencesAtom,
+} from '../cross-room/threadSidebarPreferences';
 import { useCrossRoomThreadIndex } from '../cross-room/useCrossRoomThreadIndex';
 import { QUESTION_WAITS_MS } from '../cross-room/threadSignals';
 import { getThreadSignalsReader } from '../cross-room/threadSignalsReader';
@@ -157,6 +165,8 @@ import * as windowReader from './allThreadsCheckpointWindow';
 import * as checkpointModel from './allThreadsCheckpointModel';
 import * as checkpointProjections from './allThreadsProjection';
 import * as allThreadsModel from './allThreadsModel';
+import { useJoinedRoomThreadLists } from '../page/useJoinedRoomThreadLists';
+import { SHOWN_THREAD_DWELL_MS, useInitializeShownThread } from '../useInitializeShownThread';
 import { useAllThreadsCheckpoint } from './useAllThreadsCheckpoint';
 import { createAllThreadsRoomSnapshot } from './allThreadsRoomSnapshot';
 import { filterAndSortMultiRoomThreads } from './allThreadsModel';
@@ -322,7 +332,7 @@ const setup = (
   };
 };
 
-const controllerWrapper = ({ mx, store }: ReturnType<typeof setup>) => {
+const controllerWrapper = ({ mx, store }: Pick<ReturnType<typeof setup>, 'mx' | 'store'>) => {
   const queryClient = new QueryClient();
   return ({ children }: PropsWithChildren) => (
     <Provider store={store}>
@@ -436,6 +446,7 @@ afterEach(() => {
   clearCompactRoomSectionsStore(ME);
   clearCompactLaterSortStore(ME);
   clearRoomThreadFiltersStore(ME);
+  clearThreadSidebarPreferencesStore(ME);
   resetCacheStoreForTesting();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -1461,7 +1472,7 @@ it('settles the recent range without dropping an older saved row, then resumes w
     expect(await savedIds(ORCHARD)).toContain('$retained');
 
     act(() => result.current.updateFilter((state) => ({ ...state, time: undefined })));
-    await waitFor(() => expect(roomThreadListIsListed(room)).toBe(true));
+    await waitFor(() => expect(hasReadWholeThreadList(room)).toBe(true));
     expect(tokens()).toEqual([null, 'older']);
     expect(result.current.result.effectiveFilterState.time).toBeUndefined();
     expect(result.current.displayKeys).toContain(getCrossRoomThreadIndexKey(ORCHARD, '$retained'));
@@ -4724,7 +4735,7 @@ it('updates and clears current tags on a mounted checkpoint-only card', async ()
 it('keeps hydrated rows on an equal refresh but still honors removals during the read', async () => {
   const room = setup().roomById.get(ORCHARD)!;
   const lease = captureAllThreadsWriteLease(SESSION, ORCHARD);
-  const initial = fact('$root', 'Before');
+  const initial = { ...fact('$root', 'Before'), replyId: '$reply' };
   await seedFacts(lease, [initial]);
   const snapshot = createAllThreadsRoomSnapshot(room, lease, new Set(), [initial]);
   const local = { root: root() };
@@ -4735,6 +4746,9 @@ it('keeps hydrated rows on an equal refresh but still honors removals during the
   expect.soft(snapshot.read().get(initial.id)?.fact).toBe(initial);
   expect.soft(snapshot.read().get(initial.id)?.local).toBe(local);
   expect.soft(snapshot.read().get(initial.id)?.replies).toBe(replies);
+  await deleteRoomEventsFromCache(SESSION, ORCHARD, ['$reply']);
+  expect(snapshot.read().get(initial.id)?.fact).toMatchObject({ id: initial.id });
+  expect(snapshot.read().get(initial.id)?.fact.replyId).toBeUndefined();
   await deleteRoomEventsFromCache(SESSION, ORCHARD, [initial.id]);
   expect(snapshot.read().has(initial.id)).toBe(false);
   snapshot.include(page, 'refresh');
@@ -4880,7 +4894,7 @@ it.each([
 
 // Mount the actual list consumers, without any card or viewport. A fresh client has
 // no saved SDK sync. Leave both the room listing and /messages outstanding.
-const coldVisit = (children = [ORCHARD], roomIds?: string[]) => {
+const coldVisit = (children = [ORCHARD], roomIds?: string[], serveLists = false) => {
   const client = setup(false, '', false, false, roomIds);
   const { store, roomById, mx } = client;
   vi.mocked(mx.http.authedRequest).mockReturnValue(new Promise(() => {}));
@@ -4894,8 +4908,11 @@ const coldVisit = (children = [ORCHARD], roomIds?: string[]) => {
     children,
     chatRoom: false,
   });
-  for (const r of roomById.values())
-    vi.spyOn(r, 'fetchRoomThreads').mockReturnValue(new Promise(() => {}));
+  if (serveLists)
+    store.set(crossRoomThreadIndexAtom, (snapshot) => ({ ...snapshot, bootstrapped: true }));
+  else
+    for (const r of roomById.values())
+      vi.spyOn(r, 'fetchRoomThreads').mockReturnValue(new Promise(() => {}));
   const wrapper = controllerWrapper(client);
   const multi = (
     scope: 'space' | 'all',
@@ -4954,6 +4971,520 @@ const coldVisit = (children = [ORCHARD], roomIds?: string[]) => {
   };
   return { room, space, multi, compact, store, wrapper };
 };
+
+const withBundledEdit = <T extends MatrixEvent['event']>(
+  event: T,
+  body: string,
+  ts: number,
+  id = `${event.event_id}-edit`
+) => ({
+  ...event,
+  unsigned: {
+    ...event.unsigned,
+    'm.relations': {
+      ...event.unsigned?.['m.relations'],
+      'm.replace': {
+        event_id: id,
+        type: event.type,
+        sender: event.sender,
+        origin_server_ts: ts,
+        content: {
+          msgtype: 'm.text',
+          body: `* ${body}`,
+          'm.new_content': { msgtype: 'm.text', body },
+          'm.relates_to': { rel_type: 'm.replace', event_id: event.event_id },
+        },
+      },
+    },
+  },
+});
+
+const olderIOS = (firstSize = 30, roomIds = [ORCHARD]) => {
+  vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('ios');
+  vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
+  const { hasServerSideSupport, hasServerSideListSupport } = Thread;
+  Thread.hasServerSideSupport = Thread.hasServerSideListSupport = FeatureSupport.Stable;
+  onTestFinished(() => {
+    Object.assign(Thread, { hasServerSideSupport, hasServerSideListSupport });
+  });
+  const visit = coldVisit(roomIds, roomIds, true);
+  const { room } = visit;
+  const recent = Date.now() - 16 * DAY_MS;
+  const raw = (id: string, ts: number, answer = reply(`${id}-reply`, ts + 1, `Answer ${id}`)) => ({
+    ...root().event,
+    event_id: id,
+    origin_server_ts: ts,
+    sender: ME,
+    unsigned: {
+      'm.relations': {
+        'm.thread': {
+          count: 2,
+          latest_event: {
+            ...answer.event,
+            sender: ME,
+            content: {
+              ...answer.getContent(),
+              'm.relates_to': { rel_type: 'm.thread', event_id: id },
+            },
+          },
+          current_user_participated: true,
+        },
+      },
+    },
+  });
+  const first = Array.from({ length: firstSize }, (_, i) => raw(`$sample-${i}`, recent - i));
+  const kept = raw('$kept', recent - 100);
+  const omitted = raw('$omitted', recent - 200);
+  const tokens: (string | null | undefined)[] = [];
+  const pages = (
+    older: MatrixEvent['event'][],
+    end?: string,
+    fetchRoot?: (id: string) => MatrixEvent['event'] | undefined
+  ) =>
+    vi.mocked(room.client.http.authedRequest).mockImplementation((_method, path, query) => {
+      const id = path.split('/event/')[1];
+      const root = id && fetchRoot?.(decodeURIComponent(id));
+      if (root) return Promise.resolve(root);
+      if (!path.endsWith('/threads') || query?.include !== 'all')
+        return Promise.resolve({ chunk: [] });
+      const from = query.from as string | undefined;
+      tokens.push(from ?? null);
+      return Promise.resolve(
+        from
+          ? { chunk: structuredClone(older), next_batch: end }
+          : { chunk: structuredClone(first), next_batch: 'older' }
+      );
+    });
+  const saveRows = (...rows: MatrixEvent['event'][]) => {
+    const priorRoom = setup(false, '', false, false, [ORCHARD]).roomById.get(ORCHARD)!;
+    const before = rows.map((wire) => {
+      const event = priorRoom.client.getEventMapper()(structuredClone(wire));
+      priorRoom.processListedThreadRoots([event], true, [wire]);
+      return captureLive(priorRoom, liveEntry(priorRoom, event));
+    });
+    return seedFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), before);
+  };
+  const open = (scope: 'all' | 'space') => {
+    const view = visit.multi(scope);
+    act(() => view.result.current.resetFilters());
+    return view;
+  };
+  return { ...visit, raw, recent, kept, omitted, tokens, pages, saveRows, open };
+};
+
+it('shows the empty All threads state on iOS without rooms', async () => {
+  vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('ios');
+  vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
+  const client = setup(false, '', false, false, []);
+  client.store.set(crossRoomThreadIndexAtom, (snapshot) => ({ ...snapshot, bootstrapped: true }));
+  const view = renderHook(() => useAllThreadsController(ALL_THREADS_SCOPE), {
+    wrapper: controllerWrapper(client),
+  });
+  await waitFor(() => expect(view.result.current.emptyKey).toBe('no-rooms'));
+  expect(view.result.current.showLoading).toBe(false);
+});
+
+it('drops a skipped card when its dwell finds no replies', async () => {
+  const { room, kept, pages, saveRows, open, wrapper } = olderIOS();
+  await saveRows(kept);
+  const rootFetched = vi.fn(() => ({ ...kept, unsigned: {} }));
+  pages([kept], undefined, (id) => (id === kept.event_id ? rootFetched() : undefined));
+  const view = open('all');
+  const key = getCrossRoomThreadIndexKey(ORCHARD, kept.event_id);
+  await waitFor(() => expect(view.result.current.isSettled).toBe(true));
+  expect(view.result.current.displayKeys).toContain(key);
+  expect(room.getThread(kept.event_id)).toBeNull();
+  const Card = () => <div ref={useInitializeShownThread(ORCHARD, kept.event_id)} />;
+  render(<Card />, { wrapper });
+  act(() => {
+    room.client.emit(ClientEvent.Sync, SyncState.Syncing, null, {});
+  });
+  await waitFor(() => expect(rootFetched).toHaveBeenCalledOnce());
+  await waitFor(() => expect(view.result.current.displayKeys).not.toContain(key));
+  expect(room.getThread(kept.event_id)).toBeNull();
+});
+
+it('loads an already mounted card and matching rows from the last seven days', async () => {
+  const { room, raw, recent, kept, pages, saveRows, wrapper } = olderIOS();
+  stubResizeObserver();
+  stubCompactLayout({ viewAttr: 'data-space-threads-list' });
+  room.currentState.setStateEvents([
+    new MatrixEvent({
+      ...root().event,
+      type: StateEvent.RoomPowerLevels,
+      state_key: '',
+      content: { users: { [ME]: 0 }, state_default: 50 },
+    }),
+  ]);
+  const mounted = raw('$mounted', recent - 20);
+  const newRow = raw('$new-row', Date.now() - 6 * DAY_MS);
+  await saveRows(kept, mounted, newRow);
+  const http = pages([kept, mounted, newRow]);
+  const list = http.getMockImplementation()!;
+  const older = deferred<void>();
+  http.mockImplementation(async (...args) => {
+    if (args[2]?.from === 'older') await older.promise;
+    return list(...args);
+  });
+  const view = render(<AllThreadsView scope={ALL_THREADS_SCOPE} />, { wrapper });
+  fireEvent.click(screen.getByRole('button', { name: 'Time: Last 14 days' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Any time' }));
+  await waitFor(() =>
+    expect(view.container.querySelector('[data-thread-root-id="$mounted"]')).not.toBeNull()
+  );
+  expect(room.getThread(mounted.event_id)).toBeNull();
+  act(() => {
+    room.client.emit(ClientEvent.Sync, SyncState.Syncing, null, {});
+  });
+  await act(() => new Promise((resolve) => setTimeout(resolve, SHOWN_THREAD_DWELL_MS + 25)));
+  await act(async () => older.resolve());
+  await waitFor(() => expect(room.getThread(mounted.event_id)?.id).toBe(mounted.event_id));
+  expect(room.getThread(newRow.event_id)?.id).toBe(newRow.event_id);
+});
+
+it('skips a saved thread after its complete SDK history was projected', async () => {
+  const { room, raw, recent, pages, open } = olderIOS();
+  const wire = raw('$complete', recent - 100);
+  const bundle = wire.unsigned['m.relations']['m.thread'];
+  bundle.count = 1;
+  const priorRoom = setup().roomById.get(ORCHARD)!;
+  const mapper = priorRoom.client.getEventMapper();
+  priorRoom.processListedThreadRoots([mapper(structuredClone(wire))], true, [wire]);
+  vi.mocked(priorRoom.client.http.authedRequest).mockImplementation((_method, path) =>
+    Promise.resolve(path.includes('/event/') ? wire : { chunk: [bundle.latest_event] })
+  );
+  const thread = priorRoom.getThread(wire.event_id)!;
+  await thread.initialize();
+  expect(hasLoadedEveryThreadReply(thread)).toBe(true);
+  const saved = captureLive(priorRoom, liveEntry(priorRoom, thread.rootEvent));
+  expect(saved.confirmedCount).toMatchObject({ viewerParticipated: undefined });
+  await seedFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [saved]);
+  pages([wire]);
+  const all = open('all');
+  await waitFor(() => expect(all.result.current.isSettled).toBe(true));
+  expect(room.getThread(wire.event_id)).toBeNull();
+  expect(all.result.current.displayKeys).toContain(
+    getCrossRoomThreadIndexKey(ORCHARD, wire.event_id)
+  );
+});
+
+it.each(['edit', 'reply', 'last reply', 'last reply before end'])(
+  'refreshes a skipped row after a live deletion of its %s',
+  async (kind) => {
+    const { room, raw, recent, pages, saveRows, open, wrapper } = olderIOS();
+    const id = '$repair';
+    const prior = raw(id, recent - 100);
+    const latest = prior.unsigned['m.relations']['m.thread'].latest_event;
+    const editId = '$answer-edit';
+    const survivor = raw(id, recent - 100, reply('$survivor', recent - 100, 'Surviving answer'));
+    survivor.unsigned['m.relations']['m.thread'].count = 1;
+    if (kind === 'edit')
+      latest.unsigned = withBundledEdit(latest, 'Edited answer', recent - 90, editId).unsigned;
+    await saveRows(prior);
+    pages([prior], kind === 'last reply before end' ? 'older' : undefined, (rootId) => {
+      if (rootId !== id) return undefined;
+      if (kind.startsWith('last reply')) return { ...prior, unsigned: {} };
+      return kind === 'edit' ? raw(id, recent - 100) : survivor;
+    });
+    renderHook(useCrossRoomThreadIndex, { wrapper });
+    const view = open('all');
+    const key = getCrossRoomThreadIndexKey(ORCHARD, id);
+    await waitFor(() => expect(view.result.current.isSettled).toBe(true));
+    expect(view.result.current.displayKeys).toContain(key);
+    expect(room.getThread(id)).toBeNull();
+    await act(() =>
+      deleteRoomEventsFromCache(SESSION, ORCHARD, [kind === 'edit' ? editId : latest.event_id!])
+    );
+    await waitFor(() => {
+      if (kind.startsWith('last reply')) expect(view.result.current.displayKeys).not.toContain(key);
+      else
+        expect(
+          view.result.current.result.entryByKey.get(key)?.threadRecord.presentation
+            .latestReplyPreviewText
+        ).toBe(kind === 'edit' ? 'Answer $repair' : 'Surviving answer');
+    });
+  }
+);
+
+it('keeps matching rows in order, drops an omitted row, and shares the completed read with Space', async () => {
+  const { room, kept, omitted, tokens, pages, saveRows, open } = olderIOS();
+  await saveRows(kept, omitted);
+  pages([kept]);
+  const all = open('all');
+  await waitFor(() => expect(all.result.current.isSettled).toBe(true));
+  const key = getCrossRoomThreadIndexKey(ORCHARD, kept.event_id);
+  const preview = (view: typeof all) =>
+    view.result.current.result.entryByKey.get(key)?.threadRecord.presentation
+      .latestReplyPreviewText;
+  expect(preview(all)).toBe('Answer $kept');
+  expect(all.result.current.displayKeys).toHaveLength(31);
+  expect(all.result.current.displayKeys.at(-1)).toBe(key);
+  expect(room.getThread(kept.event_id)).toBeNull();
+  expect(all.result.current.displayKeys).not.toContain(
+    getCrossRoomThreadIndexKey(ORCHARD, omitted.event_id)
+  );
+  expect(tokens).toEqual([null, 'older']);
+  all.unmount();
+  const space = open('space');
+  await waitFor(() => expect(space.result.current.isSettled).toBe(true));
+  expect(preview(space)).toBe('Answer $kept');
+  expect(room.getThread(kept.event_id)).toBeNull();
+  expect(tokens).toEqual([null, 'older']);
+  await act(() => clearRoomCachedContent(SESSION, ORCHARD));
+  await waitFor(() =>
+    expect(room.getThread(kept.event_id)?.rootEvent?.getId()).toBe(kept.event_id)
+  );
+  expect(preview(space)).toBe('Answer $kept');
+  expect(tokens).toEqual([null, 'older', 'older']);
+});
+
+it('keeps a finished Space list when a skipped root is deleted', async () => {
+  const { kept, omitted, tokens, pages, saveRows, open } = olderIOS();
+  await saveRows(kept, omitted);
+  pages([kept]);
+  const space = open('space');
+  const key = (id: string) => getCrossRoomThreadIndexKey(ORCHARD, id);
+  await waitFor(() => expect(space.result.current.isSettled).toBe(true));
+  expect(space.result.current.displayKeys).toContain(key(kept.event_id));
+  expect(space.result.current.displayKeys).not.toContain(key(omitted.event_id));
+  await act(() => deleteRoomEventsFromCache(SESSION, ORCHARD, [kept.event_id]));
+  space.unmount();
+  const back = open('space');
+  await waitFor(() => expect(back.result.current.isSettled).toBe(true));
+  expect(back.result.current.displayKeys).not.toContain(key(kept.event_id));
+  expect(back.result.current.displayKeys).not.toContain(key(omitted.event_id));
+  expect(tokens).toEqual([null, 'older']);
+});
+
+it('pages encrypted rooms while a cold iOS cache restore is pending', async () => {
+  const { room, kept, pages, open } = olderIOS(1, [ORCHARD, GARDEN]);
+  const encrypted = room.client.getRoom(GARDEN)!;
+  encrypted.currentState.setStateEvents([
+    new MatrixEvent({
+      ...root().event,
+      room_id: GARDEN,
+      type: 'm.room.encryption',
+      state_key: '',
+      content: { algorithm: 'm.megolm.v1.aes-sha2' },
+    }),
+  ]);
+  const http = pages([kept]);
+  const { release } = holdNextCheckpointRead();
+  try {
+    open('all');
+    const requested = (id: string) =>
+      http.mock.calls.some(
+        ([, path, query]) => decodeURIComponent(path).includes(id) && query?.from === 'older'
+      );
+    await waitFor(() => expect(roomThreadListIsListed(encrypted)).toBe(true));
+    expect(requested(GARDEN)).toBe(true);
+    expect(requested(ORCHARD)).toBe(false);
+  } finally {
+    await act(async () => release());
+  }
+});
+
+it('loads a skipped thread in Space when its first cache restore fails', async () => {
+  const { room, kept, tokens, pages, saveRows, open } = olderIOS();
+  await saveRows(kept);
+  pages([kept]);
+  const all = open('all');
+  await waitFor(() => expect(all.result.current.isSettled).toBe(true));
+  expect(room.getThread(kept.event_id)).toBeNull();
+  expect(tokens).toEqual([null, 'older']);
+  all.unmount();
+
+  vi.spyOn(eventRepository, 'loadAllThreadsCheckpoint').mockRejectedValueOnce(new Error('offline'));
+  const space = open('space');
+  await waitFor(() => expect(space.result.current.isSettled).toBe(true));
+  expect(space.result.current.displayKeys).toContain(
+    getCrossRoomThreadIndexKey(ORCHARD, kept.event_id)
+  );
+  expect(room.getThread(kept.event_id)?.serverThreadSummary?.count).toBe(2);
+  expect(tokens).toEqual([null, 'older', 'older']);
+});
+
+it('loads new replies, reply edits, removed edits, titles, root edits and fewer replies', async () => {
+  const { room, raw, recent, pages, saveRows, open, wrapper } = olderIOS();
+  const ts = recent - 100;
+  const revisedAnswer = (id: string, body: string) =>
+    new MatrixEvent(
+      withBundledEdit(
+        { ...reply(`${id}-reply`, ts + 1, `Answer ${id}`).event, sender: ME },
+        body,
+        ts + 20
+      )
+    );
+  const title = reply('$notice', ts + 10, 'Rosemary garden', {
+    msgtype: 'm.notice',
+    'io.mindroom.thread_summary': { version: 1, summary: 'Rosemary garden' },
+  });
+  const withTitle = raw('$title', ts, title);
+  const bundle = withTitle.unsigned['m.relations']['m.thread'];
+  Object.assign(bundle, {
+    'io.mindroom.title': bundle.latest_event,
+    'io.mindroom.latest_reply': raw('$title', ts).unsigned['m.relations']['m.thread'].latest_event,
+  });
+  const before = [
+    raw('$new', ts),
+    raw('$edit', ts),
+    raw('$undo-edit', ts, revisedAnswer('$undo-edit', 'Before undo')),
+    raw('$title', ts),
+    raw('$root-edit', ts),
+    raw('$fewer', ts),
+  ];
+  await saveRows(...before);
+  await deleteRoomEventsFromCache(SESSION, ORCHARD, ['$undo-edit-reply-edit']);
+  const after = [
+    raw('$new', ts, reply('$newest', ts + 2, 'A new reply')),
+    raw('$edit', ts, revisedAnswer('$edit', 'Edited reply')),
+    raw('$undo-edit', ts),
+    withTitle,
+    withBundledEdit(raw('$root-edit', ts), 'Edited root', ts + 20),
+    raw('$fewer', ts, reply('$surviving', ts, 'Surviving reply')),
+  ];
+  after[5]!.unsigned['m.relations']['m.thread'].count = 1;
+  pages(after);
+  renderHook(useCrossRoomThreadIndex, { wrapper });
+  const view = open('all');
+  const card = (id: string) =>
+    view.result.current.result.entryByKey.get(getCrossRoomThreadIndexKey(ORCHARD, id));
+  await waitFor(() => {
+    expect(card('$new')?.threadRecord.presentation.latestReplyPreviewText).toBe('A new reply');
+    expect(card('$edit')?.threadRecord.presentation.latestReplyPreviewText).toBe('Edited reply');
+    expect(card('$undo-edit')?.threadRecord.presentation.latestReplyPreviewText).toBe(
+      'Answer $undo-edit'
+    );
+    expect(card('$title')?.threadRecord.presentation.summaryText).toBe('Rosemary garden');
+    expect(card('$root-edit')?.threadRecord.presentation.rootPreviewText).toBe('Edited root');
+    expect(card('$fewer')?.threadRecord.presentation.latestReplyPreviewText).toBe(
+      'Surviving reply'
+    );
+    expect(card('$fewer')?.threadRecord.status.replyCount).toBe(1);
+  });
+  expect(after.every(({ event_id }) => room.getThread(event_id)?.serverThreadSummary)).toBe(true);
+});
+
+it('loads old sidebar pins and snoozes, but not quiet rows', async () => {
+  const { room, store, raw, recent, kept, pages, saveRows, open } = olderIOS();
+  const [pin, snooze, woke] = ['$pin', '$snooze', '$woke'].map((id) => raw(id, recent - 100));
+  store.set(makeThreadSidebarPreferencesAtom(ME), {
+    type: 'TOGGLE_PIN',
+    threadKey: getCrossRoomThreadIndexKey(ORCHARD, '$pin'),
+  });
+  const now = Date.now();
+  room.currentState.setStateEvents([
+    ...['$snooze', '$woke'].map(
+      (id, i) =>
+        new MatrixEvent({
+          ...root().event,
+          event_id: `${id}-tag`,
+          type: MINDROOM_THREAD_TAGS_EVENT,
+          sender: ME,
+          state_key: JSON.stringify([id, SNOOZED_TAG]),
+          content: {
+            set_by: ME,
+            set_at: new Date(now - DAY_MS).toISOString(),
+            data: { until: new Date(now + (i ? -1 : 1) * 60_000).toISOString() },
+          },
+        })
+    ),
+  ]);
+  const rows = [pin!, snooze!, woke!, kept];
+  await saveRows(...rows);
+  pages(rows);
+  const all = open('all');
+  await waitFor(() => expect(all.result.current.isSettled).toBe(true));
+  expect(rows.map(({ event_id }) => room.getThread(event_id)?.id)).toEqual([
+    '$pin',
+    '$snooze',
+    '$woke',
+    undefined,
+  ]);
+});
+
+it.each([14, null, undefined])(
+  'uses the older reader after only the first SDK page (%s)',
+  async (days) => {
+    const { room, kept, tokens, pages, wrapper } = olderIOS(1);
+    pages([kept]);
+    const gate = deferred<void>();
+    const read = vi.fn(() => gate.promise);
+    const { result } = renderHook(
+      () =>
+        useJoinedRoomThreadLists(
+          true,
+          [room.roomId],
+          true,
+          'foreground',
+          undefined,
+          undefined,
+          undefined,
+          days,
+          read
+        ),
+      { wrapper }
+    );
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+    expect(read).toHaveBeenCalledWith(
+      room,
+      expect.any(AbortSignal),
+      typeof days === 'number' ? expect.any(Number) : undefined
+    );
+    expect(result.current).toBe(false);
+    expect(tokens).toEqual([null]);
+    expect(room.getThread(kept.event_id)).toBeNull();
+    await act(async () => gate.resolve());
+    await waitFor(() => expect(result.current).toBe(true));
+  }
+);
+
+it.each(['all', 'space'] as const)(
+  'reuses a finished %s list after every thread was loaded',
+  async (scope) => {
+    const { room, kept, tokens, pages, saveRows, open } = olderIOS();
+    await saveRows(kept);
+    kept.unsigned['m.relations']['m.thread'].count = 3;
+    pages([kept]);
+    const view = open(scope);
+    await waitFor(() => expect(view.result.current.isSettled).toBe(true));
+    expect(room.getThread(kept.event_id)?.serverThreadSummary?.count).toBe(3);
+    await waitFor(async () => expect(await savedIds(ORCHARD)).toContain(kept.event_id));
+    view.unmount();
+    const back = open(scope);
+    await waitFor(() => expect(back.result.current.isSettled).toBe(true));
+    expect(tokens).toEqual([null, 'older']);
+    expect(roomThreadListIsListed(room)).toBe(false);
+  }
+);
+
+it('restores beyond the default catalogue limit on cold iOS', async () => {
+  const { kept, room, pages, saveRows, open } = olderIOS();
+  await saveRows(kept);
+  await seedFacts(
+    captureAllThreadsWriteLease(SESSION, ORCHARD),
+    Array.from({ length: THREAD_CATALOGUE_LIMIT }, (_, i) => ({
+      ...fact(`$newer-${i}`, 'Newer saved card'),
+      activity: Date.now() - DAY_MS,
+    }))
+  );
+  pages([kept]);
+  const view = open('all');
+  await waitFor(() => expect(view.result.current.isSettled).toBe(true), { timeout: 5000 });
+  expect(room.getThread(kept.event_id)).toBeNull();
+  expect(view.result.current.displayKeys).toContain(
+    getCrossRoomThreadIndexKey(ORCHARD, kept.event_id)
+  );
+}, 15000);
+
+it('loads unknown threads with a disabled cache', async () => {
+  const { room, kept, pages, open } = olderIOS();
+  vi.stubGlobal('indexedDB', undefined);
+  pages([kept]);
+  const view = open('all');
+  await waitFor(() => expect(view.result.current.isSettled).toBe(true));
+  expect(room.getThread(kept.event_id)?.serverThreadSummary?.count).toBe(2);
+});
 
 it.each(['all', 'space'] as const)(
   'keeps a card in %s read after its cached reply leaves the viewport',

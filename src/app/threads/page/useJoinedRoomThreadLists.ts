@@ -19,6 +19,12 @@ import { isNavigationMotionActive, waitForInteractionIdle } from '../../navigati
 /** Rooms whose lists load at the same time; the rest wait their turn. */
 const PARALLEL_ROOMS = 3;
 const BACKGROUND_ROOM_GAP_MS = 500;
+type ReadOlder = (room: Room, signal: AbortSignal, cutoff?: number) => Promise<void>;
+type ListRange = { withinDays?: number | null; readOlder?: ReadOlder };
+
+const sameRange = (range: ListRange, withinDays: ListRange['withinDays'], readOlder?: ReadOlder) =>
+  range.withinDays === withinDays && range.readOlder === readOlder;
+
 const NO_PRIORITY_ROOMS: readonly string[] = [];
 const shouldPauseBackgroundListing = () =>
   (typeof document !== 'undefined' && document.hidden) || isNavigationMotionActive();
@@ -39,6 +45,7 @@ export const isListedRoom = (room: Room | null): room is Room =>
  *
  * With `allPages`, answers whether every targeted list has arrived or this range's attempts ended.
  * `withinDays` bounds the visit; `null` resumes unbounded after clearing the time filter.
+ * When provided, `readOlder` takes over from the SDK after the first page.
  */
 export const useJoinedRoomThreadLists = (
   allPages = false,
@@ -48,24 +55,26 @@ export const useJoinedRoomThreadLists = (
   priorityRoomIds: readonly string[] = NO_PRIORITY_ROOMS,
   onListed?: (room: Room) => void,
   onPage?: () => void,
-  withinDays?: number | null
+  withinDays?: number | null,
+  readOlder?: ReadOlder
 ): boolean => {
   const mx = useMatrixClient();
   const joinedRoomIds = useAtomValue(allRoomsAtom);
   const roomIdsKey = (roomIds ?? joinedRoomIds).join('\0');
   const targetRoomIds = useMemo(() => (roomIdsKey ? roomIdsKey.split('\0') : []), [roomIdsKey]);
-  const attemptsRef = useRef<{
-    client: typeof mx;
-    rooms: Set<string>;
-    initialRevisions: WeakMap<Room, number>;
-    withinDays?: number | null;
-  }>(undefined);
+  const attemptsRef = useRef<
+    ListRange & {
+      client: typeof mx;
+      rooms: Set<string>;
+      initialRevisions: WeakMap<Room, number>;
+    }
+  >(undefined);
   const targetRooms = useMemo(
     () => targetRoomIds.map((roomId) => mx.getRoom(roomId)).filter(isListedRoom),
     [mx, targetRoomIds]
   );
   const priority = useLatestRef(priorityRoomIds);
-  const [finished, setFinished] = useState<{ rooms: Room[]; withinDays?: number | null }>();
+  const [finished, setFinished] = useState<ListRange & { rooms: Room[] }>();
   const foregroundAllPages = allPages && mode === 'foreground';
 
   useEffect(() => {
@@ -79,7 +88,8 @@ export const useJoinedRoomThreadLists = (
     if (attemptsRef.current?.client !== mx) {
       attemptsRef.current = { client: mx, rooms: new Set(), initialRevisions: new WeakMap() };
     }
-    if (attemptsRef.current.withinDays !== withinDays) {
+    if (!sameRange(attemptsRef.current, withinDays, readOlder)) {
+      attemptsRef.current.readOlder = readOlder;
       attemptsRef.current.withinDays = withinDays;
       attemptsRef.current.rooms.clear();
     }
@@ -91,7 +101,7 @@ export const useJoinedRoomThreadLists = (
     const needsList = (room: Room) =>
       !attempted.has(room.roomId) && (!background || !roomThreadListHasFirstPage(room));
     const waiting = targetRooms.filter(needsList);
-    const finish = () => setFinished({ rooms: targetRooms, withinDays });
+    const finish = () => setFinished({ rooms: targetRooms, withinDays, readOlder });
     if (allPages) {
       if (waiting.length === 0) finish();
       else {
@@ -99,7 +109,7 @@ export const useJoinedRoomThreadLists = (
         setFinished((previous) =>
           foregroundAllPages &&
           previous?.rooms === targetRooms &&
-          previous.withinDays === withinDays
+          sameRange(previous, withinDays, readOlder)
             ? previous
             : undefined
         );
@@ -165,7 +175,11 @@ export const useJoinedRoomThreadLists = (
           room,
           allPages ? (resumeRoom ? onResumePage(room) : onPage) : leave,
           page.signal,
-          resumeRoom ? { resume: true, cutoff } : undefined
+          readOlder
+            ? { resume: true, cutoff: Infinity }
+            : resumeRoom
+              ? { resume: true, cutoff }
+              : undefined
         );
         if (
           !visit.signal.aborted &&
@@ -176,6 +190,7 @@ export const useJoinedRoomThreadLists = (
           initialRevisions.set(room, roomThreadListRevision(room));
           onListed(room);
         }
+        if (readOlder && !page.signal.aborted) await readOlder(room, page.signal, cutoff);
         if ((allPages || page.signal.aborted) && !visit.signal.aborted) attempted.add(room.roomId);
       } catch {
         // A room whose list fails keeps the threads it knows; the others go on.
@@ -249,11 +264,12 @@ export const useJoinedRoomThreadLists = (
     onListed,
     onPage,
     withinDays,
+    readOlder,
     foregroundAllPages,
   ]);
 
   return (
-    (allPages && finished?.rooms === targetRooms && finished.withinDays === withinDays) ||
+    (allPages && finished?.rooms === targetRooms && sameRange(finished, withinDays, readOlder)) ||
     targetRooms.every(roomThreadListIsListed)
   );
 };
