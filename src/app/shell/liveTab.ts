@@ -7,9 +7,9 @@ type Status = 'starting' | 'paused' | 'busy' | 'waiting' | 'live';
 type Message = { type: 'ask'; id: string; force: boolean } | { type: 'busy'; id: string };
 type Bid = { ask: Extract<Message, { type: 'ask' }>; controller: AbortController; timer: number };
 
-const withTabStorage = <T>(use: (storage: Storage) => T): T | undefined => {
+const withTabStorage = <T>(action: (storage: Storage) => T): T | undefined => {
   try {
-    return use(sessionStorage);
+    return action(sessionStorage);
   } catch {
     return undefined;
   }
