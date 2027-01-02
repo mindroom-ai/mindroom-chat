@@ -1,4 +1,3 @@
-import React from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { act, create } from 'react-test-renderer';
 import { Text } from 'folds';
@@ -37,15 +36,13 @@ describe('AuthFlowsLoader', () => {
     let renderer: ReturnType<typeof create>;
     await act(async () => {
       renderer = create(
-        React.createElement(
-          I18nextProvider,
-          { i18n: language },
-          React.createElement(
-            AutoDiscoveryInfoProvider,
-            { value: { 'm.homeserver': { base_url: 'https://example.com' } } },
-            React.createElement(AuthFlowsLoader, { children: () => null })
-          )
-        )
+        <I18nextProvider i18n={language}>
+          <AutoDiscoveryInfoProvider
+            value={{ 'm.homeserver': { base_url: 'https://example.com' } }}
+          >
+            <AuthFlowsLoader>{() => null}</AuthFlowsLoader>
+          </AutoDiscoveryInfoProvider>
+        </I18nextProvider>
       );
       await flushPromises();
     });
@@ -76,13 +73,9 @@ describe('AuthFlowsLoader', () => {
     let renderer!: ReturnType<typeof create>;
     await act(async () => {
       renderer = create(
-        React.createElement(
-          AutoDiscoveryInfoProvider,
-          { value: { 'm.homeserver': { base_url: 'https://example.com' } } },
-          React.createElement(AuthFlowsLoader, {
-            children: () => React.createElement(Text, null, 'Loaded'),
-          })
-        )
+        <AutoDiscoveryInfoProvider value={{ 'm.homeserver': { base_url: 'https://example.com' } }}>
+          <AuthFlowsLoader>{() => <Text>Loaded</Text>}</AuthFlowsLoader>
+        </AutoDiscoveryInfoProvider>
       );
       await flushPromises();
     });
