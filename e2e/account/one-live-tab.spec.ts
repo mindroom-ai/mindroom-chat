@@ -150,13 +150,19 @@ const firstSignIn = async (context: BrowserContext, page: Page, engine: string) 
       if (document.body?.innerText.includes('Encryption keys lost')) note('Encryption keys lost');
     }).observe(document, { childList: true, subtree: true });
   });
+  await page.goto(buildLoginPath(HOMESERVER));
+  const login = page.getByRole('button', { name: 'Login', exact: true });
+  await expect(login).toBeVisible();
   const other = await context.newPage();
   await other.addInitScript(() => {
     Object.defineProperty(document, 'visibilityState', { value: 'hidden' });
   });
   await other.goto(buildLoginPath(HOMESERVER));
-  await expect(other.getByRole('button', { name: 'Login', exact: true })).toBeVisible();
-  await loginWithPassword(page, { homeserver: HOMESERVER, ...account });
+  await expect(paused(other)).toBeVisible();
+  await page.locator('input[name="usernameInput"]').fill(account.username);
+  await page.locator('input[name="passwordInput"]').fill(PASSWORD);
+  await login.click();
+  await expect(activeAccountButton(page)).toBeVisible({ timeout: 30_000 });
   await expect(paused(other)).toBeVisible({ timeout: 30_000 });
   expect(problems).toEqual([]);
 };

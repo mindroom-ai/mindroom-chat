@@ -129,7 +129,7 @@ test("signing out deletes the account's plugin storage and the plugin forgets th
     const reloaded = page.waitForEvent('load');
     await logoutActiveAccount(page);
     await reloaded;
-    await expect(page.getByRole('button', { name: 'Login', exact: true })).toBeVisible();
+    await expect(page).toHaveURL(/\/login(?:\/|$)/);
     await expect(paused).toHaveURL(new URL(threadPath, server.origin).href);
     await expect(paused.getByRole('heading', { name: 'Chat is paused in this tab' })).toBeVisible();
     expect(await pluginKeysOf(page, alice.userId)).toEqual([]);
@@ -142,6 +142,7 @@ test("signing out deletes the account's plugin storage and the plugin forgets th
       `mindroom.plugin:${encodeURIComponent(alice.userId)}/example/raced`
     );
     await page.reload();
+    await expect(page.getByRole('main')).toBeVisible();
     expect(await pluginKeysOf(page, alice.userId)).toEqual([]);
 
     // The live login page yields. The guard in the new owner saves the thread before login.
