@@ -131,7 +131,7 @@ Stepping is unavailable while a distinct kept thread is active.
 Back and a committed phone swipe leave the thread with the draft recoverable, while a cancelled swipe leaves both editors in place.
 Changing the main thread or switching between rooms in the same view can leave the side editor mounted and does not make its answer a reason to block the main navigation.
 Moving between a room and an All threads overview restores the kept thread's composer draft and pin.
-Transient work in the kept thread, such as an unsent workflow answer or an open message edit, blocks replacement; a recoverable draft alone does not.
+An unsent workflow answer or an open message edit in the kept thread blocks pinning a different thread in its place; a recoverable draft alone does not.
 Explicitly closing the kept thread removes the pin without a navigation hold.
 
 ### Searching downloaded history
