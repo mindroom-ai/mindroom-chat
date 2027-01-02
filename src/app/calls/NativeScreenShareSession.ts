@@ -14,7 +14,6 @@ import { screenCompanionDeviceId } from './callResume';
 import { requestSfuGrant } from './rtcFocus';
 import {
   nativeScreenShare,
-  type NativeScreenSharePlugin,
   type NativeScreenShareSheetStrings,
   type NativeScreenShareStateEvent,
 } from './nativeScreenShare';
@@ -31,15 +30,6 @@ const USE_KEY_DELAY_MS = 1_000;
 const randomKey = () => crypto.getRandomValues(new Uint8Array(32));
 const sentMarker = (identity: string, createdTs: number, keyIndex: number) =>
   `${identity} ${createdTs} ${keyIndex}`;
-
-const errorDetail = (error: unknown): string | undefined => {
-  if (error instanceof Error && error.message.trim()) return error.message.trim();
-  if (typeof error === 'object' && error !== null && 'message' in error) {
-    const { message } = error;
-    if (typeof message === 'string' && message.trim()) return message.trim();
-  }
-  return typeof error === 'string' && error.trim() ? error.trim() : undefined;
-};
 
 /** Matches `MembershipManager.makeMembershipStateKey` for the room's version. */
 export const companionMembershipStateKey = (
@@ -60,8 +50,7 @@ export type NativeScreenShareSessionOptions = {
   encrypted: boolean;
   strings?: NativeScreenShareSheetStrings;
   onScreenKey?: (key: Uint8Array, keyIndex: number, identity: string) => void;
-  onStateChange?: (state: 'broadcasting' | 'stopped', reason?: string, detail?: string) => void;
-  plugin?: NativeScreenSharePlugin;
+  onStateChange?: (state: 'broadcasting' | 'stopped', reason?: string) => void;
 };
 
 /**
@@ -72,7 +61,6 @@ export class NativeScreenShareSession {
   readonly screenDeviceId: string;
   readonly screenIdentity: string;
   readonly stateKey: string;
-  private readonly plugin: NativeScreenSharePlugin;
   private generation?: number;
   private broadcasting = false;
   private closed = false;
@@ -91,7 +79,6 @@ export class NativeScreenShareSession {
   private cleanupPromise?: Promise<void>;
 
   constructor(private readonly opts: NativeScreenShareSessionOptions) {
-    this.plugin = opts.plugin ?? nativeScreenShare;
     this.screenDeviceId = screenCompanionDeviceId(opts.primaryDeviceId);
     const userId = opts.mx.getSafeUserId();
     this.screenIdentity = `${userId}:${this.screenDeviceId}`;
@@ -118,13 +105,13 @@ export class NativeScreenShareSession {
         this.keyIndex = 0;
         this.keyCreatedAt = Date.now();
       }
-      const handle = await this.plugin.addListener('stateChange', this.onNativeStateChange);
+      const handle = await nativeScreenShare.addListener('stateChange', this.onNativeStateChange);
       if (this.closed) {
         await Promise.resolve(handle.remove()).catch(() => undefined);
         return;
       }
       this.listenerHandle = handle;
-      const { generation } = await this.plugin.start({
+      const { generation } = await nativeScreenShare.start({
         url: grant.url,
         token: grant.jwt,
         identity: this.screenIdentity,
@@ -137,19 +124,19 @@ export class NativeScreenShareSession {
         ...(this.opts.strings ? { strings: this.opts.strings } : {}),
       });
       if (this.closed) {
-        await this.plugin.stop().catch(() => undefined);
+        await nativeScreenShare.stop().catch(() => undefined);
         return;
       }
       this.generation = generation;
     } catch (error) {
-      await this.cleanup({ stopNative: false, reason: 'start_failed', detail: errorDetail(error) });
+      await this.cleanup({ stopNative: false, reason: 'start_failed' });
       throw error;
     }
   }
 
   onMembershipsChanged(): void {
     if (this.closed || this.generation === undefined) return;
-    void this.plugin
+    void nativeScreenShare
       .updateAllowedParticipants({
         generation: this.generation,
         identities: this.readAllowedIdentities(),
@@ -182,7 +169,7 @@ export class NativeScreenShareSession {
     if (this.generation !== undefined && event.generation !== this.generation) return;
     if (event.state === 'broadcasting') this.onBroadcastStarted(event.generation);
     else if (event.state === 'stopped' && this.generation !== undefined) {
-      void this.cleanup({ stopNative: false, reason: event.reason, detail: event.detail });
+      void this.cleanup({ stopNative: false, reason: event.reason });
     }
   };
 
@@ -253,14 +240,8 @@ export class NativeScreenShareSession {
     }
     try {
       await write;
-    } catch (error) {
-      if (!this.closed) {
-        void this.cleanup({
-          stopNative: true,
-          reason: 'publish_failed',
-          detail: errorDetail(error),
-        });
-      }
+    } catch {
+      if (!this.closed) void this.cleanup({ stopNative: true, reason: 'publish_failed' });
     }
   }
 
@@ -274,7 +255,7 @@ export class NativeScreenShareSession {
     ) {
       return;
     }
-    void this.plugin.heartbeat({ generation: this.generation }).catch(() => undefined);
+    void nativeScreenShare.heartbeat({ generation: this.generation }).catch(() => undefined);
     const key = this.currentKey;
     if (this.opts.encrypted && key) {
       for (const [id, member] of this.readRealPeers()) {
@@ -343,7 +324,7 @@ export class NativeScreenShareSession {
       this.wakeDelay = finish;
     });
     if (this.closed || !this.broadcasting || this.generation === undefined) return;
-    await this.plugin
+    await nativeScreenShare
       .setKey({
         generation: this.generation,
         keyBase64: encodeBase64(nextKey),
@@ -389,15 +370,7 @@ export class NativeScreenShareSession {
     return peers;
   }
 
-  private cleanup({
-    stopNative,
-    reason,
-    detail,
-  }: {
-    stopNative: boolean;
-    reason?: string;
-    detail?: string;
-  }): Promise<void> {
+  private cleanup({ stopNative, reason }: { stopNative: boolean; reason?: string }): Promise<void> {
     if (this.cleanupPromise) return this.cleanupPromise;
     this.closed = true;
     const shouldWithdraw = this.broadcasting;
@@ -409,12 +382,11 @@ export class NativeScreenShareSession {
     this.listenerHandle = undefined;
     this.currentKey?.fill(0);
     this.currentKey = undefined;
-    if (detail !== undefined) this.opts.onStateChange?.('stopped', reason, detail);
-    else this.opts.onStateChange?.('stopped', reason);
+    this.opts.onStateChange?.('stopped', reason);
 
     const tasks: Array<Promise<unknown>> = [];
     if (handle) tasks.push(Promise.resolve(handle.remove()));
-    if (stopNative) tasks.push(this.plugin.stop());
+    if (stopNative) tasks.push(nativeScreenShare.stop());
     if (shouldWithdraw) {
       let timer: ReturnType<typeof setTimeout> | undefined;
       const withdraw = this.opts.mx
