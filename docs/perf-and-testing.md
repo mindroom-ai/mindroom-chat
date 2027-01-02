@@ -4,15 +4,15 @@ Operational reference for the performance tools under `scripts/perf/` and the te
 
 ## Performance scripts (`scripts/perf/`)
 
-| Script / directory                                                                                                   | Purpose                                                                                                                   |
-| -------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `scripts/perf/bundle-report.mjs`                                                                                     | Measure and attribute JS and CSS sizes (raw/gzip/brotli) and check the [gzip budgets](#bundle-size-and-other-perf-tools). |
-| `scripts/perf/replay/` (`capture.mjs`, `multiplier.mjs`, `server.mjs`, `replay.test.mjs`, `sdk-integration.test.ts`) | Capture real Matrix/MindRoom activity read-only and replay it locally with `K`x threads, `R`x rooms, and `S`x speed       |
-| `scripts/perf/real-work/` (`driver.py`, `matrix.sh`, `compare.mjs`, `test_driver.py`, `compare.test.mjs`)            | Drive synthetic streaming agent workloads against `agent-stack`, orchestrate multi-slot remote runs, and compare commits  |
-| `scripts/perf/cpuprofile-summary.mjs`                                                                                | Summarize `.cpuprofile` self/total times and de-minify production frames using matching sourcemaps                        |
-| `scripts/perf/trace-summary.mjs`                                                                                     | Summarize renderer main-thread (`CrRendererMain`) self and total time from Chrome `.trace.json` files                     |
-| `scripts/perf/seed-large-room.py`                                                                                    | Seed a large threaded room on a disposable slot for `e2e/timeline/perf-large-room-streaming.live.spec.ts`                 |
-| `scripts/perf/webkit-insert-probe.mjs`                                                                               | Benchmark and bisect message-row insertion and style-invalidation cost in Chromium and WebKit without a homeserver        |
+| Script / directory                                                                                        | Purpose                                                                                                                                   |
+| --------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `scripts/perf/bundle-report.mjs`                                                                          | Measure and attribute JS and CSS sizes (raw/gzip/brotli) and check the [gzip budgets](#bundle-size-and-other-perf-tools).                 |
+| `scripts/perf/replay/` (`capture.mjs`, `anonymize.mjs`, `fidelity.mjs`, `multiplier.mjs`, `server.mjs`)   | Capture real Matrix/MindRoom activity read-only, replace its content, and replay it locally with `K`x threads, `R`x rooms, and `S`x speed |
+| `scripts/perf/real-work/` (`driver.py`, `matrix.sh`, `compare.mjs`, `test_driver.py`, `compare.test.mjs`) | Drive synthetic streaming agent workloads against `agent-stack`, orchestrate multi-slot remote runs, and compare commits                  |
+| `scripts/perf/cpuprofile-summary.mjs`                                                                     | Summarize `.cpuprofile` self/total times and de-minify production frames using matching sourcemaps                                        |
+| `scripts/perf/trace-summary.mjs`                                                                          | Summarize renderer main-thread (`CrRendererMain`) self and total time from Chrome `.trace.json` files                                     |
+| `scripts/perf/seed-large-room.py`                                                                         | Seed a large threaded room on a disposable slot for `e2e/timeline/perf-large-room-streaming.live.spec.ts`                                 |
+| `scripts/perf/webkit-insert-probe.mjs`                                                                    | Benchmark and bisect message-row insertion and style-invalidation cost in Chromium and WebKit without a homeserver                        |
 
 ### Real-activity replay harness (`scripts/perf/replay/`)
 
@@ -50,10 +50,11 @@ MINDROOM_CAPTURE_TOKEN="<temp-device-token>" \
 | `--max-blobs <n>`      | `500`                        | Max referenced `mxc://` blobs downloaded (prioritizing `io.mindroom.long_text` sidecars)                                                                                                        |
 | `--max-blob-bytes <n>` | `2097152` (2 MiB)            | Per-blob size limit; aborts immediately on oversized `Content-Length`, or stops streaming once read bytes exceed the cap                                                                        |
 
-Bundle layout written to `--out`: `manifest.json` (metadata, viewer MXID, `primaryRoomId`, stats, `blobIndex`), `snapshot.json` (`initialSync` plus per-room `threads`, `threadRelations`, `messagesTail`, `members`), `live.jsonl` (`{ tauMs, response }` incremental sync entries), and `blobs/<sha256>`.
+Bundle layout written to `--out`: `manifest.json` (metadata, viewer MXID, `primaryRoomId`, stats, `blobIndex`), `snapshot.json` (`initialSync` plus per-room `threads`, `threadRelations`, `messagesTail`, `members`), `live.jsonl` (`{ tauMs, response }` incremental sync entries), `blobs/<sha256>`, and with `--previews` also `previews.json`.
 With `--thread`, both snapshot and incremental sync retain only the selected room and account data, and capture does not backfill other thread roots.
-If the homeserver does not confirm recursive relations, capture walks each relation's descendants and fails if a child page cannot be read.
-With `--previews`, `previews.json` keys link cards by minute and URL without the fragment, and keys favicon previews by URL alone.
+If the homeserver does not return at least two levels of relations, capture walks each relation's descendants and fails if a child page cannot be read.
+`previews.json` keys link cards by minute and URL without the fragment, and keys favicon previews by URL alone.
+A replay without `--keep-timestamps` asks for other minutes, so the server then serves any captured card for the URL.
 Media referenced by previews, inline HTML images, and encrypted inline media entries all count toward `--max-blobs`.
 Failed preview requests are omitted.
 `manifest.stats.blobsSkipped` counts referenced blobs not saved, including count limits and failed downloads, and `manifest.stats.blobsTooLarge` counts those that exceeded `--max-blob-bytes`.
@@ -84,7 +85,6 @@ Unsupported media, unavailable sidecars, and unknown protocol fields can lose fi
 An unknown field in account data or room state is scrubbed without blocking, because it does not draw the thread.
 Encrypted events cannot be cloned.
 Stand-ins for pictures, audio, and video need `ffmpeg` and `ffprobe` on the `PATH`; without them such files become random bytes of the same size.
-Keep the raw capture private and local.
 Do not publish the anonymized clone either: it still preserves timestamps, lengths, and word shapes.
 
 #### Running replay benchmarks (`e2e/perf/real-work.live.spec.ts`)

@@ -32,6 +32,25 @@ const ROOM_ID = '!main:example.test';
 const SPACE_ID = '!space:example.test';
 const BASE_TS = 1_760_000_000_000;
 
+const ROOM_PATH = `/rooms/${encodeURIComponent(ROOM_ID)}`;
+const apiOf =
+  (srv, prefix = '') =>
+  (route, method = 'GET') =>
+    fetch(`${srv.baseUrl}/_matrix/client/v3${prefix}${route}`, {
+      method,
+      headers: { Authorization: `Bearer ${srv.accessToken}` },
+    }).then((res) => res.json());
+const editOf = (root, event_id, offset) => ({
+  event_id,
+  type: root.type,
+  sender: root.sender,
+  origin_server_ts: BASE_TS + offset,
+  content: {
+    'm.relates_to': { rel_type: 'm.replace', event_id: root.event_id },
+    'm.new_content': { body: 'Edited' },
+  },
+});
+
 function makeFixtureBundle() {
   const heavyTrace = { version: 2, events: [{ id: 'tc1', tool: 'search', status: 'done' }] };
   const rootEv = {
@@ -1015,7 +1034,7 @@ test('capture: saves SDK-style previews and favicon media, including links from 
   });
   const modern = '/_matrix/client/v1/media/preview_url';
   const legacy = '/_matrix/media/v3/preview_url';
-  const bucket = String(Math.floor(ts / 60_000) * 60_000);
+  const bucket = String(firstMinute);
   assert.deepEqual(requested, [
     [modern, article, bucket, 'follow'],
     [modern, article, String(firstMinute + 60_000), 'follow'],
@@ -1661,24 +1680,20 @@ test('server: one-copy timestamp fidelity includes state, nested events and live
   }
   const srv = await startReplayServer({ bundle, ...opts });
   t.after(srv.close);
-  const api = (url) =>
-    fetch(`${srv.baseUrl}/_matrix/client/v3${url}`, {
-      headers: { Authorization: `Bearer ${srv.accessToken}` },
-    }).then((res) => res.json());
-  const roomPath = `/rooms/${encodeURIComponent(ROOM_ID)}`;
+  const api = apiOf(srv);
   const initial = await api('/sync');
   assert.deepEqual(
     initial.rooms.join[ROOM_ID].state.events.find((ev) => ev.event_id === state.event_id),
     state
   );
   assert.deepEqual(initial.rooms.join[ROOM_ID].timeline.events.at(-1), redacted);
-  assert.deepEqual((await api(`${roomPath}/messages?dir=f`)).chunk.at(-1), redacted);
+  assert.deepEqual((await api(`${ROOM_PATH}/messages?dir=f`)).chunk.at(-1), redacted);
   assert.deepEqual(
-    await api(`${roomPath}/event/${encodeURIComponent(redacted.event_id)}`),
+    await api(`${ROOM_PATH}/event/${encodeURIComponent(redacted.event_id)}`),
     redacted
   );
   assert.equal(
-    (await api(`${roomPath}/event/${encodeURIComponent(root.event_id)}`)).unsigned['m.relations'][
+    (await api(`${ROOM_PATH}/event/${encodeURIComponent(root.event_id)}`)).unsigned['m.relations'][
       'm.thread'
     ].latest_event.origin_server_ts,
     root.unsigned['m.relations']['m.thread'].latest_event.origin_server_ts
@@ -1686,7 +1701,7 @@ test('server: one-copy timestamp fidelity includes state, nested events and live
   for (let i = 0; i < 20 && srv.getStatus().stats.totalEvents === 0; i++) {
     await api(`/sync?since=${initial.next_batch}&timeout=250`);
   }
-  assert.deepEqual(await api(`${roomPath}/event/${encodeURIComponent(live.event_id)}`), live);
+  assert.deepEqual(await api(`${ROOM_PATH}/event/${encodeURIComponent(live.event_id)}`), live);
 });
 
 test('server: paginates a complete thread and serves recursive relations, detached context and captured edits', async (t) => {
@@ -1740,10 +1755,7 @@ test('server: paginates a complete thread and serves recursive relations, detach
   bundle.liveEntries = [];
   const srv = await startReplayServer({ bundle, keepTimestamps: true });
   t.after(srv.close);
-  const api = (url) =>
-    fetch(`${srv.baseUrl}/_matrix/client/v3/rooms/${encodeURIComponent(ROOM_ID)}${url}`, {
-      headers: { Authorization: `Bearer ${srv.accessToken}` },
-    }).then((res) => res.json());
+  const api = apiOf(srv, ROOM_PATH);
   const relations = `/relations/${encodeURIComponent(root.event_id)}`;
   const ids = [];
   let from;
@@ -3098,10 +3110,7 @@ test('server: room account data from a live entry survives incremental sync and 
   ];
   const srv = await startReplayServer({ bundle, keepTimestamps: true });
   t.after(srv.close);
-  const api = (url) =>
-    fetch(`${srv.baseUrl}/_matrix/client/v3${url}`, {
-      headers: { Authorization: `Bearer ${srv.accessToken}` },
-    }).then((res) => res.json());
+  const api = apiOf(srv);
   const initial = await api('/sync');
   assert.deepEqual(initial.rooms.join[ROOM_ID].account_data.events, [original]);
   let since = initial.next_batch;
@@ -3321,19 +3330,9 @@ test('server: drops seeded and live redacted edit bundles and falls back to an e
   bundle.liveEntries = [];
   const room = bundle.snapshot.rooms[ROOM_ID];
   const root = room.threads[0];
-  const edit = (event_id, offset) => ({
-    event_id,
-    type: root.type,
-    sender: root.sender,
-    origin_server_ts: BASE_TS + offset,
-    content: {
-      'm.relates_to': { rel_type: 'm.replace', event_id: root.event_id },
-      'm.new_content': { body: 'Edited' },
-    },
-  });
-  const earlier = edit('$earlier-edit', 1);
-  const newer = edit('$newer-edit', 2);
-  (root.unsigned['m.relations'] ??= {})['m.replace'] = newer;
+  const earlier = editOf(root, '$earlier-edit', 1);
+  const newer = editOf(root, '$newer-edit', 2);
+  root.unsigned['m.relations']['m.replace'] = newer;
   room.threadRelations[root.event_id].push(earlier, {
     ...newer,
     content: {},
@@ -3341,12 +3340,7 @@ test('server: drops seeded and live redacted edit bundles and falls back to an e
   });
   const srv = await startReplayServer({ bundle, keepTimestamps: true });
   t.after(srv.close);
-  const roomPath = `${srv.baseUrl}/_matrix/client/v3/rooms/${encodeURIComponent(ROOM_ID)}`;
-  const api = (url, method = 'GET') =>
-    fetch(`${roomPath}${url}`, {
-      method,
-      headers: { Authorization: `Bearer ${srv.accessToken}` },
-    }).then((res) => res.json());
+  const api = apiOf(srv, ROOM_PATH);
   const rootEdit = async () =>
     (await api(`/event/${encodeURIComponent(root.event_id)}`)).unsigned['m.relations']['m.replace'];
   assert.deepEqual(await rootEdit(), earlier);
@@ -3365,18 +3359,8 @@ test('server: an older bundled edit replaces a redacted bundle on re-observation
   const bundle = makeFixtureBundle();
   bundle.liveEntries = [];
   const root = bundle.snapshot.rooms[ROOM_ID].threads[0];
-  const edit = (event_id, offset) => ({
-    event_id,
-    type: root.type,
-    sender: root.sender,
-    origin_server_ts: BASE_TS + offset,
-    content: {
-      'm.relates_to': { rel_type: 'm.replace', event_id: root.event_id },
-      'm.new_content': { body: 'Guide' },
-    },
-  });
-  const newer = edit('$bundle-new', 2);
-  const older = edit('$bundle-old', 1);
+  const newer = editOf(root, '$bundle-new', 2);
+  const older = editOf(root, '$bundle-old', 1);
   const bundled = (replacement) => ({
     ...root,
     unsigned: {
@@ -3391,10 +3375,7 @@ test('server: an older bundled edit replaces a redacted bundle on re-observation
   ];
   const srv = await startReplayServer({ bundle, keepTimestamps: true });
   t.after(srv.close);
-  const eventPath = `/_matrix/client/v3/rooms/${encodeURIComponent(ROOM_ID)}/event/${encodeURIComponent(root.event_id)}`;
-  const result = await fetch(`${srv.baseUrl}${eventPath}`, {
-    headers: { Authorization: `Bearer ${srv.accessToken}` },
-  }).then((res) => res.json());
+  const result = await apiOf(srv, ROOM_PATH)(`/event/${encodeURIComponent(root.event_id)}`);
   assert.deepEqual(result.unsigned['m.relations']['m.replace'], older);
 });
 
