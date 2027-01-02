@@ -166,6 +166,7 @@ import * as checkpointModel from './allThreadsCheckpointModel';
 import * as checkpointProjections from './allThreadsProjection';
 import * as allThreadsModel from './allThreadsModel';
 import { useJoinedRoomThreadLists } from '../page/useJoinedRoomThreadLists';
+import { useInitializeShownThread } from '../useInitializeShownThread';
 import { useAllThreadsCheckpoint } from './useAllThreadsCheckpoint';
 import { createAllThreadsRoomSnapshot } from './allThreadsRoomSnapshot';
 import { filterAndSortMultiRoomThreads } from './allThreadsModel';
@@ -5034,6 +5035,44 @@ const olderIOS = (firstSize = 30) => {
   return { ...visit, raw, recent, kept, omitted, tokens, pages, saveRows, open };
 };
 
+it('shows the empty All threads state on iOS without rooms', async () => {
+  vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('ios');
+  vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
+  const client = setup(false, '', false, false, []);
+  client.store.set(crossRoomThreadIndexAtom, (snapshot) => ({ ...snapshot, bootstrapped: true }));
+  const view = renderHook(() => useAllThreadsController(ALL_THREADS_SCOPE), {
+    wrapper: controllerWrapper(client),
+  });
+  await waitFor(() => expect(view.result.current.emptyKey).toBe('no-rooms'));
+  expect(view.result.current.showLoading).toBe(false);
+});
+
+it('drops a skipped card when its dwell finds no replies', async () => {
+  const { room, kept, pages, saveRows, open, wrapper } = olderIOS();
+  await saveRows(kept);
+  const http = pages([kept]);
+  const list = http.getMockImplementation()!;
+  const rootFetched = vi.fn(() => ({ ...kept, unsigned: {} }));
+  http.mockImplementation((...args) =>
+    decodeURIComponent(args[1]).endsWith(`/event/${kept.event_id}`)
+      ? Promise.resolve(rootFetched())
+      : list(...args)
+  );
+  const view = open('all');
+  const key = getCrossRoomThreadIndexKey(ORCHARD, kept.event_id);
+  await waitFor(() => expect(view.result.current.isSettled).toBe(true));
+  expect(view.result.current.displayKeys).toContain(key);
+  expect(room.getThread(kept.event_id)).toBeNull();
+  const Card = () => <div ref={useInitializeShownThread(ORCHARD, kept.event_id)} />;
+  render(<Card />, { wrapper });
+  act(() => {
+    room.client.emit(ClientEvent.Sync, SyncState.Syncing, null, {});
+  });
+  await waitFor(() => expect(rootFetched).toHaveBeenCalledOnce());
+  await waitFor(() => expect(view.result.current.displayKeys).not.toContain(key));
+  expect(room.getThread(kept.event_id)).toBeNull();
+});
+
 it('loads an already mounted card and matching rows from the last seven days', async () => {
   const { room, raw, recent, kept, pages, saveRows, wrapper } = olderIOS();
   stubResizeObserver();
@@ -5347,8 +5386,7 @@ it.each(['empty cache', 'disabled cache'])('loads unknown threads with %s', asyn
   pages([kept]);
   const view = open('all');
   await waitFor(() => expect(view.result.current.isSettled).toBe(true));
-  expect(hasReadWholeThreadList(room)).toBe(true);
-  expect(roomThreadListIsListed(room)).toBe(false);
+  expect(roomThreadListIsListed(room)).toBe(true);
   expect(room.getThread(kept.event_id)?.serverThreadSummary?.count).toBe(2);
 });
 

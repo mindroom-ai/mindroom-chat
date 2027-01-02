@@ -529,6 +529,7 @@ type OlderList = {
   next: string | null;
   activity: number;
   skipped: Map<string, boolean>;
+  onLoaded?: () => void;
 };
 const olderThreadLists = new WeakMap<Room, OlderList>();
 
@@ -566,6 +567,7 @@ export const readOlderThreads = async (
     state = { scope, next, activity: committedPageActivity(room), skipped: new Map() };
     olderThreadLists.set(room, state);
   }
+  state.onLoaded = onLoaded;
   const current = () =>
     !signal.aborted && olderThreadLists.get(room) === state && !hasCompleteServerThreadList(room);
   const retry = createThreadListRetry(room, current);
@@ -606,7 +608,7 @@ export const readOlderThreads = async (
       state.next = page.end ?? null;
       state.activity = fullPageActivity(page.chunk, 30) ?? Infinity;
       if (roots.length) processListedRoots(room, roots);
-      if (roots.length || state.next === null) onLoaded?.();
+      if (roots.length || state.next === null) state.onLoaded?.();
       if (state.next === from) return;
     }
   } finally {
@@ -628,13 +630,15 @@ export const isListedThread = (room: Room, id: string): boolean | undefined => {
 };
 
 export const loadSkippedThread = (room: Room, id: string): Promise<void> | undefined => {
-  const skipped = olderThreadLists.get(room)?.skipped;
-  if (!skipped?.get(id) || room.getThread(id)) return;
+  const state = olderThreadLists.get(room);
+  if (!state?.skipped.get(id) || room.getThread(id)) return;
   return room.client.fetchRoomEvent(room.roomId, id).then((root) => {
-    if (room.getThread(id)) return;
+    if (olderThreadLists.get(room) !== state) return;
+    if (room.getThread(id)) return state.onLoaded?.();
     const bundle = root.unsigned?.['m.relations']?.[THREAD_RELATION_TYPE.name] as
       IThreadBundledRelationship | undefined;
     if (bundle?.latest_event && bundle.count > 0) processListedRoots(room, [root]);
-    else skipped.set(id, false);
+    else state.skipped.set(id, false);
+    state.onLoaded?.();
   });
 };

@@ -106,8 +106,7 @@ export const createAllThreadsRoomSnapshot = (
   lease: ReturnType<typeof captureAllThreadsWriteLease>,
   dirtyRooms: Set<string>,
   facts: readonly AllThreadsFact[] = [],
-  retainHydratedEdits = true,
-  onSkippedRefresh?: () => void
+  retainHydratedEdits = true
 ) => {
   const { fence, sessionId, roomId } = lease;
   const rows = new Map<string, SnapshotRow>(facts.map((fact) => [fact.id, { fact }]));
@@ -135,8 +134,7 @@ export const createAllThreadsRoomSnapshot = (
       rows.forEach(({ fact, local, replies }, id) => {
         const valid = scrubAllThreadsFact(fact, removed);
         // The SDK cannot report deletions for this skipped thread, and its row just lost text.
-        if (valid && valid !== fact && onSkippedRefresh)
-          void loadSkippedThread(room, id)?.then(onSkippedRefresh, () => undefined);
+        if (valid && valid !== fact) void loadSkippedThread(room, id)?.catch(() => undefined);
         if (!valid) rows.delete(id);
         else
           rows.set(id, {

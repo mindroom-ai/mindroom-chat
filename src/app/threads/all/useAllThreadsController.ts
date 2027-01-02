@@ -291,7 +291,7 @@ export function useAllThreadsController(
     checkpoint.priority,
     checkpoint.onListed,
     checkpoint.refresh,
-    checkpoint.olderRestorePending ? 0 : withinDays,
+    withinDays,
     checkpoint.readOlder
   );
   const mergedEntries = useMemo(

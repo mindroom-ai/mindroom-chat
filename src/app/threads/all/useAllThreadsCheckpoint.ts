@@ -158,17 +158,23 @@ export function useAllThreadsCheckpoint({
     if (sessionId && global) retainGlobalVisit(mx, visit);
   }, [global, mx, sessionId, visit]);
   const [windowVersion, refreshWindow] = useReducer((n: number) => n + 1, 0);
-  const refreshSkipped = skipSavedThreads ? refreshWindow : undefined;
   const [olderVersion, retryOlder] = useReducer((n: number) => n + 1, 0);
   // The first read belongs to this opening, not to the retained catalogue.
   const [firstRead, finishFirstRead] = useState<typeof opened>();
+  const olderRestorePending =
+    skipSavedThreads && !!sessionId && !!roomById.size && !visit.placement && firstRead !== opened;
   const readOlder = useCallback(
     (room: Room, signal: AbortSignal, cutoff?: number) => {
       void olderVersion;
-      const held = visit.rooms.get(room.roomId);
-      if (room.hasEncryptionStateEvent())
+      if (olderRestorePending) return Promise.resolve();
+      const rows = visit.rooms.get(room.roomId);
+      // The first page can already have written rows for threads the SDK holds.
+      if (
+        rows?.room !== room ||
+        room.hasEncryptionStateEvent() ||
+        ![...rows.read().keys()].some((id) => !room.getThread(id))
+      )
         return loadRoomThreads(room, refreshWindow, signal, { resume: true, cutoff });
-      const rows = held?.room === room ? held : undefined;
       const recent = Date.now() - IOS_LOADED_THREAD_DAYS * DAY_MS;
       const discover = createThreadDiscoveryReader(room);
       const sidebar = makeThreadSidebarPreferencesAtom(room.myUserId);
@@ -181,13 +187,13 @@ export function useAllThreadsCheckpoint({
         );
       };
       return readOlderThreads(room, {
-        scope: rows?.fence ?? room,
+        scope: rows.fence,
         signal,
         cutoff,
         onLoaded: refreshWindow,
         isSaved: (raw) => {
           const id = raw.event_id;
-          const saved = id ? rows?.read().get(id)?.fact : undefined;
+          const saved = id ? rows.read().get(id)?.fact : undefined;
           if (
             !saved ||
             saved.activity >= recent ||
@@ -200,7 +206,7 @@ export function useAllThreadsCheckpoint({
         },
       });
     },
-    [olderVersion, store, visit]
+    [olderRestorePending, olderVersion, store, visit]
   );
   const ready =
     !!visit.placement ||
@@ -423,8 +429,7 @@ export function useAllThreadsCheckpoint({
               lease,
               visit.dirty,
               valid ? facts : undefined,
-              global,
-              refreshSkipped
+              global
             )
           );
         }
@@ -491,7 +496,6 @@ export function useAllThreadsCheckpoint({
     visit,
     global,
     space,
-    refreshSkipped,
     skipSavedThreads,
   ]);
 
@@ -727,7 +731,7 @@ export function useAllThreadsCheckpoint({
     else if (visit.dirty.size) visit.timer ??= setTimeout(flush, CHECKPOINT_INTERVAL_MS);
     visit.rooms.forEach((held, id) => {
       if (!held.current()) {
-        if (refreshSkipped) retryOlder();
+        if (skipSavedThreads) retryOlder();
         visit.rooms.set(
           id,
           createAllThreadsRoomSnapshot(
@@ -735,13 +739,24 @@ export function useAllThreadsCheckpoint({
             captureAllThreadsWriteLease(sessionId, id),
             visit.dirty,
             undefined,
-            global,
-            refreshSkipped
+            global
           )
         );
       }
     });
-  }, [flush, global, merged, mx, paused, ready, roomById, sessionId, space, visit, refreshSkipped]);
+  }, [
+    flush,
+    global,
+    merged,
+    mx,
+    paused,
+    ready,
+    roomById,
+    sessionId,
+    space,
+    visit,
+    skipSavedThreads,
+  ]);
   useLayoutEffect(() => {
     if (clearSearchWindow(visit, scrollMemory.get(scopeKey), searchRoomIds)) refreshWindow();
     onSearch.current?.();
@@ -775,8 +790,7 @@ export function useAllThreadsCheckpoint({
     onListed: sessionId ? invalidateRoom : undefined,
     refresh: sessionId ? refreshWindow : undefined,
     readOlder: skipSavedThreads ? readOlder : undefined,
-    olderRestorePending:
-      skipSavedThreads && !!sessionId && !visit.placement && firstRead !== opened,
+    olderRestorePending,
     onViewport: sessionId && visit.placement ? onViewport : undefined,
   };
 }

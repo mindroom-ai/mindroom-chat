@@ -57,13 +57,12 @@ export const useJoinedRoomThreadLists = (
   const joinedRoomIds = useAtomValue(allRoomsAtom);
   const roomIdsKey = (roomIds ?? joinedRoomIds).join('\0');
   const targetRoomIds = useMemo(() => (roomIdsKey ? roomIdsKey.split('\0') : []), [roomIdsKey]);
-  const older = allPages ? readOlder : undefined;
   const attemptsRef = useRef<{
     client: typeof mx;
     rooms: Set<string>;
     initialRevisions: WeakMap<Room, number>;
     withinDays?: number | null;
-    older?: ReadOlder;
+    readOlder?: ReadOlder;
   }>(undefined);
   const targetRooms = useMemo(
     () => targetRoomIds.map((roomId) => mx.getRoom(roomId)).filter(isListedRoom),
@@ -73,7 +72,7 @@ export const useJoinedRoomThreadLists = (
   const [finished, setFinished] = useState<{
     rooms: Room[];
     withinDays?: number | null;
-    older?: ReadOlder;
+    readOlder?: ReadOlder;
   }>();
   const foregroundAllPages = allPages && mode === 'foreground';
 
@@ -88,20 +87,23 @@ export const useJoinedRoomThreadLists = (
     if (attemptsRef.current?.client !== mx) {
       attemptsRef.current = { client: mx, rooms: new Set(), initialRevisions: new WeakMap() };
     }
-    if (attemptsRef.current.withinDays !== withinDays || attemptsRef.current.older !== older) {
-      attemptsRef.current.older = older;
+    if (
+      attemptsRef.current.withinDays !== withinDays ||
+      attemptsRef.current.readOlder !== readOlder
+    ) {
+      attemptsRef.current.readOlder = readOlder;
       attemptsRef.current.withinDays = withinDays;
       attemptsRef.current.rooms.clear();
     }
     const { rooms: attempted, initialRevisions } = attemptsRef.current;
     const background = mode === 'background';
     const breadthFirst = allPages && mode === 'all-threads';
-    const resume = breadthFirst || withinDays !== undefined || !!older;
+    const resume = breadthFirst || withinDays !== undefined;
     const cutoff = typeof withinDays === 'number' ? Date.now() - withinDays * DAY_MS : undefined;
     const needsList = (room: Room) =>
       !attempted.has(room.roomId) && (!background || !roomThreadListHasFirstPage(room));
     const waiting = targetRooms.filter(needsList);
-    const finish = () => setFinished({ rooms: targetRooms, withinDays, older });
+    const finish = () => setFinished({ rooms: targetRooms, withinDays, readOlder });
     if (allPages) {
       if (waiting.length === 0) finish();
       else {
@@ -110,7 +112,7 @@ export const useJoinedRoomThreadLists = (
           foregroundAllPages &&
           previous?.rooms === targetRooms &&
           previous.withinDays === withinDays &&
-          previous.older === older
+          previous.readOlder === readOlder
             ? previous
             : undefined
         );
@@ -176,9 +178,11 @@ export const useJoinedRoomThreadLists = (
           room,
           allPages ? (resumeRoom ? onResumePage(room) : onPage) : leave,
           page.signal,
-          resumeRoom
-            ? { resume: true, cutoff: older || withinDays === 0 ? Infinity : cutoff }
-            : undefined
+          readOlder
+            ? { resume: true, cutoff: Infinity }
+            : resumeRoom
+              ? { resume: true, cutoff }
+              : undefined
         );
         if (
           !visit.signal.aborted &&
@@ -189,8 +193,7 @@ export const useJoinedRoomThreadLists = (
           initialRevisions.set(room, roomThreadListRevision(room));
           onListed(room);
         }
-        if (older && withinDays !== 0 && !page.signal.aborted)
-          await older(room, page.signal, cutoff);
+        if (readOlder && !page.signal.aborted) await readOlder(room, page.signal, cutoff);
         if ((allPages || page.signal.aborted) && !visit.signal.aborted) attempted.add(room.roomId);
       } catch {
         // A room whose list fails keeps the threads it knows; the others go on.
@@ -264,7 +267,7 @@ export const useJoinedRoomThreadLists = (
     onListed,
     onPage,
     withinDays,
-    older,
+    readOlder,
     foregroundAllPages,
   ]);
 
@@ -272,7 +275,7 @@ export const useJoinedRoomThreadLists = (
     (allPages &&
       finished?.rooms === targetRooms &&
       finished.withinDays === withinDays &&
-      finished.older === older) ||
+      finished.readOlder === readOlder) ||
     targetRooms.every(roomThreadListIsListed)
   );
 };
