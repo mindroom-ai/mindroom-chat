@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
 import { createRoom } from '../helpers/createRoom';
 import { seedSettings } from '../helpers/designChoices';
@@ -9,6 +9,7 @@ import {
   registerDisposableUser,
 } from '../helpers/disposableAccounts';
 import { expectNoCompetingHits } from '../helpers/hitAreas';
+import { expectAlignedWithSpace } from '../helpers/spaceAlignment';
 import {
   addRoomToSpace,
   joinRoom,
@@ -486,18 +487,9 @@ test.describe('narrow touch drawer', () => {
       await expect(badge).toBeVisible();
 
       if (location === 'Home space') {
-        // The space heading and the rooms under it share one icon column and one name column.
-        const studio = nav.locator('[data-space-focus]').filter({ hasText: 'Studio' });
-        const topRoom = nav.getByRole('link', { name: nested ? 'Workshop' : 'Palette' });
-        const startOf = (target: Locator) =>
-          target.evaluate((element) => element.getBoundingClientRect().left);
-        expect(await startOf(topRoom.locator(':scope > * > :first-child'))).toBeCloseTo(
-          await startOf(studio.locator(':scope > :first-child')),
-          0
-        );
-        expect(await startOf(topRoom.locator('[data-own-direction]'))).toBeCloseTo(
-          await startOf(studio.locator('[data-own-direction]')),
-          0
+        await expectAlignedWithSpace(
+          nav.getByRole('link', { name: nested ? 'Workshop' : 'Palette' }),
+          nav.locator('[data-space-focus]').filter({ hasText: 'Studio' })
         );
       }
 

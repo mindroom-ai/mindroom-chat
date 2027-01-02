@@ -108,7 +108,8 @@ export const DisclosureButton = style({
     },
   },
   '@media': {
-    // Reach into the empty list inset, so a wider tap area leaves the chevron and avatar in line.
+    // Reach into the empty list or branch inset (8px or more), so a wider tap area leaves the
+    // chevron and avatar in line.
     '(pointer: coarse)': {
       selectors: { [`${Header} &&::after`]: { insetInlineStart: toRem(-8) } },
     },
