@@ -6,6 +6,8 @@ import { ListNavigation, menuFill, quietNavInk, roomFill, roomNotch } from '../L
 export const roomNotchInset = createVar();
 export const roomRowSpacingVar = createVar();
 export const roomRowSpacing = fallbackVar(roomRowSpacingVar, config.space.S200);
+/** Extra space after a room icon, so names line up with the space's on touch's tighter rows. */
+export const roomGlyphMarginVar = createVar();
 export const roomGlyphSize = toRem(20);
 const disclosureWidth = createVar();
 
@@ -50,6 +52,10 @@ export const RoomGlyph = style({
       blockSize: roomGlyphSize,
       borderRadius: toRem(6),
       flexShrink: 0,
+      marginInlineEnd: fallbackVar(
+        roomGlyphMarginVar,
+        `calc(${config.space.S200} - ${roomRowSpacing})`
+      ),
     },
   },
 });

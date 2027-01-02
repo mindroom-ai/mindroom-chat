@@ -19,6 +19,7 @@ import {
   sendStateEvent,
   setAccountData,
 } from '../helpers/matrix';
+import { expectAlignedWithSpace } from '../helpers/spaceAlignment';
 import { touch } from '../helpers/touch';
 import { launchWebKit, WEBKIT_EXECUTABLE } from '../helpers/webkit';
 import {
@@ -274,6 +275,10 @@ const checkDesktop = async (browser: Browser, engine: string, language?: string)
   await expect(sectionButton(page, readonlyOrganizerId)).toHaveCount(0);
   await expect(sectionButton(page, researchId)).toBeVisible();
   await expectRooms(page, ALL_ROOMS);
+
+  await expectAlignedWithSpace(roomRow(page, 'Icon Sketches'), sectionName(page, designId));
+  // Research Group sits one level deeper, inside Operations.
+  await expectAlignedWithSpace(roomRow(page, 'Reading List'), sectionName(page, researchId));
 
   // An English sub-space header reads left to right in Arabic too.
   const designText = sectionName(page, designId).getByText(DESIGN, { exact: true });
@@ -609,12 +614,15 @@ const checkPhone = async (browser: Browser, engine: string, language?: string) =
   const designId = `${seeded.parent}|subspace|${seeded.design}`;
   const organizerId = `${seeded.parent}|subspace|${seeded.organizer}`;
   const readonlyOrganizerId = `${seeded.parent}|subspace|${seeded.readonlyOrganizer}`;
+  const researchId = `${seeded.parent}|subspace|${seeded.research}`;
 
   await page.locator(`[data-id="${seeded.parent}"]`).first().tap();
   await expect(page).toHaveURL(spacePath(seeded.parent));
   await expect(sectionButton(page, organizerId)).toBeVisible();
   await expect(sectionButton(page, readonlyOrganizerId)).toHaveCount(0);
   await expectRooms(page, ALL_ROOMS);
+  await expectAlignedWithSpace(roomRow(page, 'Icon Sketches'), sectionName(page, designId));
+  await expectAlignedWithSpace(roomRow(page, 'Reading List'), sectionName(page, researchId));
   if (SHOTS) {
     await page.screenshot({
       path: `${SHOTS}/subspace-sections-phone-${engine}-${language ?? 'en'}.png`,

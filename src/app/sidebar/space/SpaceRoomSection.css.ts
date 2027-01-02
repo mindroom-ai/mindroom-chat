@@ -2,7 +2,7 @@ import { style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { TABLET_MAX_WIDTH } from '../../lib/screenBreakpoints';
 import { CompactTouchNavRows, navItemMinBlockSizeVar } from '../../ui/nav/NavItem.css';
-import { roomNotchInset, roomRowSpacingVar } from '../room-nav/RoomNavItem.css';
+import { roomNotchInset, roomRowSpacing, roomRowSpacingVar } from '../room-nav/RoomNavItem.css';
 import { spaceJoint } from './SpaceSectionHeader.css';
 
 const desktopPointer = `(width > ${TABLET_MAX_WIDTH}px) and (pointer: fine) and (not (any-pointer: coarse))`;
@@ -27,8 +27,7 @@ export const SpaceSectionStack = style({
 
 /** Top-level expanded spaces breathe below while collapsed spaces stay compact. */
 export const SpaceSectionNode = style({
-  vars: { [spaceJoint]: toRem(13) },
-  '@media': { '(pointer: coarse)': { vars: { [spaceJoint]: toRem(16) } } },
+  vars: { [spaceJoint]: toRem(12) },
   selectors: {
     '&[data-depth="0"][data-expanded="true"]': {
       marginBlockEnd: config.space.S200,
@@ -39,7 +38,8 @@ export const SpaceSectionNode = style({
   },
 });
 
-const branchInset = `calc(${toRem(21)} - ${spaceJoint})`;
+// Room icons start where their space's avatar does: two joints in, less the row's own padding.
+const branchInset = `calc(${spaceJoint} - ${roomRowSpacing})`;
 
 /** Indented tree block with a subtle inline-start guide for a space's rooms and sub-spaces. */
 export const NestedChildren = style({

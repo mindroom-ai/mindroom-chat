@@ -9,6 +9,7 @@ import {
   registerDisposableUser,
 } from '../helpers/disposableAccounts';
 import { expectNoCompetingHits } from '../helpers/hitAreas';
+import { expectAlignedWithSpace } from '../helpers/spaceAlignment';
 import {
   addRoomToSpace,
   joinRoom,
@@ -484,6 +485,13 @@ test.describe('narrow touch drawer', () => {
         body: 'New sketch',
       });
       await expect(badge).toBeVisible();
+
+      if (location === 'Home space') {
+        await expectAlignedWithSpace(
+          nav.getByRole('link', { name: nested ? 'Workshop' : 'Palette' }),
+          nav.locator('[data-space-focus]').filter({ hasText: 'Studio' })
+        );
+      }
 
       const title = await name.boundingBox();
       const siblingTitle = await nav.getByText('Palette', { exact: true }).boundingBox();
