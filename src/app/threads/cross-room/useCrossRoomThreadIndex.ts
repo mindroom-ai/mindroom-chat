@@ -6,6 +6,7 @@ import {
 import { SCHEDULED_TASK_EVENT_TYPES } from '../../matrix/protocol/scheduledTaskContract';
 import { roomThreadBackgroundJobs } from '../../matrix/protocol/threadBackgroundJobs';
 import { isAgentTrustStateEvent } from '../../matrix/protocol/roomAgentTrust';
+import { getAppliedEdit } from '../../matrix/protocol/untrustedContent';
 import {
   createExpiryTimer,
   MINDROOM_ACTIVE_RUNS_EVENT,
@@ -59,7 +60,6 @@ import {
   subscribePendingThreadTags,
 } from '../tags/threadTagPending';
 import { getRoomThreadTagSnapshotMap } from '../tags/threadTagSnapshots';
-import { changedThreadIds } from '../overview/threadOverviewRefreshCounter';
 import {
   applyCrossRoomThreadIndexBatch,
   buildCrossRoomThreadIndexEntry,
@@ -230,8 +230,6 @@ export const useCrossRoomThreadIndex = () => {
       (mx.getUserId() ?? effectUserId) === effectUserId;
     const roomDisposers = new Map<string, { room: Room; dispose: () => void }>();
     const cachedOwnRoots = new WeakSet<Thread>();
-    const localRedactionRoots = new WeakMap<MatrixEvent, string[]>();
-    const revertingEdits = new WeakSet<MatrixEvent>();
 
     const buildEntry = (
       roomId: string,
@@ -252,9 +250,6 @@ export const useCrossRoomThreadIndex = () => {
       // new ones (backend #1340 removed that notice).
       if (isNestedThreadReplyEvent(rootEvent)) return undefined;
       if (rootEvent?.isRedacted() && (!thread || !hasCompactThreadActivity(thread, rootEvent))) {
-        const local = rootEvent.localRedactionEvent();
-        if (local && !localRedactionRoots.has(local))
-          localRedactionRoots.set(local, [threadRootId]);
         return undefined;
       }
 
@@ -359,12 +354,6 @@ export const useCrossRoomThreadIndex = () => {
 
     const enqueueTrackedEntriesContainingEvent = (room: Room, event: MatrixEvent) => {
       enqueueTrackedEntriesContainingEventId(room, event.getId?.());
-    };
-
-    const trackedThreadChanges = (room: Room, event: MatrixEvent, threadRootId?: string) => {
-      const snapshot = store.get(crossRoomThreadIndexAtom);
-      const ids = threadRootId ? [threadRootId] : changedThreadIds(room, event);
-      return ids.flatMap((id) => getCrossRoomThreadRootsForEvent(snapshot, room.roomId, id));
     };
 
     const sortRoomsByActivity = (rooms: Room[]) => {
@@ -641,39 +630,18 @@ export const useCrossRoomThreadIndex = () => {
         },
       });
       const handleActiveRunsRoomChange = () => syncActiveRuns();
-      const trackRedactionTarget = (event: MatrixEvent | undefined, redaction?: MatrixEvent) => {
-        const targetId = getReplaceRelationTargetId(event);
-        const target = targetId ? room.findEventById(targetId) : undefined;
-        if (target) revertingEdits.add(target);
-        // Remember the roots before a Thread.Delete or rebuild drops them from the index.
-        if (event && redaction?.status) {
-          const roots = trackedThreadChanges(room, target ?? event);
-          if (roots.length) localRedactionRoots.set(redaction, roots);
-        }
-        return target;
-      };
-      const handleRedaction: RoomEventHandlerMap[RoomEvent.Redaction] = (
-        event,
-        _,
-        threadRootId
-      ) => {
+      // Read the edit relation before the SDK prunes it; the queued rebuild runs after redaction.
+      const handleBeforeRedaction = (event: MatrixEvent) =>
+        enqueueTrackedEntriesContainingEventId(room, getReplaceRelationTargetId(event));
+      const handleRedaction: RoomEventHandlerMap[RoomEvent.Redaction] = (event, _, rootId) => {
         syncActiveRuns();
-        trackedThreadChanges(room, event, threadRootId).forEach((id) =>
-          enqueueThread(room.roomId, id)
-        );
-      };
-      const handleRedactionCancelled = (event: MatrixEvent) => {
-        const targetId = event.getAssociatedId();
-        const edited = targetId ? trackRedactionTarget(room.findEventById(targetId)) : undefined;
-        const roots = localRedactionRoots.get(event) ?? trackedThreadChanges(room, edited ?? event);
-        localRedactionRoots.delete(event);
-        roots.forEach((id) => enqueueThread(room.roomId, id));
+        enqueueTrackedEntriesContainingEventId(room, event.getAssociatedId());
+        enqueueTrackedEntriesContainingEventId(room, rootId);
       };
       activeRunsRefreshers.set(room.roomId, syncActiveRuns);
       room.on(RoomEvent.CurrentStateUpdated, handleActiveRunsRoomChange);
-      room.on(MatrixEventEvent.BeforeRedaction, trackRedactionTarget);
+      room.on(MatrixEventEvent.BeforeRedaction, handleBeforeRedaction);
       room.on(RoomEvent.Redaction, handleRedaction);
-      room.on(RoomEvent.RedactionCancelled, handleRedactionCancelled);
       room.on(RoomEvent.Receipt, handleReceipt);
       room.on(RoomEvent.Timeline, handleTimelineEvent);
       room.on(RoomEvent.LocalEchoUpdated, handleTimeline);
@@ -719,9 +687,8 @@ export const useCrossRoomThreadIndex = () => {
           scheduleWatchers.delete(room.roomId);
           activeRunsRefreshers.delete(room.roomId);
           room.removeListener(RoomEvent.CurrentStateUpdated, handleActiveRunsRoomChange);
-          room.removeListener(MatrixEventEvent.BeforeRedaction, trackRedactionTarget);
+          room.removeListener(MatrixEventEvent.BeforeRedaction, handleBeforeRedaction);
           room.removeListener(RoomEvent.Redaction, handleRedaction);
-          room.removeListener(RoomEvent.RedactionCancelled, handleRedactionCancelled);
           room.removeListener(RoomEvent.Receipt, handleReceipt);
           room.removeListener(RoomEvent.Timeline, handleTimelineEvent);
           room.removeListener(RoomEvent.LocalEchoUpdated, handleTimeline);
@@ -931,11 +898,10 @@ export const useCrossRoomThreadIndex = () => {
     };
 
     const handleReplaced = (event: MatrixEvent) => {
-      // An edit's relation is pruned on redaction, and the SDK may choose its fallback later.
-      // Keep the marker through a clear followed by a fallback, but leave new edits to Timeline.
-      if (event.replacingEvent() && !revertingEdits.delete(event)) return;
+      // A bundled-only edit can be cleared without a redaction event on the room.
+      if (getAppliedEdit(event)) return;
       const room = mx.getRoom(event.getRoomId());
-      if (room) trackedThreadChanges(room, event).forEach((id) => enqueueThread(room.roomId, id));
+      if (room) enqueueTrackedEntriesContainingEvent(room, event);
     };
 
     const refreshTrustWatchers = (roomId: string) => {

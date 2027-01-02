@@ -2,6 +2,7 @@ import type { TFunction } from 'i18next';
 import { translateFromEn } from '../../test/utils/i18n';
 import { describe, expect, it, vi } from 'vitest';
 import { createClient, EventType, MatrixEvent, Room } from 'matrix-js-sdk';
+import { installEventContentGuard } from '../matrix/protocol/untrustedContent';
 import { makeSpaceThreadEntry } from '../threads/all/allThreads.test.shared';
 import {
   buildCommandPaletteThreadItems,
@@ -427,6 +428,7 @@ describe('buildCommandPaletteThreadItems', () => {
   });
 
   it('does not show a saved visit title for a root known to be deleted', () => {
+    installEventContentGuard();
     const userId = '@me:example.org';
     const roomId = '!garden:example.org';
     const room = new Room(roomId, createClient({ baseUrl: 'https://example.org', userId }), userId);

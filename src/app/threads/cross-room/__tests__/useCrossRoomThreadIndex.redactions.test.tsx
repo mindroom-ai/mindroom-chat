@@ -1,0 +1,223 @@
+// @vitest-environment jsdom
+
+import { createStore, Provider } from 'jotai';
+import { createClient, MatrixEvent, Room, RoomStateEvent } from 'matrix-js-sdk';
+import { RelationType } from 'matrix-js-sdk/lib/@types/event';
+import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
+import { act, create } from 'react-test-renderer';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import {
+  buildPerTagStateKey,
+  MINDROOM_THREAD_TAGS_EVENT,
+} from '../../../event-store/threads/threadTags';
+import { useMatrixClient } from '../../../matrix/hooks/useMatrixClient';
+import { installEventContentGuard } from '../../../matrix/protocol/untrustedContent';
+import { allRoomsAtom } from '../../../matrix/state/roomList';
+import { entrySearchText } from '../../all/allThreads.test.shared';
+import { crossRoomThreadIndexAtom, getCrossRoomThreadIndexKey } from '../crossRoomThreadIndex';
+import { useCrossRoomThreadIndex } from '../useCrossRoomThreadIndex';
+
+vi.mock('../../../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: vi.fn() }));
+vi.mock('../../../matrix/session/useSessionStore', () => ({
+  useActiveSession: () => ({ sessionId: 'session', userId }),
+}));
+
+// The guard patches the SDK prototype for the lifetime of the test file, as it does in the app.
+installEventContentGuard();
+
+const userId = '@bob:example.org';
+const roomId = '!deletions:example.org';
+
+const sdkMessage = (id: string, ts: number, extraContent = {}) =>
+  new MatrixEvent({
+    event_id: id,
+    room_id: roomId,
+    sender: userId,
+    origin_server_ts: ts,
+    type: 'm.room.message',
+    content: { msgtype: 'm.text', body: id, ...extraContent },
+  });
+
+function Probe() {
+  useCrossRoomThreadIndex();
+  return null;
+}
+
+const flushScheduledWork = async () => {
+  await act(async () => {
+    await vi.runOnlyPendingTimersAsync();
+  });
+};
+
+const startRedactionIndex = async () => {
+  const mx = createClient({ baseUrl: 'https://example.org', userId });
+  vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+  const room = new Room(roomId, mx, userId, { timelineSupport: true });
+  room.updateMyMembership('join');
+  mx.store.storeRoom(room);
+  mx.reEmitter.reEmit(room.currentState, [RoomStateEvent.Events]);
+  vi.mocked(useMatrixClient).mockReturnValue(mx);
+  const store = createStore();
+  store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: [roomId] });
+  await act(async () => {
+    const view = create(
+      <Provider store={store}>
+        <Probe />
+      </Provider>
+    );
+    onTestFinished(async () => act(() => view.unmount()));
+  });
+  await flushScheduledWork();
+  const entry = (id: string) =>
+    store.get(crossRoomThreadIndexAtom).entries.get(getCrossRoomThreadIndexKey(roomId, id));
+  const mapEvent = mx.getEventMapper();
+  const add = async (...events: MatrixEvent[]) => {
+    await act(async () =>
+      room.addLiveEvents(
+        events.map((event) => mapEvent(event.event)),
+        { addToState: false }
+      )
+    );
+    await flushScheduledWork();
+  };
+  const redaction = (target: string) =>
+    new MatrixEvent({
+      event_id: `$delete-${target}`,
+      room_id: roomId,
+      sender: userId,
+      type: 'm.room.redaction',
+      redacts: target,
+      content: { redacts: target },
+    });
+  const tag = async () => {
+    const event = new MatrixEvent({
+      event_id: '$planning-tag',
+      room_id: roomId,
+      sender: userId,
+      type: MINDROOM_THREAD_TAGS_EVENT,
+      state_key: buildPerTagStateKey('$root', 'planning'),
+      content: { set_by: userId, set_at: '2026-11-20T00:00:00Z' },
+    });
+    act(() => room.currentState.setStateEvents([event]));
+    await flushScheduledWork();
+  };
+  const edit = (id: string, target: string, body: string, ts = 300) =>
+    sdkMessage(id, ts, {
+      body: `* ${body}`,
+      'm.new_content': { msgtype: 'm.text', body },
+      'm.relates_to': { rel_type: RelationType.Replace, event_id: target },
+    });
+  const root = sdkMessage('$root', 100, { body: 'Check the seed tray' });
+  return { add, edit, entry, redaction, room, root, tag };
+};
+
+describe('useCrossRoomThreadIndex redactions', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it('drops a deleted tagged root without an SDK thread', async () => {
+    const { add, entry, redaction, room, root, tag } = await startRedactionIndex();
+    await add(root);
+    await tag();
+    expect(room.getThread('$root')).toBeNull();
+    expect(entry('$root')?.rootPreviewText).toBe('Check the seed tray');
+
+    await add(redaction('$root'));
+    expect(entry('$root')).toBeUndefined();
+  });
+
+  it('shows the older edit and then the original as edits to a tagged root are deleted', async () => {
+    const { add, edit, entry, redaction, room, root, tag } = await startRedactionIndex();
+    await add(root);
+    await tag();
+    await add(edit('$first-edit', '$root', 'Check the seedlings'));
+    await add(edit('$edit', '$root', 'Check the greenhouse', 400));
+    expect(entry('$root')?.rootPreviewText).toBe('Check the greenhouse');
+
+    await add(redaction('$edit'));
+    expect(entry('$root')?.rootPreviewText).toBe('Check the seedlings');
+    await add(redaction('$first-edit'));
+    expect(room.findEventById('$root')?.getContent().body).toBe('Check the seed tray');
+    expect(entry('$root')?.rootPreviewText).toBe('Check the seed tray');
+  });
+
+  it('restores the original text of a tagged main-timeline reply to an unloaded message', async () => {
+    const { add, edit, entry, redaction, room, tag } = await startRedactionIndex();
+    await add(
+      sdkMessage('$root', 100, {
+        body: 'Water the seed tray',
+        'm.relates_to': { 'm.in_reply_to': { event_id: '$unloaded-parent' } },
+      })
+    );
+    await tag();
+    expect(room.getThread('$root')).toBeNull();
+    await add(edit('$edit', '$root', 'Water the seedlings'));
+    expect(entry('$root')?.rootPreviewText).toBe('Water the seedlings');
+
+    await add(redaction('$edit'));
+    expect(room.findEventById('$root')?.getContent().body).toBe('Water the seed tray');
+    expect(entry('$root')?.rootPreviewText).toBe('Water the seed tray');
+  });
+
+  it('restores the original text after a bundled-only edit is deleted', async () => {
+    const { add, edit, entry, redaction, room, root, tag } = await startRedactionIndex();
+    const bundled = edit('$edit', '$root', 'Check the greenhouse');
+    root.setUnsigned({ 'm.relations': { [RelationType.Replace]: bundled.event } });
+    await add(root);
+    await tag();
+    expect(room.getThread('$root')).toBeNull();
+    expect(room.findEventById('$edit')).toBeUndefined();
+    expect(entry('$root')?.rootPreviewText).toBe('Check the greenhouse');
+
+    await add(redaction('$edit'));
+    expect(entry('$root')?.rootPreviewText).toBe('Check the seed tray');
+  });
+
+  it('keeps the replies when their root is deleted and drops text when a reply edit is deleted', async () => {
+    const { add, edit, entry, redaction, root } = await startRedactionIndex();
+    await add(
+      root,
+      sdkMessage('$reply', 200, {
+        body: 'The seeds have sprouted',
+        'm.relates_to': { rel_type: RelationType.Thread, event_id: '$root' },
+      })
+    );
+    await add(edit('$edit', '$reply', 'The sprouts need water'));
+    expect(entrySearchText(entry('$root')!)).toContain('the sprouts need water');
+
+    await add(redaction('$root'));
+    expect(entry('$root')?.rootPreviewText).toBe('');
+    expect(entrySearchText(entry('$root')!)).toContain('the sprouts need water');
+    await add(redaction('$edit'));
+    expect(entrySearchText(entry('$root')!)).not.toContain('the sprouts need water');
+    expect(entrySearchText(entry('$root')!)).toContain('the seeds have sprouted');
+
+    await add(redaction('$reply'));
+    expect(entry('$root')).toBeUndefined();
+  });
+
+  it('keeps a deleted root in an unopened thread with an unloaded reply', async () => {
+    const previousSupport = Thread.hasServerSideSupport;
+    Thread.hasServerSideSupport = FeatureSupport.Stable;
+    onTestFinished(() => {
+      Thread.hasServerSideSupport = previousSupport;
+    });
+    const { add, entry, redaction, room, root } = await startRedactionIndex();
+    const reply = sdkMessage('$reply', 200, {
+      'm.relates_to': { rel_type: RelationType.Thread, event_id: '$root' },
+    });
+    root.setUnsigned({
+      'm.relations': { [RelationType.Thread]: { count: 1, latest_event: reply.event } },
+    });
+    await add(root);
+    const thread = room.getThread('$root');
+    expect(thread?.length).toBe(1);
+    expect(thread?.initialEventsFetched).toBe(false);
+    expect(thread?.events.map((event) => event.getId())).toEqual(['$root']);
+    expect(entry('$root')?.rootPreviewText).toBe('Check the seed tray');
+
+    await add(redaction('$root'));
+    expect(entry('$root')?.rootPreviewText).toBe('');
+    expect(entry('$root')?.threadRecord.status.replyCount).toBe(1);
+  });
+});
