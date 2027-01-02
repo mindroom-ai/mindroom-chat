@@ -109,6 +109,7 @@ describe('keepIOSScrollWrites', () => {
       nextFrame();
       nextFrame();
       element.scrollTop = 2_300;
+      element.scrollTop = 2_300;
       const dropped = land(element);
       scrollNative(element, moveNative, 2_300);
       nextFrame();

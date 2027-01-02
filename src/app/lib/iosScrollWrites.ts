@@ -53,18 +53,17 @@ export const keepIOSScrollWrites = (element: HTMLElement): void => {
   };
   const track = (run: () => void): void => {
     const before = read();
-    resumable = [];
     run();
-    written = readNative();
-    if (written !== before) {
-      if (!replaced.size) view.requestAnimationFrame(() => replaced.clear());
-      replaced.add(before);
-      const write = { top: before };
-      unapplied.add(write);
-      view.requestAnimationFrame(() => view.requestAnimationFrame(() => unapplied.delete(write)));
-      watch(performance.now() + DROP_SHOWS_WITHIN_MS);
-    }
-    replaced.delete(written);
+    const after = readNative();
+    if (after === before) return;
+    written = after;
+    if (!replaced.size) view.requestAnimationFrame(() => replaced.clear());
+    replaced.add(before);
+    replaced.delete(after);
+    const write = { top: before };
+    unapplied.add(write);
+    view.requestAnimationFrame(() => view.requestAnimationFrame(() => unapplied.delete(write)));
+    watch(performance.now() + DROP_SHOWS_WITHIN_MS);
   };
   const onTouchStart = (): void => watch(Infinity);
   const onScroll = (event: Event): void => {
@@ -95,6 +94,11 @@ export const keepIOSScrollWrites = (element: HTMLElement): void => {
   });
   for (const name of ['scroll', 'scrollTo', 'scrollBy'] as const) {
     const scroll = element[name] as ((...args: unknown[]) => void) | undefined;
-    if (scroll) element[name] = (...args: unknown[]) => track(() => scroll.apply(element, args));
+    if (!scroll) continue;
+    element[name] = (...args: unknown[]) => {
+      track(() => scroll.apply(element, args));
+      // Its animation moves the list from here.
+      if ((args[0] as ScrollToOptions | undefined)?.behavior === 'smooth') resumable = [];
+    };
   }
 };
