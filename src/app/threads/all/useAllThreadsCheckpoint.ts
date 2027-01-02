@@ -75,6 +75,7 @@ import {
   readOlderThreads,
   roomThreadListHasFirstPage,
 } from '../../event-store/threads/roomThreadList';
+import { skippedThreadRoots } from '../../matrix/client/threadListGaps';
 import { THREAD_OVERVIEW_PAGE_SIZE } from '../../event-store/timeline/roomTimelineViewState';
 const THREAD_RESTORE_LIMIT = 100_000;
 const CHECKPOINT_INTERVAL_MS = 250;
@@ -165,6 +166,7 @@ export function useAllThreadsCheckpoint({
         signal,
         cutoff,
         onLoaded: refreshWindow,
+        removalVersion: rows?.removalVersion,
         isSaved: createSavedThreadListingCheck(room, rows, store),
       });
     },
@@ -595,13 +597,18 @@ export function useAllThreadsCheckpoint({
             catalogue.push({ snapshot, id, row: { fact } });
           }
         }
-        // Space adds missing cards only. Even a live stub owns its signals and counts.
-        if (live && !global) return;
+        // Space may show a skipped thread's projection while the live entry lacks its root.
+        const spaceLive = live && !global;
+        if (
+          spaceLive &&
+          (live.threadRecord.rootEventId || skippedThreadRoots.get(room)?.get(id) !== 'saved')
+        )
+          return;
         const { entry, local: hydrated, removed, next } = project.read(id, fact, live, row);
         if (entry) entries.set(key, entry);
         else entries.delete(key);
         if (hydrated) roots.set(key, hydrated);
-        if (next || (removed && global && !listed))
+        if (!spaceLive && (next || (removed && global && !listed)))
           catalogue.push({ snapshot, id, row: removed ? undefined : next });
       });
     });
