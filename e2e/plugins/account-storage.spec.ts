@@ -152,6 +152,13 @@ test("signing out deletes the account's plugin storage and the plugin forgets th
     await paused.locator('input[name="serverInput"]').press('Enter');
     await paused.locator('input[name="usernameInput"]').fill(bob.username);
     await paused.locator('input[name="passwordInput"]').fill(bob.password);
+    // The other tab's logout reload can overwrite the shared redirect with its own route.
+    await paused.evaluate((path) => {
+      localStorage.setItem(
+        'after_login_redirect_url',
+        JSON.stringify({ path, savedAt: Date.now() })
+      );
+    }, threadPath);
     await paused.getByRole('button', { name: 'Login', exact: true }).click();
     await waitForLoggedInShell(paused);
     await expect(paused).toHaveURL(new URL(threadPath, server.origin).href);
