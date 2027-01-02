@@ -172,6 +172,31 @@ describe('keepIOSScrollWrites', () => {
       }
     );
 
+    it('announces a drop to the first read, once', () => {
+      const { element, moveNative } = createScroller(IPHONE);
+      element.scrollTop = 1_000;
+      element.scrollTop = 2_300;
+      const dropped = land(element);
+      moveNative(990);
+      expect(element.scrollTop).toBe(990);
+      expect(dropped).toEqual([1_300]);
+      element.dispatchEvent(new Event('touchstart'));
+      scrollNative(element, moveNative, 980);
+      expect(dropped).toEqual([1_300]);
+    });
+
+    it('stays quiet when a trackpad scrolls after iOS applied a write', () => {
+      const { element, moveNative } = createScroller(IPHONE);
+      const dropped = listen(element);
+      element.scrollTop = 1_000;
+      element.scrollTop = 1_080;
+      nextFrame();
+      nextFrame();
+      element.dispatchEvent(new Event('wheel'));
+      scrollNative(element, moveNative, 1_030);
+      expect(dropped).toEqual([]);
+    });
+
     it('stays quiet when a smooth scroll follows a write', () => {
       const { element, moveNative } = createScroller(IPHONE);
       const dropped = listen(element);

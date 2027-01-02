@@ -119,8 +119,8 @@ export const clearVirtualizerHoldOffset = (virtualizer: {
 };
 
 /**
- * Holds `px` that the scroller lost, from a listener that runs before the virtualizer's own scroll
- * handler: the rows stay where they were drawn, and the position is written when scrolling ends.
+ * Holds `px` that the scroller lost: the rows stay where they were drawn, and the position is
+ * written when scrolling ends. The scroll event that follows makes the virtualizer render it.
  * Without a touch in progress iOS is still finishing an earlier flick, so wait for that as well.
  */
 export const holdVirtualizerOffset = (virtualizer: unknown, px: number): void => {

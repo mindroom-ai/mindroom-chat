@@ -7,7 +7,8 @@ const kept = new WeakSet<HTMLElement>();
 
 /**
  * Sent to a scroller when iOS went on from the position before a write. `detail` is the number of
- * pixels the write had added. The scroll event that showed it reaches other listeners afterwards.
+ * pixels the write had added. It is sent before anyone else sees the older position: from the read
+ * of `scrollTop` that finds it, or before other listeners get the scroll event.
  */
 export const IOS_SCROLL_WRITE_DROPPED_EVENT = 'mindroom-ios-scroll-write-dropped';
 
@@ -47,12 +48,31 @@ export const keepIOSScrollWrites = (element: HTMLElement): void => {
     resumable = [...unapplied].map(({ top }) => top - written);
     watchedUntil = until;
   };
-  const read = (): number => {
+  const restore = (): number => {
     if (replaced.has(readNative())) native.set?.call(element, written);
     return readNative();
   };
+  const read = (): number => {
+    const top = restore();
+    const step = top - written;
+    if (!resumable.length || Math.abs(step) < 1) return top;
+    // The first movement after a write decides: it goes on from the write or from before it. A
+    // finger moves the list little until then, so the nearest of these positions is the right one.
+    const moved = resumable.reduce(
+      (best, from) => (Math.abs(step - from) < Math.abs(step - best) ? from : best),
+      0
+    );
+    const late = performance.now() > watchedUntil;
+    resumable = [];
+    unapplied.clear();
+    // At the end, a list that became shorter moved it.
+    const atEnd = top + element.clientHeight >= element.scrollHeight - 1;
+    if (moved && !late && !atEnd)
+      element.dispatchEvent(new CustomEvent(IOS_SCROLL_WRITE_DROPPED_EVENT, { detail: -moved }));
+    return top;
+  };
   const track = (run: () => void): void => {
-    const before = read();
+    const before = restore();
     run();
     const after = readNative();
     if (after === before) return;
@@ -65,28 +85,11 @@ export const keepIOSScrollWrites = (element: HTMLElement): void => {
     view.requestAnimationFrame(() => view.requestAnimationFrame(() => unapplied.delete(write)));
     watch(performance.now() + DROP_SHOWS_WITHIN_MS);
   };
-  const onTouchStart = (): void => watch(Infinity);
-  const onScroll = (event: Event): void => {
-    if (!resumable.length || event.target !== element) return;
-    const top = read();
-    const step = top - written;
-    if (Math.abs(step) < 1) return;
-    // The first movement after a write decides: it goes on from the write or from before it. A
-    // finger moves the list little until then, so the nearest of these positions is the right one.
-    const moved = resumable.reduce(
-      (best, from) => (Math.abs(step - from) < Math.abs(step - best) ? from : best),
-      0
-    );
-    const late = performance.now() > watchedUntil;
-    resumable = [];
-    // At the end, a list that became shorter moved it.
-    const atEnd = top + element.clientHeight >= element.scrollHeight - 1;
-    if (!moved || late || atEnd) return;
-    element.dispatchEvent(new CustomEvent(IOS_SCROLL_WRITE_DROPPED_EVENT, { detail: -moved }));
-  };
 
-  element.addEventListener('touchstart', onTouchStart, { capture: true, passive: true });
-  element.addEventListener('scroll', onScroll, { capture: true, passive: true });
+  // The reader can only undo a write that iOS had not applied when they started.
+  for (const name of ['touchstart', 'wheel', 'keydown'])
+    element.addEventListener(name, () => watch(Infinity), { capture: true, passive: true });
+  element.addEventListener('scroll', read, { capture: true, passive: true });
   Object.defineProperty(element, 'scrollTop', {
     configurable: true,
     get: read,
@@ -98,7 +101,9 @@ export const keepIOSScrollWrites = (element: HTMLElement): void => {
     element[name] = (...args: unknown[]) => {
       track(() => scroll.apply(element, args));
       // Its animation moves the list from here.
-      if ((args[0] as ScrollToOptions | undefined)?.behavior === 'smooth') resumable = [];
+      if ((args[0] as ScrollToOptions | undefined)?.behavior !== 'smooth') return;
+      resumable = [];
+      unapplied.clear();
     };
   }
 };
