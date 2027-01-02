@@ -549,7 +549,7 @@ describe('room thread list pages', () => {
       const timeline = room.threadsTimelineSets[0]!.getLiveTimeline();
       const first = new AbortController();
       const options = {
-        scope: {},
+        hasRow: () => true,
         isSaved: (root: Partial<IEvent>) => root.event_id !== '$thread-35',
         cutoff: 0,
       };
@@ -575,6 +575,34 @@ describe('room thread list pages', () => {
       expect(room.getThreads()).toHaveLength(65);
     });
 
+    it.each(['between reads', 'during the request'])(
+      'does not reuse the older page age across a sync gap %s',
+      async (when) => {
+        const { room, requests } = serve((room) => {
+          if (when === 'during the request' && requests.at(-1)?.from === '30')
+            room.resetLiveTimeline('sync-back', null);
+        });
+        await bounded(room);
+        const options = {
+          hasRow: () => true,
+          isSaved: () => true,
+          cutoff: 480_000,
+          signal: new AbortController().signal,
+        };
+        const read = watch(readOlderThreads(room, options));
+        await runClockUntil(() => read.settled, 100);
+        expect(read).toEqual({ settled: true });
+        if (when === 'between reads') {
+          expect(roomPages(requests)).toEqual([null, '30']);
+          room.resetLiveTimeline('sync-back', null);
+          const resumed = watch(readOlderThreads(room, options));
+          await runClockUntil(() => resumed.settled, 100);
+          expect(resumed).toEqual({ settled: true });
+        }
+        expect(roomPages(requests)).toEqual([null, '30', '60']);
+      }
+    );
+
     it.each(['error', 'abort', 'repeat', 'cutoff'])(
       'does not prove an omission on %s',
       async (stop) => {
@@ -590,7 +618,7 @@ describe('room thread list pages', () => {
         await bounded(room);
         const read = watch(
           readOlderThreads(room, {
-            scope: {},
+            hasRow: () => true,
             isSaved: () => false,
             cutoff: stop === 'cutoff' ? 510_000 : 0,
             signal: life.signal,

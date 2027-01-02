@@ -217,8 +217,12 @@ const listRevisions = new WeakMap<Room, number>();
 type PageActivity = { ts: number; roomTimeline: WeakRef<EventTimeline> };
 const lastFullPage = new WeakMap<EventTimeline, PageActivity | undefined>();
 
-const fullPageActivity = (roots: readonly Partial<IEvent>[], limit: number) => {
-  if (roots.length < limit) return;
+const pageActivity = (
+  roots: readonly Partial<IEvent>[],
+  limit: number,
+  roomTimeline?: EventTimeline
+): PageActivity | undefined => {
+  if (!roomTimeline || roots.length < limit) return;
   let newest = 0;
   for (const root of roots) {
     const bundle = root.unsigned?.['m.relations']?.[THREAD_RELATION_TYPE.name] as
@@ -230,15 +234,18 @@ const fullPageActivity = (roots: readonly Partial<IEvent>[], limit: number) => {
     if (!activity) return;
     newest = Math.max(newest, activity);
   }
-  return newest || undefined;
+  return newest ? { ts: newest, roomTimeline: new WeakRef(roomTimeline) } : undefined;
+};
+
+const readPageActivity = (room: Room, page?: PageActivity) => {
+  // A sync gap replaces the room timeline, but not the /threads timeline.
+  // Tuwunel orders by ingestion, so even a full old page is only an activity heuristic.
+  return page && page.roomTimeline.deref() === room.getLiveTimeline() ? page.ts : Infinity;
 };
 
 const committedPageActivity = (room: Room) => {
   const timeline = getAllThreadsLiveTimeline(room);
-  const page = timeline && lastFullPage.get(timeline);
-  // A sync gap replaces the room timeline, but not the /threads timeline.
-  // Tuwunel orders by ingestion, so even a full old page is only an activity heuristic.
-  return page && page.roomTimeline.deref() === room.getLiveTimeline() ? page.ts : Infinity;
+  return readPageActivity(room, timeline && lastFullPage.get(timeline));
 };
 
 /** Before the first page, the room knows only what sync and the cache showed. */
@@ -397,8 +404,7 @@ const loadRoomThreadsOnce = async (
       pendingPage = undefined;
       const roomTimeline = room.getLiveTimeline?.();
       return (roots: readonly Partial<IEvent>[], limit: number) => {
-        const ts = fullPageActivity(roots, limit);
-        pendingPage = ts && roomTimeline ? { ts, roomTimeline: new WeakRef(roomTimeline) } : null;
+        pendingPage = pageActivity(roots, limit, roomTimeline) ?? null;
       };
     };
     const pageArrived = () => {
@@ -526,9 +532,8 @@ export const loadRoomThreads = (
 };
 
 type OlderList = {
-  scope: object;
   next: string | null;
-  activity: number;
+  activity?: PageActivity;
   skipped: Map<string, 'saved' | 'no replies'>;
   onLoaded?: () => void;
 };
@@ -548,13 +553,13 @@ const processListedRoots = (room: Room, roots: Partial<IEvent>[]) => {
 export const readOlderThreads = async (
   room: Room,
   {
-    scope,
+    hasRow,
     isSaved,
     signal,
     cutoff = -Infinity,
     onLoaded,
   }: {
-    scope: object;
+    hasRow: (id: string) => boolean;
     isSaved: (raw: Partial<IEvent>) => boolean;
     signal: AbortSignal;
     cutoff?: number;
@@ -566,8 +571,13 @@ export const readOlderThreads = async (
   const next = timeline.getPaginationToken(Direction.Backward);
   if (next === null) return;
   let state = olderThreadLists.get(room);
-  if (state?.scope !== scope) {
-    state = { scope, next, activity: committedPageActivity(room), skipped: new Map() };
+  if (
+    !state ||
+    [...state.skipped].some(
+      ([id, status]) => status === 'saved' && !hasRow(id) && !room.getThread(id)
+    )
+  ) {
+    state = { next, activity: lastFullPage.get(timeline), skipped: new Map() };
     olderThreadLists.set(room, state);
     skippedThreadRoots.set(room, state.skipped);
   }
@@ -577,11 +587,12 @@ export const readOlderThreads = async (
   const retry = createThreadListRetry(room, current);
   signal.addEventListener('abort', retry.wake, { once: true });
   try {
-    while (state.next !== null && state.activity >= cutoff && current()) {
+    while (state.next !== null && readPageActivity(room, state.activity) >= cutoff && current()) {
       const from = state.next;
       // eslint-disable-next-line no-await-in-loop
       await waitForPage(signal);
       if (!current() || state.next !== from) continue;
+      const roomTimeline = room.getLiveTimeline();
       let page;
       try {
         // eslint-disable-next-line no-await-in-loop
@@ -611,7 +622,7 @@ export const readOlderThreads = async (
         return false;
       });
       state.next = page.end ?? null;
-      state.activity = fullPageActivity(page.chunk, 30) ?? Infinity;
+      state.activity = pageActivity(page.chunk, 30, roomTimeline);
       if (roots.length) processListedRoots(room, roots);
       if (roots.length || state.next === null) state.onLoaded?.();
       if (state.next === from) return;

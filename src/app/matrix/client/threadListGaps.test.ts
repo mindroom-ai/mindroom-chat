@@ -188,7 +188,7 @@ describe('relistThreadsAfterGaps', () => {
     const stop = relistThreadsAfterGaps(mx);
     try {
       await loadRoomThreads(room, undefined, signal, { resume: true, cutoff: Infinity });
-      await readOlderThreads(room, { scope: {}, signal, isSaved: () => true });
+      await readOlderThreads(room, { hasRow: () => true, signal, isSaved: () => true });
       expect(room.getThread('$skipped')).toBeNull();
       list.mockClear().mockResolvedValue({ chunk: [surviving], end: 'not-needed' });
       room.emit(RoomEvent.TimelineReset, room, room.getUnfilteredTimelineSet(), false);

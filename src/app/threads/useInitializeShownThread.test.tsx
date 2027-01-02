@@ -269,7 +269,7 @@ describe('useInitializeShownThread', () => {
       const signal = new AbortController().signal;
       try {
         await loadRoomThreads(f.room, undefined, signal, { resume: true, cutoff: 1000 });
-        const older = readOlderThreads(f.room, { scope: {}, signal, isSaved: () => true });
+        const older = readOlderThreads(f.room, { hasRow: () => true, signal, isSaved: () => true });
         await vi.advanceTimersByTimeAsync(5);
         await older;
         f.requests.length = 0;
@@ -318,7 +318,7 @@ describe('useInitializeShownThread', () => {
     const signal = new AbortController().signal;
     try {
       await loadRoomThreads(f.room, undefined, signal, { resume: true, cutoff: Infinity });
-      const older = readOlderThreads(f.room, { scope: {}, signal, isSaved: () => true });
+      const older = readOlderThreads(f.room, { hasRow: () => true, signal, isSaved: () => true });
       await vi.advanceTimersByTimeAsync(5);
       await older;
       const request = loadSkippedThread(f.room, rootId);

@@ -160,7 +160,7 @@ export function useAllThreadsCheckpoint({
       const held = visit.rooms.get(room.roomId);
       const rows = held?.room === room ? held : undefined;
       return readOlderThreads(room, {
-        scope: rows?.fence ?? room,
+        hasRow: (id) => !!rows?.read().has(id),
         signal,
         cutoff,
         onLoaded: refreshWindow,

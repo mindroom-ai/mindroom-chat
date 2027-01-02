@@ -5229,6 +5229,26 @@ it('keeps matching rows in order, drops an omitted row, and shares the completed
   expect(tokens).toEqual([null, 'older', 'older']);
 });
 
+it('loads a skipped thread in Space when its first cache restore fails', async () => {
+  const { room, kept, tokens, pages, saveRows, open } = olderIOS();
+  await saveRows(kept);
+  pages([kept]);
+  const all = open('all');
+  await waitFor(() => expect(all.result.current.isSettled).toBe(true));
+  expect(room.getThread(kept.event_id)).toBeNull();
+  expect(tokens).toEqual([null, 'older']);
+  all.unmount();
+
+  vi.spyOn(eventRepository, 'loadAllThreadsCheckpoint').mockRejectedValueOnce(new Error('offline'));
+  const space = open('space');
+  await waitFor(() => expect(space.result.current.isSettled).toBe(true));
+  expect(space.result.current.displayKeys).toContain(
+    getCrossRoomThreadIndexKey(ORCHARD, kept.event_id)
+  );
+  expect(room.getThread(kept.event_id)?.serverThreadSummary?.count).toBe(2);
+  expect(tokens).toEqual([null, 'older', 'older']);
+});
+
 it('loads new replies, reply edits, removed edits, titles, root edits and fewer replies', async () => {
   const { room, raw, recent, pages, saveRows, open, wrapper } = olderIOS();
   const ts = recent - 100;
