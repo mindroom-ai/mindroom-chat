@@ -55,7 +55,7 @@ import {
 import { ClientStartupProvider } from '../matrix/ClientStartupContext';
 import { SpecVersions } from './SpecVersions';
 import { SyncStatus } from './SyncStatus';
-import { LiveTabGate, watchLiveTabWork } from './LiveTabGate';
+import { watchLiveTabWork } from './LiveTabGate';
 import { reloadWouldLoseWork } from './reloadWouldLoseWork';
 import { ReloadWouldLoseWorkContext } from '../ui/PartUnavailable';
 import type { TFunction } from 'i18next';
@@ -488,21 +488,6 @@ function ClientSession({ session, children }: ClientSessionProps) {
   const { userId } = session;
 
   useEffect(() => {
-    const warn = (event: BeforeUnloadEvent) => {
-      if (isLeavingForTabHandoff()) return;
-      if (
-        !hasPendingUploadWork(store) &&
-        ![...store.get(detachedDictationSendsAtom).values()].some((send) => send.warnBeforeUnload)
-      )
-        return;
-      event.preventDefault();
-      event.returnValue = true;
-    };
-    globalThis.addEventListener?.('beforeunload', warn);
-    return () => globalThis.removeEventListener?.('beforeunload', warn);
-  }, [store]);
-
-  useEffect(() => {
     latestSession.current = session;
   }, [session]);
 
@@ -695,15 +680,28 @@ function ClientSession({ session, children }: ClientSessionProps) {
   );
 }
 
-/** Starts the active account only after this document can own the Matrix client. */
+/** Starts the signed-in account or sends a visitor without one to login. */
 export function ClientRoot({ children }: { children: ReactNode }) {
   const session = useActiveSession();
+  const store = useStore();
+  useEffect(() => {
+    const warn = (event: BeforeUnloadEvent) => {
+      if (isLeavingForTabHandoff()) return;
+      if (
+        !hasPendingUploadWork(store) &&
+        ![...store.get(detachedDictationSendsAtom).values()].some((send) => send.warnBeforeUnload)
+      )
+        return;
+      event.preventDefault();
+      event.returnValue = true;
+    };
+    globalThis.addEventListener?.('beforeunload', warn);
+    return () => globalThis.removeEventListener?.('beforeunload', warn);
+  }, [store]);
   if (!session) return <Navigate to={getLoginPath()} replace />;
   return (
-    <LiveTabGate sessionId={session.sessionId}>
-      <ClientSession key={session.sessionId} session={session}>
-        {children}
-      </ClientSession>
-    </LiveTabGate>
+    <ClientSession key={session.sessionId} session={session}>
+      {children}
+    </ClientSession>
   );
 }

@@ -127,10 +127,11 @@ test("signing out deletes the account's plugin storage and the plugin forgets th
 
     // The last logout deletes the account's local data, then reloads the app.
     const reloaded = page.waitForEvent('load');
-    const loginLoaded = paused.waitForEvent('load');
     await logoutActiveAccount(page);
-    await Promise.all([reloaded, loginLoaded]);
-    await expect(paused).toHaveURL(/\/login(?:\/|$)/);
+    await reloaded;
+    await expect(page.getByRole('button', { name: 'Login', exact: true })).toBeVisible();
+    await expect(paused).toHaveURL(new URL(threadPath, server.origin).href);
+    await expect(paused.getByRole('heading', { name: 'Chat is paused in this tab' })).toBeVisible();
     expect(await pluginKeysOf(page, alice.userId)).toEqual([]);
     expect(await page.evaluate(() => sessionStorage.getItem('example-plugin.forgot'))).toBe(
       alice.userId
@@ -143,22 +144,14 @@ test("signing out deletes the account's plugin storage and the plugin forgets th
     await page.reload();
     expect(await pluginKeysOf(page, alice.userId)).toEqual([]);
 
-    // Become visible on the reloaded login screen, then sign in and return to the thread.
-    await page.close();
-    await paused.evaluate(() => {
-      Object.defineProperty(document, 'visibilityState', { value: 'visible' });
-    });
+    // The live login page yields. The guard in the new owner saves the thread before login.
+    await paused.getByRole('button', { name: 'Use here', exact: true }).click();
+    await expect(paused).toHaveURL(/\/login(?:\/|$)/);
+    await expect(page.getByRole('heading', { name: 'Chat is paused in this tab' })).toBeVisible();
     await paused.locator('input[name="serverInput"]').fill(HOMESERVER);
     await paused.locator('input[name="serverInput"]').press('Enter');
     await paused.locator('input[name="usernameInput"]').fill(bob.username);
     await paused.locator('input[name="passwordInput"]').fill(bob.password);
-    // The other tab's logout reload can overwrite the shared redirect with its own route.
-    await paused.evaluate((path) => {
-      localStorage.setItem(
-        'after_login_redirect_url',
-        JSON.stringify({ path, savedAt: Date.now() })
-      );
-    }, threadPath);
     await paused.getByRole('button', { name: 'Login', exact: true }).click();
     await waitForLoggedInShell(paused);
     await expect(paused).toHaveURL(new URL(threadPath, server.origin).href);

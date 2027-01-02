@@ -22,7 +22,7 @@ import {
   syncDesktopDebugMode,
 } from './app/diagnostics/debugMode';
 import { startMemorySampler } from './app/diagnostics/memorySampler';
-import { clearPausedTab } from './app/shell/liveTab';
+import { startLiveTab } from './app/shell/LiveTabGate';
 import { readRecoveryReloadAge } from './app/account/lifecycle/indexedDbLossRecovery';
 import { resolveInitialTheme } from './app/theme/themeBootstrap';
 import { applyAppTheme } from './app/theme/appliedTheme';
@@ -287,13 +287,6 @@ if (window.frameElement !== null) {
 runSafely('error capture', installErrorCapture);
 startDiagnostics();
 prepareDocument();
-runSafely('paused tab marker', () => {
-  const clearOnSignOut = () => {
-    if (!getActiveSession()) clearPausedTab();
-  };
-  subscribeToSessionStore(clearOnSignOut);
-  clearOnSignOut();
-});
 runSafely('new version watch', () => {
   // A part that cannot load after a deployment offers the new version (src/app/config/appUpdate.ts).
   watchForNewVersion();
@@ -308,6 +301,7 @@ runSafely('navigation markers', clearNavigationMarkers);
 
 const rootElement = document.getElementById('root');
 if (rootElement) {
+  startLiveTab();
   createRoot(rootElement).render(<App />);
 }
 startServiceWorker();

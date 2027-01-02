@@ -1,67 +1,48 @@
-import { useEffect, useLayoutEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useSyncExternalStore, type ReactNode } from 'react';
 import { Box, Text, config } from 'folds';
 import { useTranslation } from 'react-i18next';
-import { useLocation, useNavigate } from 'react-router-dom';
-
-import { leavePage } from '../../boot/inviteFragment';
+import { matchPath, parsePath } from 'react-router-dom';
 import { installIndexedDbLossRecovery } from '../account/lifecycle/indexedDbLossRecovery';
+import { readCachedClientConfig } from '../config/ClientConfigLoader';
 import { isBundledApp } from '../lib/nativeShell';
 import { getActiveSession } from '../matrix/session/sessions';
-import { resolveRootRouteRedirect } from '../navigation/routeSessionGuards';
+import { AUTH_PAGE_PATHS } from '../routes/brandedRoutes';
+import { getAppRouterAddressing } from '../routes/pathUtils';
 import { Dialog } from '../ui/glass/GlassPrimitives';
 import { KitButton } from '../ui/kit/Button';
 import { MindRoomSplashScreen } from '../ui/splash/BrandedSplashScreen';
 import { SplashScreen } from '../ui/splash/SplashScreen';
 import { createLiveTab } from './liveTab';
 
-// A live document keeps the lock even off the signed-in routes.
-let liveTab: ReturnType<typeof createLiveTab> | undefined;
-let restorePath: string | undefined;
+const addAccountOpen = () => {
+  if (!getActiveSession()) return false;
+  const { hashMode, basename } = getAppRouterAddressing(readCachedClientConfig()?.hashRouter);
+  const { pathname, hash } = window.location;
+  const part = hashMode ? (parsePath(hash.slice(1)).pathname ?? '/') : pathname;
+  const path = part.startsWith('/') ? part : `/${part}`;
+  return Object.values(AUTH_PAGE_PATHS).some(
+    (route) => !!matchPath(`${basename.replace(/\/$/, '')}${route}`, path)
+  );
+};
 
+let liveTab: ReturnType<typeof createLiveTab> | undefined;
+export const startLiveTab = () =>
+  (liveTab ??= createLiveTab(
+    // Auxiliary windows are bundled. A web pathname alone can still route to Chat in hash mode.
+    isBundledApp() ? undefined : navigator.locks,
+    () => getActiveSession()?.sessionId,
+    installIndexedDbLossRecovery,
+    addAccountOpen
+  ));
+export const takePreviousTabSession = () => liveTab?.takePreviousSessionId();
+export const watchLiveTabWork = (check: () => boolean) => liveTab?.watchWork(check);
+const subscribe = (listener: () => void) => liveTab?.subscribe(listener) ?? (() => undefined);
 const getSnapshot = () => liveTab?.getSnapshot() ?? 'starting';
 
-const subscribe = (listener: () => void) => liveTab?.subscribe(listener) ?? (() => undefined);
-
-export const watchLiveTabWork = (check: () => boolean) => liveTab?.watchWork(check);
-
-export function LiveTabGate({ sessionId, children }: { sessionId: string; children: ReactNode }) {
+export function LiveTabGate({ children }: { children: ReactNode }) {
   const { t } = useTranslation();
-  const { key } = useLocation();
-  const navigate = useNavigate();
-  const [restoringFrom, setRestoringFrom] = useState<string>();
-  useLayoutEffect(() => {
-    liveTab ??= createLiveTab(
-      isBundledApp() ? undefined : globalThis.window?.navigator.locks,
-      sessionId,
-      (previous) => {
-        const active = getActiveSession();
-        if (active && active.sessionId !== previous)
-          restorePath = resolveRootRouteRedirect(window.location.href, active).redirectTo;
-        installIndexedDbLossRecovery();
-      },
-      () => getActiveSession()?.sessionId ?? sessionId
-    );
-  }, [sessionId]);
   const status = useSyncExternalStore(subscribe, getSnapshot);
-
-  useEffect(
-    () => () => {
-      // The router's <Navigate> runs in the same effect flush as this cleanup.
-      if (getSnapshot() !== 'live') queueMicrotask(leavePage);
-    },
-    []
-  );
-
-  useEffect(() => {
-    if (status !== 'live' || !restorePath) return;
-    const target = restorePath;
-    restorePath = undefined;
-    // Wait for the router's new location, not an exact match to the unnormalized path.
-    setRestoringFrom(key);
-    void navigate(target, { replace: true });
-  }, [key, navigate, status]);
-  if (status === 'starting' || restorePath || restoringFrom === key)
-    return <MindRoomSplashScreen />;
+  if (status === 'starting') return <MindRoomSplashScreen />;
   if (status === 'live') return children;
 
   const force = status === 'busy';

@@ -30,8 +30,13 @@ const show = (value: boolean) => {
   visible = value;
   document.dispatchEvent(new Event('visibilitychange'));
 };
-const start = (sessionId = 'alice', onLive = vi.fn(), activeSessionId = () => sessionId) => {
-  const tab = createLiveTab(locks as unknown as LockManager, sessionId, onLive, activeSessionId);
+const start = (onLive = vi.fn(), activeSessionId = () => 'alice', addAccountOpen = () => false) => {
+  const tab = createLiveTab(
+    locks as unknown as LockManager,
+    activeSessionId,
+    onLive,
+    addAccountOpen
+  );
   const unmount = tab.subscribe(() => undefined);
   return { ...tab, onLive, channel: Channel.latest, unmount };
 };
@@ -64,12 +69,36 @@ describe('one live tab', () => {
     vi.unstubAllGlobals();
   });
 
+  it('yields a superseded grant without making the document live or querying the queue', async () => {
+    const held = holdLockInOtherTab(locks, LIVE_TAB_LOCK);
+    const query = vi.spyOn(locks, 'query');
+    const tab = start();
+    tab.channel.receive({ type: 'ask', id: 'another-tab', force: false });
+    await settleLocks();
+    await held.release();
+    await settleLocks();
+    expect(tab.onLive).not.toHaveBeenCalled();
+    expect(leavePage).toHaveBeenCalledExactlyOnceWith(undefined, { tabHandoff: true });
+    expect(sessionStorage.getItem(PAUSED_TAB_KEY)).toBe('alice');
+    expect(query).not.toHaveBeenCalled();
+  });
+
+  it('treats an empty signed-out marker as marked, not as a fresh bid', async () => {
+    holdLockInOtherTab(locks, LIVE_TAB_LOCK);
+    sessionStorage.setItem(PAUSED_TAB_KEY, '');
+    const tab = start();
+    await settleLocks();
+    expect(tab.getSnapshot()).toBe('paused');
+    expect(tab.channel.postMessage).not.toHaveBeenCalled();
+  });
+
   it('opens a free lock without asking if marked, restoring the marked session', async () => {
     sessionStorage.setItem(PAUSED_TAB_KEY, 'alice');
-    const tab = start('bob');
+    const tab = start(vi.fn(), () => 'bob');
     await settleLocks();
     expect(tab.getSnapshot()).toBe('live');
-    expect(tab.onLive).toHaveBeenCalledWith('alice');
+    expect(tab.takePreviousSessionId()).toBe('alice');
+    expect(tab.takePreviousSessionId()).toBeUndefined();
     expect(tab.channel.postMessage).not.toHaveBeenCalled();
     expect(sessionStorage.getItem(PAUSED_TAB_KEY)).toBeNull();
     expect((await locks.query()).held).toEqual([{ name: LIVE_TAB_LOCK }]);
@@ -91,52 +120,13 @@ describe('one live tab', () => {
     expect(tab.onLive).not.toHaveBeenCalled();
   });
 
-  it('lets a newer queued bidder win without opening Matrix in the intermediate tab', async () => {
-    const held = holdLockInOtherTab(locks, LIVE_TAB_LOCK);
-    const first = start();
-    const newest = start();
-    await settleLocks();
-    await held.release();
-    await settleLocks();
-    expect(first.getSnapshot()).toBe('paused');
-    expect(first.onLive).not.toHaveBeenCalled();
-    expect(newest.getSnapshot()).toBe('live');
-  });
-
-  it('lets a visible bidder win when a hidden tab gets the free lock first', async () => {
-    const query = locks.query;
-    const queried = Promise.withResolvers<Awaited<ReturnType<typeof query>>>();
-    const queriedAgain = vi.spyOn(locks, 'query').mockReturnValueOnce(queried.promise);
+  it('yields a hidden initial grant if an ask arrives first', async () => {
     visible = false;
     const hidden = start();
+    hidden.channel.receive({ type: 'ask', id: 'foreground', force: false });
     await settleLocks();
-    visible = true;
-    const foreground = start();
-    await settleLocks();
-    hidden.channel.receive({ type: 'ask', id: 'waiter', force: false });
-    expect((await query()).pending).toEqual([{ name: LIVE_TAB_LOCK }]);
-    queried.resolve({ held: [], pending: [] });
-    await settleLocks();
-    expect(hidden.getSnapshot()).toBe('paused');
     expect(hidden.onLive).not.toHaveBeenCalled();
-    expect(foreground.getSnapshot()).toBe('live');
-    expect(queriedAgain).toHaveBeenCalledTimes(3);
-  });
-
-  it('keeps the lock when the bidder is gone by the next query', async () => {
-    const queried = Promise.withResolvers<Awaited<ReturnType<typeof locks.query>>>();
-    const queriedAgain = vi.spyOn(locks, 'query').mockReturnValueOnce(queried.promise);
-    visible = false;
-    const tab = start();
-    await settleLocks();
-    tab.channel.receive({ type: 'ask', id: 'waiter', force: false });
-    queried.resolve({ held: [], pending: [] });
-    await settleLocks();
-    expect(queriedAgain).toHaveBeenCalledTimes(2);
-    expect(tab.getSnapshot()).toBe('live');
-    expect(tab.onLive).toHaveBeenCalledOnce();
-    expect(leavePage).not.toHaveBeenCalled();
-    expect((await locks.query()).held).toEqual([{ name: LIVE_TAB_LOCK }]);
+    expect(leavePage).toHaveBeenCalledOnce();
   });
 
   it.each([true, false])(
@@ -154,7 +144,6 @@ describe('one live tab', () => {
   it('keeps ownership and does not retry a throwing onLive callback', async () => {
     vi.stubGlobal('reportError', vi.fn());
     const tab = start(
-      'alice',
       vi.fn(() => {
         throw new Error('Startup failed');
       })
@@ -173,15 +162,20 @@ describe('one live tab', () => {
     expect(leavePage).toHaveBeenCalledTimes(2);
   });
 
-  it('answers busy when its signed-in gate is unmounted, but not while the client starts', async () => {
-    const tab = start();
+  it('answers busy on Add account, but not an idle signed-out page with no subscribers', async () => {
+    let adding = true;
+    const tab = start(
+      vi.fn(),
+      () => 'alice',
+      () => adding
+    );
     await settleLocks();
     tab.unmount();
-    tab.channel.receive({ type: 'ask', id: 'away', force: false });
-    expect(tab.channel.postMessage).toHaveBeenLastCalledWith({ type: 'busy', id: 'away' });
+    tab.channel.receive({ type: 'ask', id: 'add-account', force: false });
+    expect(tab.channel.postMessage).toHaveBeenLastCalledWith({ type: 'busy', id: 'add-account' });
     expect(leavePage).not.toHaveBeenCalled();
-    tab.subscribe(() => undefined);
-    tab.channel.receive({ type: 'ask', id: 'back', force: false });
+    adding = false;
+    tab.channel.receive({ type: 'ask', id: 'idle', force: false });
     expect(leavePage).toHaveBeenCalledOnce();
   });
 
@@ -218,7 +212,7 @@ describe('one live tab', () => {
     expect(tab.getSnapshot()).toBe('live');
   });
 
-  it('re-asks without losing its place after five seconds', async () => {
+  it('queues a fresh bid after five seconds', async () => {
     vi.useFakeTimers();
     try {
       holdLockInOtherTab(locks, LIVE_TAB_LOCK);
@@ -227,6 +221,7 @@ describe('one live tab', () => {
       expect(tab.getSnapshot()).toBe('waiting');
       tab.bid();
       expect(tab.channel.postMessage).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(1);
       expect((await locks.query()).pending).toEqual([{ name: LIVE_TAB_LOCK }]);
       show(false);
     } finally {

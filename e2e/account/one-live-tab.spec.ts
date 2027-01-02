@@ -56,12 +56,25 @@ const oneLiveTab = async (context: BrowserContext, first: Page, engine: string) 
     await expect(paused(tab)).toBeVisible();
     return tab;
   };
+  // Exercise the actual browser Back traversal from a paused copy of the thread.
+  await first.evaluate(() => {
+    const { state } = history;
+    const room = location.href;
+    history.replaceState(state, '', '/login/');
+    history.pushState(state, '', room);
+  });
+
   const [second, third, fourth] = await Promise.all([openBehind(), openBehind(), openBehind()]);
   expect([second, third, fourth].map((tab) => syncs.get(tab) ?? 0)).toEqual([0, 0, 0]);
 
   await hereButton(second).click();
   await expect(reply(second)).toBeVisible({ timeout: 60_000 });
   await expect(second).toHaveURL((url) => url.searchParams.get('threadId') === thread.rootId);
+  await expect(paused(first)).toBeVisible();
+  await first.goBack();
+  await expect(first).toHaveURL(/\/login\/$/);
+  await expect(paused(first)).toBeVisible();
+  await first.goForward();
   await expect(paused(first)).toBeVisible();
   await expect(paused(third)).toBeVisible();
   await expect(paused(fourth)).toBeVisible();

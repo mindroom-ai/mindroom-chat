@@ -297,13 +297,13 @@ describe('application bootstrap', () => {
   });
 
   it.each([true, false])(
-    'does not start IndexedDB loss recovery without a live session (native app: %s)',
+    'starts IndexedDB loss recovery when there is no lock manager (native app: %s)',
     async (nativeApp) => {
       mocks.isNativeApp.mockReturnValue(nativeApp);
 
       await import('./index');
 
-      expect(mocks.installIndexedDbLossRecovery).not.toHaveBeenCalled();
+      expect(mocks.installIndexedDbLossRecovery).toHaveBeenCalledOnce();
       expect(mocks.createRoot).toHaveBeenCalledOnce();
     }
   );
@@ -321,7 +321,7 @@ describe('application bootstrap', () => {
     expect(mocks.initializeDeepTraceRecorder.mock.invocationCallOrder[0]).toBeLessThan(
       mocks.recordDeepTraceEvent.mock.invocationCallOrder[0]!
     );
-    expect(mocks.installIndexedDbLossRecovery).not.toHaveBeenCalled();
+    expect(mocks.installIndexedDbLossRecovery).toHaveBeenCalledOnce();
   });
 
   it('records nothing without a recovery reload', async () => {
@@ -330,7 +330,7 @@ describe('application bootstrap', () => {
     await import('./index');
 
     expect(mocks.recordDeepTraceEvent).not.toHaveBeenCalled();
-    expect(mocks.installIndexedDbLossRecovery).not.toHaveBeenCalled();
+    expect(mocks.installIndexedDbLossRecovery).toHaveBeenCalledOnce();
   });
 
   it.each([true, false])(
