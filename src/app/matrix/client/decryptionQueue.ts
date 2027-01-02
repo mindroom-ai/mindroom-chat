@@ -47,9 +47,9 @@ const oldestFirst = ({ event: a }: Request, { event: b }: Request) => a.getTs() 
  * Decrypts what is on screen first, and the rest in batches, newest first. Opening a room asks
  * for thousands of decryptions, and crypto works through them in order: a batch starts only after
  * the last one, so what the screen asks for later waits for one at most, and the page paints in
- * between. Within a batch the oldest goes first: a room's newest notification must come last.
- * On screen that holds for messages that can notify; the others go newest first, because a thread
- * opens at its end, where a row that gets its text late moves all the rows above it.
+ * between. Messages that can notify start before the others, oldest first: a room's newest
+ * notification must come last. The older ones on screen start newest first, because a thread opens
+ * at its end, where a row that gets its text late moves all the rows above it.
  */
 export const queueDecryption = (
   client: MatrixClient,
@@ -61,8 +61,24 @@ export const queueDecryption = (
   let timer: ReturnType<typeof setTimeout> | undefined;
   let visibleTimer: ReturnType<typeof setTimeout> | undefined;
 
-  const start = (batch: Request[]) =>
-    Promise.allSettled(
+  /** Starts what the screen waits for, and with it up to `count` others, the newest. */
+  const startNext = (count: number) => {
+    clearTimeout(visibleTimer);
+    visibleTimer = undefined;
+    const isShown = ({ event }: Request) => onScreen.has(event);
+    const shown = queued.filter(isShown).sort(oldestFirst);
+    queued = queued.filter((request) => !isShown(request)).sort(oldestFirst);
+    const others = queued.splice(Math.max(0, queued.length - count));
+    const newsStart = Date.now() - NEWS_MS;
+    const isNews = ({ event }: Request) => event.getTs() >= newsStart;
+    const isOlder = (request: Request) => !isNews(request);
+    const batch = [
+      ...[...shown, ...others].filter(isNews).sort(oldestFirst),
+      ...shown.filter(isOlder).reverse(),
+      ...others.filter(isOlder),
+    ];
+    if (!batch.length) return undefined;
+    return Promise.allSettled(
       batch.map(({ event, resolve }) => {
         const result = event.isRedacted()
           ? { clearEvent: { type: event.getWireType(), content: {} } }
@@ -71,35 +87,22 @@ export const queueDecryption = (
         return result;
       })
     );
-
-  const startVisible = () => {
-    clearTimeout(visibleTimer);
-    visibleTimer = undefined;
-    const visible = queued.filter(({ event }) => onScreen.has(event));
-    if (!visible.length) return;
-    queued = queued.filter(({ event }) => !onScreen.has(event));
-    visible.sort(oldestFirst);
-    const newsStart = Date.now() - NEWS_MS;
-    const isNews = ({ event }: Request) => event.getTs() >= newsStart;
-    const older = visible.filter((request) => !isNews(request));
-    void start([...visible.filter(isNews), ...older.reverse()]);
   };
 
   const pump = () => {
-    // A batch must not take along what the screen just asked for.
-    if (!isPageHidden()) startVisible();
-    if (queued.length > 0 && pauses.size > 0 && !isPageHidden()) {
-      timer = setTimeout(pump, PAUSE_CHECK_MS);
+    if (pauses.size > 0 && !isPageHidden()) {
+      void startNext(0);
+      timer = queued.length > 0 ? setTimeout(pump, PAUSE_CHECK_MS) : undefined;
       return;
     }
-    const batch = queued.sort(oldestFirst).splice(isPageHidden() ? 0 : -BATCH);
-    if (!batch.length) {
+    const batch = startNext(isPageHidden() ? Infinity : BATCH);
+    if (!batch) {
       timer = undefined;
       return;
     }
     const slow = setTimeout(pump, SLOW_BATCH_MS);
     timer = slow;
-    void start(batch).then(() => {
+    void batch.then(() => {
       if (timer !== slow) return;
       clearTimeout(slow);
       timer = setTimeout(pump, 0);
@@ -108,7 +111,7 @@ export const queueDecryption = (
 
   // A commit asks for one row after another: start them together.
   const visibleSoon = () => {
-    visibleTimer ??= setTimeout(startVisible, 0);
+    visibleTimer ??= setTimeout(() => void startNext(0), 0);
   };
   visibleStarts.add(visibleSoon);
 

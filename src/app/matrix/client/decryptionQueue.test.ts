@@ -93,28 +93,20 @@ describe('queued decryption', () => {
     expect(original).toHaveBeenCalledTimes(202);
   });
 
-  it('starts what the screen asks for together, newest first, but news in order', async () => {
+  it('starts news in order, then the screen newest first, then the rest', async () => {
     const { backend, original } = setup(() => Promise.resolve(clear));
     const now = Date.now();
-    const shown = [1, now - 1000, 3, now, 2].map((ts) => message(ts));
+    const shown = [8, now, 9].map((ts) => message(ts));
     shown.forEach(prioritizeDecryption);
-    const waiting = shown.map((event) => backend.decryptEvent(event));
+    await vi.runAllTimersAsync();
+    // The others ask first, as when a key arrives and the SDK retries all that waited for it.
+    const asked = [2, now - 1000, 1].map((ts) => message(ts)).concat(shown);
+    const waiting = asked.map((event) => backend.decryptEvent(event));
     expect(original).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(0);
     await Promise.all(waiting);
-    expect(original.mock.calls.map(([event]) => event.getTs())).toEqual([now - 1000, now, 3, 2, 1]);
-  });
-
-  it('starts retries on screen before the batch that was asked for first', async () => {
-    const { backend, original } = setup(() => Promise.resolve(clear));
-    const shown = [message(8), message(9)];
-    shown.forEach(prioritizeDecryption);
-    await vi.runAllTimersAsync();
-    // A key arrives: the SDK retries everything that waited for it in one go.
-    const retries = [message(1), message(2), ...shown].map((event) => backend.decryptEvent(event));
-    await vi.runAllTimersAsync();
-    await Promise.all(retries);
-    expect(original.mock.calls.map(([event]) => event.getTs())).toEqual([9, 8, 1, 2]);
+    const order = original.mock.calls.map(([event]) => event.getTs());
+    expect(order).toEqual([now - 1000, now, 9, 8, 1, 2]);
   });
 
   it('decrypts only what the screen waits for while the rest is paused', async () => {
