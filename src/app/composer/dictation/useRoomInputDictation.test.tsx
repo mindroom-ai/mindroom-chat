@@ -608,6 +608,10 @@ describe('useRoomInputDictation', () => {
         createAnalyser: () => ({ ...node(), getByteTimeDomainData: vi.fn() }),
         close: vi.fn(async () => undefined),
       } as unknown as AudioContext;
+      vi.stubGlobal('navigator', { mediaDevices: { getUserMedia } });
+      vi.stubGlobal('AudioContext', function AudioContext() {
+        return context;
+      });
       const startupEvents = async () =>
         (await readDeepTraceSnapshot()).events.filter(({ name }) =>
           name.startsWith('dictation.start.')
@@ -621,8 +625,6 @@ describe('useRoomInputDictation', () => {
           createSession: (options) =>
             (session = createDictationSession({
               ...options,
-              createAudioContext: () => context,
-              getUserMedia,
               loadVad: async () => ({
                 score,
                 reset: vi.fn(),

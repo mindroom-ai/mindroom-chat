@@ -6,9 +6,8 @@ import { NativeIOSAudioError } from '../../native/nativeAudio';
 import type { DictationJournalHandle } from '../capture/captureJournal';
 import { DictationApiError, type DictationTranscribeResult } from './api';
 import {
-  createDefaultDictationCaptureFactory,
+  startDictationAudioCapture,
   describeCaptureError,
-  type DictationAudioCaptureOptions,
   type DictationCaptureFactory,
   type DictationCaptureHandle,
 } from './dictationAudioCapture';
@@ -49,11 +48,7 @@ import {
 import { NATIVE_IOS_DICTATION_ORIGIN } from './nativeIOSDictationTranscriber';
 import { loadSileroVad, type SileroVadInstance } from '../../lib/sileroVad';
 
-export type {
-  DictationAudioCaptureOptions,
-  DictationCaptureFactory,
-  DictationCaptureHandle,
-} from './dictationAudioCapture';
+export type { DictationCaptureFactory, DictationCaptureHandle } from './dictationAudioCapture';
 export {
   hydrateDictationRecords,
   serializeDictationMeta,
@@ -110,7 +105,7 @@ export type DictationTranscriber = {
   ) => Promise<DictationTranscribeResult>;
 };
 
-export type DictationSessionOptions = DictationAudioCaptureOptions & {
+export type DictationSessionOptions = {
   client?: DictationTranscriber;
   rateBudget?: DictationRateBudget;
   roomId?: string;
@@ -208,9 +203,6 @@ const describeUploadError = (error: unknown): string =>
 export const createDictationSession = (options: DictationSessionOptions): DictationSession => {
   // Keep options out of long-lived closures so options.recovered cannot retain pruned WAVs.
   const {
-    getUserMedia,
-    createAudioContext,
-    workletUrl,
     client,
     rateBudget: explicitRateBudget,
     roomId,
@@ -219,11 +211,7 @@ export const createDictationSession = (options: DictationSessionOptions): Dictat
     recovered,
     maxRetainedWavBytes = DICTATION_MAX_RETAINED_WAV_BYTES,
     loadVad = loadSileroVad,
-    captureFactory = createDefaultDictationCaptureFactory({
-      getUserMedia,
-      createAudioContext,
-      workletUrl,
-    }),
+    captureFactory = startDictationAudioCapture,
     traceStartup: traceStartupEnabled,
     now = () => Date.now(),
     sleep = defaultSleep,

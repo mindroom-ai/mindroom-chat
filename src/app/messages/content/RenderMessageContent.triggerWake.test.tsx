@@ -8,6 +8,7 @@ import { ClientConfigProvider } from '../../config/useClientConfig';
 import { clearLongTextHydrationCache, type LongTextSource } from '../../matrix/protocol/longText';
 import type { TriggerWakeInfo } from '../../matrix/protocol/triggerWake';
 import * as customHtmlCss from '../../rich-text/CustomHtml.css';
+import { getReactCustomHtmlParser, LINKIFY_OPTS } from '../html/react-custom-html-parser';
 import { RenderMessageContent } from './RenderMessageContent';
 
 const hydrationMocks = vi.hoisted(() => ({
@@ -114,8 +115,11 @@ describe('RenderMessageContent trigger wake', () => {
               getContent={(() => content) as never}
               urlPreview={false}
               highlightRegex={highlightRegex}
-              htmlReactParserOptions={{}}
-              linkifyOpts={{}}
+              htmlReactParserOptions={getReactCustomHtmlParser(mx, ROOM_ID, {
+                linkifyOpts: LINKIFY_OPTS,
+                highlightRegex,
+              })}
+              linkifyOpts={LINKIFY_OPTS}
             />
           </ClientConfigProvider>
         </MatrixClientProvider>
@@ -135,12 +139,7 @@ describe('RenderMessageContent trigger wake', () => {
     await renderWake(AGENT, /staging/gi);
     expect(container.querySelector('[data-trigger-wake-stub]')).toBeNull();
     expect(container.textContent).toContain('Check staging deploy');
-    const highlighted = Array.from(container.querySelectorAll('span')).find(
-      (span) =>
-        span.textContent === 'staging' &&
-        (span.className === customHtmlCss.highlightText || span.style.borderRadius === '0.2em')
-    );
-    expect(highlighted).toBeDefined();
+    expect(container.querySelector(`.${customHtmlCss.highlightText}`)?.textContent).toBe('staging');
   });
 
   it('renders a person lookalike as regular message text', async () => {

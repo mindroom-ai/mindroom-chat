@@ -1,10 +1,9 @@
 import { Fragment, ReactNode, memo, useContext, useMemo, useState } from 'react';
-import { isText, type ChildNode } from 'domhandler';
-import { DOMNode, HTMLReactParserOptions, domToReact } from 'html-react-parser';
+import type { ChildNode } from 'domhandler';
+import { type HTMLReactParserOptions, domToReact } from 'html-react-parser';
 import { parseHtml } from '../../rich-text/parseHtml';
 import { ChronologicalRoom } from '../layout/chronologicalRoom';
 import type { Opts as LinkifyOpts } from 'linkifyjs';
-import { color } from 'folds';
 import { MessageEmptyContent } from './FallbackContent';
 import { sanitizeCustomHtml } from '../../rich-text/sanitize';
 import { useBodySanitizeOptions } from './useBodySanitizeOptions';
@@ -20,59 +19,6 @@ import {
   HtmlReactParserOptionsSource,
   resolveHtmlReactParserOptions,
 } from '../../rich-text/htmlReactParserOptions';
-
-// Read only while highlighting: tests replace folds with partial doubles.
-const highlightStyle = () => ({
-  backgroundColor: color.Warning.Container,
-  color: color.Warning.OnContainer,
-  borderRadius: '0.2em',
-});
-
-/** Marks every match of `regex` in `text`. */
-const highlightText = (regex: RegExp, text: string): ReactNode[] | undefined => {
-  const pattern = new RegExp(
-    regex.source,
-    regex.flags.includes('g') ? regex.flags : `${regex.flags}g`
-  );
-  const parts: ReactNode[] = [];
-  let last = 0;
-  let match = pattern.exec(text);
-  while (match) {
-    if (match[0] === '') {
-      pattern.lastIndex += 1;
-    } else {
-      if (match.index > last) parts.push(text.slice(last, match.index));
-      parts.push(
-        <span key={match.index} style={highlightStyle()}>
-          {match[0]}
-        </span>
-      );
-      last = match.index + match[0].length;
-    }
-    match = pattern.exec(text);
-  }
-  if (parts.length === 0) return undefined;
-  if (last < text.length) parts.push(text.slice(last));
-  return parts;
-};
-
-/** Highlights search matches in the HTML's text where the caller's options leave text alone. */
-const withHighlight = (
-  options: HTMLReactParserOptions,
-  regex: RegExp | undefined
-): HTMLReactParserOptions => {
-  if (!regex) return options;
-  return {
-    ...options,
-    replace: (domNode: DOMNode, index: number) => {
-      const replaced = options.replace?.(domNode, index);
-      if (replaced) return replaced;
-      if (!isText(domNode)) return replaced;
-      const parts = highlightText(regex, domNode.data);
-      return parts ? <>{parts}</> : replaced;
-    },
-  };
-};
 
 type CanvasKey = { id: string; generation: number };
 
@@ -140,7 +86,7 @@ interface RenderBodyProps {
 /**
  * A message body: the formatted HTML when there is one, otherwise the plain text with links and
  * math. Streaming replies re-render often, so the HTML is sanitized and parsed again only when
- * it, the parser options, the search highlight, or the allowed link schemes change.
+ * it, the parser options, or the allowed link schemes change.
  */
 export const RenderBody = memo(function RenderBody({
   body,
@@ -175,15 +121,12 @@ export const RenderBody = memo(function RenderBody({
   }
   const customContent = useMemo(() => {
     if (parsedDom === undefined && !customBody) return undefined;
-    const options = withHighlight(
-      resolveHtmlReactParserOptions(htmlReactParserOptions),
-      highlightRegex
-    );
+    const options = resolveHtmlReactParserOptions(htmlReactParserOptions);
     if (parsedDom !== undefined) {
       return renderReplyDom(parsedDom, options, canvasKeys);
     }
     return parseHtml(sanitizeCustomHtml(customBody!, sanitizeOptions), options);
-  }, [parsedDom, customBody, highlightRegex, htmlReactParserOptions, sanitizeOptions, canvasKeys]);
+  }, [parsedDom, customBody, htmlReactParserOptions, sanitizeOptions, canvasKeys]);
 
   const plainContent = useMemo(() => {
     if (customContent !== undefined || body === '') return undefined;

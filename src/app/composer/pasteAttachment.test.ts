@@ -1,56 +1,49 @@
 import { describe, expect, it } from 'vitest';
-import { estimateTextMessageContentBytes, shouldConvertPasteToAttachment } from './pasteAttachment';
+import { MsgType } from 'matrix-js-sdk';
+import { contentBytes } from '../matrix/protocol/longText';
+import { shouldConvertPasteToAttachment } from './pasteAttachment';
+
+const cutoff = 56 * 1024;
+const estimate = (body: string, formatted_body: string) =>
+  contentBytes({ msgtype: MsgType.Text, body, format: 'org.matrix.custom.html', formatted_body });
 
 describe('pasteAttachment', () => {
-  it('converts when pasted text pushes content over the budget', () => {
-    expect(
-      shouldConvertPasteToAttachment({
-        currentPlainText: 'hello',
-        pastedText: 'x'.repeat(80),
-        budgetBytes: 64,
-      })
-    ).toBe(true);
-  });
-
   it('allows normal paste under the budget', () => {
     expect(
       shouldConvertPasteToAttachment({
         currentPlainText: 'hello',
+        currentFormattedBody: '<strong>hello</strong>',
         pastedText: ' world',
-        budgetBytes: 1024,
       })
     ).toBe(false);
   });
 
-  it('accounts for formatted body overhead when present', () => {
-    const plainOnlyBytes = estimateTextMessageContentBytes({
-      body: `${'a'.repeat(40)}${'b'.repeat(40)}`,
-    });
-    const formattedBytes = estimateTextMessageContentBytes({
-      body: `${'a'.repeat(40)}${'b'.repeat(40)}`,
-      formattedBody: `${'<strong>a</strong>'.repeat(40)}${'b'.repeat(40)}`,
-    });
+  it.each([
+    ['ASCII', 'world', 'world'],
+    ['UTF-8', 'é🙂', 'é🙂'],
+    ['HTML entities', `&<>"'`, '&amp;&lt;&gt;&quot;&#39;'],
+  ])(
+    'allows %s paste exactly at the cutoff but attaches one byte over',
+    (_, pastedText, escaped) => {
+      const currentFormattedBody = '<strong>hello</strong>';
+      const overhead = estimate(pastedText, currentFormattedBody + escaped);
+      const currentPlainText = 'x'.repeat(cutoff - overhead);
+      const paste = { currentPlainText, currentFormattedBody, pastedText };
 
-    expect(formattedBytes).toBeGreaterThan(plainOnlyBytes);
-    expect(
-      shouldConvertPasteToAttachment({
-        currentPlainText: 'a'.repeat(40),
-        currentFormattedBody: '<strong>a</strong>'.repeat(40),
-        pastedText: 'b'.repeat(40),
-        budgetBytes: plainOnlyBytes + 1,
-      })
-    ).toBe(true);
-  });
+      expect(shouldConvertPasteToAttachment(paste)).toBe(false);
+      expect(
+        shouldConvertPasteToAttachment({ ...paste, currentPlainText: `${currentPlainText}x` })
+      ).toBe(true);
+    }
+  );
 
-  it('treats markdown mode as formatted-body risk', () => {
+  it('accounts for the paste in formatted HTML even when the editor supplies empty HTML', () => {
+    const overhead = estimate('', '');
+    const pastedText = 'x'.repeat(Math.floor((cutoff - overhead) / 2) + 1);
+    expect(contentBytes({ msgtype: MsgType.Text, body: pastedText })).toBeLessThan(cutoff);
+    expect(estimate(pastedText, pastedText)).toBeGreaterThan(cutoff);
     expect(
-      shouldConvertPasteToAttachment({
-        currentPlainText: '',
-        currentFormattedBody: '',
-        pastedText: 'x'.repeat(40),
-        includeFormattedPaste: true,
-        budgetBytes: estimateTextMessageContentBytes({ body: 'x'.repeat(40) }) + 1,
-      })
+      shouldConvertPasteToAttachment({ currentPlainText: '', currentFormattedBody: '', pastedText })
     ).toBe(true);
   });
 });

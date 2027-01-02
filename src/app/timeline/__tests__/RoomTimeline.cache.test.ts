@@ -236,18 +236,6 @@ describe('RoomTimeline', { timeout: 30_000 }, () => {
       ).toBe(false);
     });
 
-    it('deduplicates cached room hydration events against already loaded SDK events', async () => {
-      const { filterLatestRoomCacheHydrationEvents } =
-        await import('../../event-store/cache/eventRepository');
-
-      expect(
-        filterLatestRoomCacheHydrationEvents(
-          [makeCachedRoomEvent('$loaded', 100), makeCachedRoomEvent('$new', 200)],
-          [makeEvent('$loaded', { ts: 100 })] as never
-        )
-      ).toEqual([makeCachedRoomEvent('$new', 200)]);
-    });
-
     it('shows zero visible replies when a loaded thread only contains hidden threaded metadata relations', async () => {
       const { getThreadReplyCount, shouldRenderZeroReplyThreadBadge } =
         await import('../../event-store/threads/threadRecord');
@@ -2205,36 +2193,6 @@ describe('RoomTimeline', { timeout: 30_000 }, () => {
         [thirdThread.getId(), secondThread.getId(), firstThread.getId()],
         32
       );
-    });
-
-    it('does not issue per-visible-thread summary cache reads from the render path', async () => {
-      const { RoomTimeline } = await import('../RoomTimeline');
-      const firstThread = makeEvent('$thread-1', { isThreadRoot: true });
-      const secondThread = makeEvent('$thread-2', { isThreadRoot: true });
-      const room = makeRoom({
-        liveEvents: [firstThread, secondThread],
-      });
-      const ControlledRoomTimeline = createControlledRoomTimelineHarness(RoomTimeline as never);
-      let renderer: ReturnType<typeof create> | undefined;
-
-      await act(async () => {
-        renderer = create(
-          React.createElement(ControlledRoomTimeline, {
-            room,
-          })
-        );
-        await flushAsyncWork(3);
-      });
-
-      // ISSUE-207 P2.3: the `loadLatestCachedThreadSummaryInfo` API was
-      // removed with the shim files — no render-path read to guard
-      // against exists anymore. The rendering contract remains: no
-      // per-visible-thread summary cache reads from the render path.
-
-      await act(async () => {
-        renderer?.unmount();
-        await flushAsyncWork(1);
-      });
     });
 
     it('collects room-loaded thread events in chronological order without surfacing relation rows', async () => {

@@ -12,7 +12,6 @@ import {
 import { useTranslation } from 'react-i18next';
 import type { ChildNode } from 'domhandler';
 import { type HTMLReactParserOptions } from 'html-react-parser';
-import type { Opts as LinkifyOpts } from 'linkifyjs';
 import { Icon, Icons } from 'folds';
 import {
   LIVE_ACTIVITY_KEY,
@@ -20,7 +19,6 @@ import {
   LIVE_REASONING_KEY,
   LIVE_REASONING_SEGMENTS_KEY,
 } from '../live/useLiveReplyContent';
-import { sanitizeCustomHtml } from '../../rich-text/sanitize';
 import { ACTIVE_STREAM_STATUSES, getStreamStatusFromContent } from '../../matrix/protocol/aiRun';
 import {
   COMPACTIONS_CONTENT_KEY,
@@ -46,8 +44,7 @@ import { replyDisclosureScope, usePersistedDisclosure } from '../manualExpansion
 import { CogRipple } from './ToolCallsFold.css';
 import { MINDROOM_TOOL_REF_ICON } from '../html/blocks';
 import { inspectRenderedToolCalls } from '../html/HtmlBlocks';
-import { domContainsText, parseRenderedHtml } from './replyDomNodes';
-import { useBodySanitizeOptions } from '../content/useBodySanitizeOptions';
+import { domContainsText } from './replyDomNodes';
 import * as css from './Reasoning.css';
 import { CompactionSeamsAt, ReasoningSegmentsAt, thoughtSeconds } from './ReasoningAnchors';
 
@@ -204,17 +201,28 @@ function LiveActivity({ text }: { text: string }) {
 
 type ReplyReasoningProps = {
   content: Record<string, unknown>;
-  /** The HTML the body renders, whose tool markers place the segments. */
+  /** The rendered HTML distinguishes new answer text from a checkpoint of the same body. */
   html: string | undefined;
-  /** Pre-sanitized, pre-parsed DOM of the body (skips sanitize+parse fallback). */
+  /** The prepared body DOM, whose rendered tool markers place the segments. */
   parsedDom?: readonly ChildNode[];
   /** Already-computed rendered tool call indexes from finished-work splitting. */
   toolCallIndexes?: readonly number[];
   htmlReactParserOptions: HTMLReactParserOptions;
-  /** The reply body, or a layout that puts the reasoning chrome in its work slot. */
-  children: ReactNode | ((wrapBody: (body: ReactNode) => ReactNode) => ReactNode);
+  /** Puts the reasoning chrome around the body or in its finished-work slot. */
+  children: (wrapBody: (body: ReactNode) => ReactNode) => ReactNode;
 };
 
+/**
+ * Wrap a reply body with the model's reasoning, its history compactions and the runtime's live
+ * activity. Each compaction (`io.mindroom.compactions`, or `io.mindroom.live_compactions` while
+ * the reply streams) shows as a seam where it ran, placed as the reasoning segments are. The
+ * reasoning line above the body says how long the model thought, or that it thinks
+ * (`io.mindroom.live_reasoning`, `io.mindroom.reasoning`); its bulb shows each reasoning segment
+ * where it happened, at the top or after the rendered tool calls it followed, and labels the one
+ * being written as such. A closed bulb shows none, also while the model writes. The live activity
+ * line (`io.mindroom.live_activity`) goes below the body. While the reply's tool calls are hidden,
+ * their cog sits on the reasoning's line, or in its place above the body.
+ */
 export function ReplyReasoning({
   content,
   html,
@@ -285,23 +293,15 @@ export function ReplyReasoning({
   // The calls the body draws as tool blocks, read from the renderer's own parse of the HTML it
   // renders. They place the segments an open bulb shows after calls and the compactions after
   // calls, and end the segment the model writes; the body is read for them only then.
-  const sanitizeOptions = useBodySanitizeOptions();
   const readsCalls =
     (open && (segments.some(({ afterTool }) => afterTool > 0) || (grew.seen && !!last))) ||
     compactions.some(({ afterTool }) => afterTool > 0);
   const markers = useMemo(() => {
     if (!readsCalls) return NO_MARKERS;
     if (toolCallIndexes !== undefined) return toolCallIndexes;
-    const dom =
-      parsedDom !== undefined
-        ? domContainsText(parsedDom, MINDROOM_TOOL_REF_ICON)
-          ? parsedDom
-          : undefined
-        : html?.includes(MINDROOM_TOOL_REF_ICON)
-          ? parseRenderedHtml(sanitizeCustomHtml(html, sanitizeOptions), htmlReactParserOptions)
-          : undefined;
-    return dom ? inspectRenderedToolCalls(dom, htmlReactParserOptions).indexes : NO_MARKERS;
-  }, [readsCalls, toolCallIndexes, parsedDom, html, htmlReactParserOptions, sanitizeOptions]);
+    if (!parsedDom || !domContainsText(parsedDom, MINDROOM_TOOL_REF_ICON)) return NO_MARKERS;
+    return inspectRenderedToolCalls(parsedDom, htmlReactParserOptions).indexes;
+  }, [readsCalls, toolCallIndexes, parsedDom, htmlReactParserOptions]);
   // The model is writing its last segment from when the live reasoning comes or grows on screen
   // until the reply moves past it. A tool call that began after the segment did ends it, also when
   // its marker came in the frame of the segment's last piece, and so does a segment that has begun
@@ -385,42 +385,6 @@ export function ReplyReasoning({
     </>
   );
   return (
-    <ReasoningSegmentsContext value={reasoning}>
-      {typeof children === 'function' ? children(wrapBody) : wrapBody(children)}
-    </ReasoningSegmentsContext>
+    <ReasoningSegmentsContext value={reasoning}>{children(wrapBody)}</ReasoningSegmentsContext>
   );
 }
-
-/**
- * Wrap a reply body with the model's reasoning, its history compactions and the runtime's live
- * activity. Each compaction (`io.mindroom.compactions`, or `io.mindroom.live_compactions` while
- * the reply streams) shows as a seam where it ran, placed as the reasoning segments are. The
- * reasoning line above the body says how long the model thought, or that it thinks
- * (`io.mindroom.live_reasoning`, `io.mindroom.reasoning`); its bulb shows each reasoning segment
- * where it happened, at the top or after the tool calls of `html` it followed, and labels the one
- * being written as such. A closed bulb shows none, also while the model writes. The live activity
- * line (`io.mindroom.live_activity`) goes below the body. While the reply's tool calls are hidden,
- * their cog sits on the reasoning's line, or in its place above the body.
- */
-export const withReasoning = (
-  content: Record<string, unknown>,
-  body: ReactNode,
-  htmlReactParserOptions: HTMLReactParserOptions,
-  // The body renderers pass their linkify options too; reasoning renders from Markdown.
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  _linkifyOpts?: LinkifyOpts,
-  /** The HTML `body` renders; without it every segment shows at the top. */
-  html?: string,
-  parsedDom?: readonly ChildNode[],
-  toolCallIndexes?: readonly number[]
-): ReactNode => (
-  <ReplyReasoning
-    content={content}
-    html={html}
-    parsedDom={parsedDom}
-    toolCallIndexes={toolCallIndexes}
-    htmlReactParserOptions={htmlReactParserOptions}
-  >
-    {body}
-  </ReplyReasoning>
-);

@@ -7,6 +7,8 @@ import { startSpeechCapture, type SpeechCapture, type SpeechStretch } from './sp
 import type { LiveUpdate } from './transcriptionState';
 import { defined } from '../../../test/utils/defined';
 
+vi.mock('./speechCapture', () => ({ startSpeechCapture: vi.fn() }));
+
 // The speech model, which one test loads through the real capture: its runtime loads, and the
 // model never finishes loading.
 vi.mock('/assets/speech-model/ort-wasm-simd-threaded.js', () => ({}));
@@ -105,14 +107,7 @@ const transcribers: CallTranscriber[] = [];
  * `pause <paused>`, `leave`) and the capture's steps (`listen <track>`, `stop <track>`,
  * `mute <track>`, `unmute <track>`).
  */
-const setup = ({
-  roomId = ROOM_ID,
-  listen,
-}: {
-  roomId?: string;
-  /** Listens with this in place of the fake capture. */
-  listen?: typeof startSpeechCapture;
-} = {}) => {
+const setup = ({ roomId = ROOM_ID }: { roomId?: string } = {}) => {
   const log: string[] = [];
   const server = {
     session: vi.fn((): Response | Promise<Response> =>
@@ -161,8 +156,10 @@ const setup = ({
     throw new Error(`unexpected request ${url}`);
   });
   const captures: FakeCapture[] = [];
-  const startCapture = vi.fn(
-    async (track: MediaStreamTrack, onStretch: (stretch: SpeechStretch) => void) => {
+  const startCapture = vi
+    .mocked(startSpeechCapture)
+    .mockReset()
+    .mockImplementation(async (track, onStretch) => {
       log.push(`listen ${track.id}`);
       const capture: FakeCapture = {
         track,
@@ -189,8 +186,7 @@ const setup = ({
       };
       captures.push(capture);
       return capture;
-    }
-  );
+    });
   const statuses: TranscriberStatus[] = [];
   const updates: LiveUpdate[] = [];
   const sessions = new ClientSessions({
@@ -201,7 +197,6 @@ const setup = ({
   const transcriber = new CallTranscriber({
     roomId,
     sessions,
-    startCapture: listen ?? startCapture,
     onStatus: (status) => statuses.push(status),
     onUpdate: (update) => updates.push(update),
   });
@@ -1244,7 +1239,9 @@ describe('CallTranscriber ending', () => {
     vi.stubGlobal('window', new EventTarget());
     vi.stubGlobal('fetch', async () => new Response(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0])));
     try {
-      const first = setup({ listen: startSpeechCapture });
+      const actual = await vi.importActual<typeof import('./speechCapture')>('./speechCapture');
+      const first = setup();
+      first.startCapture.mockImplementationOnce(actual.startSpeechCapture);
       first.transcriber.setMicrophone(MIC_A);
       first.transcriber.start();
       await advance();

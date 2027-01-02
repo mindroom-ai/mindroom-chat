@@ -51,10 +51,6 @@ const getRegisterFlows = async (client: MatrixClient): Promise<RegisterFlowsResp
 };
 
 type AuthFlowsLoaderProps = {
-  /** Shown while the flows load; a centered spinner when absent. */
-  fallback?: () => ReactNode;
-  /** Explains a failure above the retry button. */
-  error?: (error: unknown) => ReactNode;
   children: (authFlows: AuthFlows) => ReactNode;
 };
 
@@ -68,8 +64,7 @@ const fetchAuthFlows = async (client: MatrixClient): Promise<AuthFlows> => {
 };
 
 /** Loads the homeserver's login and registration flows for the sign-in pages. */
-export function AuthFlowsLoader(props: AuthFlowsLoaderProps) {
-  const { fallback, error, children } = props;
+export function AuthFlowsLoader({ children }: AuthFlowsLoaderProps) {
   const homeserverUrl = useAutoDiscoveryInfo()['m.homeserver'].base_url;
   const client = useMemo(() => createMatrixClient({ baseUrl: homeserverUrl }), [homeserverUrl]);
   const [state, load] = useAsyncCallback(useCallback(() => fetchAuthFlows(client), [client]));
@@ -88,11 +83,9 @@ export function AuthFlowsLoader(props: AuthFlowsLoaderProps) {
   if (state.status === AsyncStatus.Error) {
     return (
       <Box direction="Column" alignItems="Center" gap="300">
-        {error?.(state.error) ?? (
-          <Text size="T300" align="Center">
-            {t('sharedUi.authFlowsLoader.failedToLoadAuthenticationFlowInformation')}
-          </Text>
-        )}
+        <Text size="T300" align="Center">
+          {t('sharedUi.authFlowsLoader.failedToLoadAuthenticationFlowInformation')}
+        </Text>
         <KitButton fill="Solid" onClick={retry}>
           {t('sharedUi.authFlowsLoader.retry')}
         </KitButton>
@@ -101,12 +94,8 @@ export function AuthFlowsLoader(props: AuthFlowsLoaderProps) {
   }
 
   return (
-    <>
-      {fallback?.() ?? (
-        <Box justifyContent="Center">
-          <Spinner variant="Secondary" size="400" />
-        </Box>
-      )}
-    </>
+    <Box justifyContent="Center">
+      <Spinner variant="Secondary" size="400" />
+    </Box>
   );
 }

@@ -2,6 +2,7 @@ import 'fake-indexeddb/auto';
 import React from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { isText } from 'domhandler';
 import type { HTMLReactParserOptions } from 'html-react-parser';
 import { ClientConfigProvider } from '../../config/useClientConfig';
 import { renderAgentMessageContent } from './renderAgentMessageContent';
@@ -107,6 +108,10 @@ vi.mock('../agent-run/TranscribingPlaceholder.css', () => ({
 }));
 
 const htmlReactParserOptions: HTMLReactParserOptions = {};
+// As in search, where the parser options mark the matches.
+const highlightParserOptions: HTMLReactParserOptions = {
+  replace: (node) => (isText(node) ? <mark>{node.data}</mark> : undefined),
+};
 const linkifyOpts = {};
 
 const toolTrace = (...toolNames: string[]) => ({
@@ -145,7 +150,9 @@ function Timeline({
             msgType: 'm.text',
             content,
             highlightRegex,
-            htmlReactParserOptions,
+            htmlReactParserOptions: highlightRegex
+              ? highlightParserOptions
+              : htmlReactParserOptions,
             linkifyOpts,
           })}
         </React.Fragment>
@@ -242,7 +249,7 @@ describe('renderAgentMessageContent parsing', () => {
     expect(toolCalls()).toEqual(['web_search']);
   });
 
-  it('reuses the sanitized DOM without re-sanitizing or re-parsing when highlightRegex changes', () => {
+  it('reuses the sanitized DOM without re-sanitizing or re-parsing when the search highlight changes', () => {
     const reply = agentReply('Searching.', toolTrace('web_search'));
     render([reply]);
     expect(sanitizesOf(reply)).toBe(1);
@@ -253,7 +260,7 @@ describe('renderAgentMessageContent parsing', () => {
     expect(sanitizesOf(reply)).toBe(1);
     expect(domParsesOf(reply)).toBe(1);
     expect(toolCalls()).toEqual(['web_search']);
-    expect(text()).toContain('Searching');
+    expect(renderer?.root.findAllByType('mark').map(nodeText)).toContain('Searching.');
   });
 
   it('reuses the sanitized DOM without re-sanitizing or re-parsing when toolMetadataStatus changes', () => {
