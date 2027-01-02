@@ -1,8 +1,8 @@
 import { setComposerFiles } from '../helpers/attachFiles';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page, type Request } from '@playwright/test';
 import { DISPOSABLE_HOMESERVER as HOMESERVER } from '../helpers/disposableAccounts';
 import { sendRoomMessage, threadRelation } from '../helpers/matrix';
-import { deferred } from '../helpers/threadHistory';
+import { deferred, settlePaint } from '../helpers/threadHistory';
 import { selectThreadLayout, threadOverview } from '../helpers/threadOverview';
 import {
   TINY_PNG,
@@ -252,26 +252,34 @@ test('full-screen stepping waits for an inline media edit to be cancelled or sav
   const image = (name: string) => ({ name, mimeType: 'image/png', buffer: TINY_PNG });
   await setComposerFiles(page, image('orchard-original.png'), column);
   await expect(column.getByText('orchard-original.png', { exact: true })).toBeVisible();
+  const isMessagePut = (request: Request) =>
+    request.method() === 'PUT' &&
+    new URL(request.url()).pathname.includes(`/rooms/${roomId}/send/m.room.message/`);
   const waitForMessageSent = () =>
-    page.waitForResponse(
-      (response) =>
-        response.request().method() === 'PUT' &&
-        new URL(response.url()).pathname.includes(`/rooms/${roomId}/send/m.room.message/`),
-      { timeout: 30_000 }
-    );
+    page.waitForResponse((response) => isMessagePut(response.request()), { timeout: 30_000 });
   const sent = waitForMessageSent();
   await column.getByRole('button', { name: 'Send message', exact: true }).click();
   const sentResponse = await sent;
   expect(sentResponse.ok(), `Send HTTP status ${sentResponse.status()}`).toBe(true);
   const { event_id: id } = (await sentResponse.json()) as { event_id: string };
+  let editSends = 0;
+  page.on('request', (request) => {
+    if (isMessagePut(request)) editSends += 1;
+  });
   const row = column.locator(`[data-message-id="${id}"]`);
   const caption = row.locator('[data-editable-name="MediaMessageEditor"]');
+  const captionText = 'Keep this orchard caption';
   const replacement = row.getByText('orchard-replacement.png', { exact: true });
+  const expectOriginal = async () => {
+    await expect(row.getByRole('img', { name: 'orchard-original.png', exact: true })).toBeVisible();
+    await expect(row.locator('[data-find-searchable="caption"]')).toHaveCount(0);
+    expect(editSends).toBe(0);
+  };
   const edit = async () => {
     await row.hover();
     await row.getByRole('button', { name: 'Edit Message', exact: true }).click();
     await expect(caption).toBeFocused();
-    await page.keyboard.insertText('Keep this orchard caption');
+    await page.keyboard.insertText(captionText);
     const picker = page.waitForEvent('filechooser');
     await row.getByRole('button', { name: 'Replace image', exact: true }).click();
     await (await picker).setFiles(image('orchard-replacement.png'));
@@ -283,21 +291,29 @@ test('full-screen stepping waits for an inline media edit to be cancelled or sav
   };
   const expectNoStep = async () => {
     await next();
-    await settle(page);
+    await settlePaint(page);
     expect(openThread(page)).toBe(first);
-    await expect(caption).toHaveText('Keep this orchard caption');
+    await expect(caption).toHaveText(captionText);
   };
   await edit();
   await expectNoStep();
   await expect(replacement).toBeVisible();
   await row.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(caption).toHaveCount(0);
+  await expectOriginal();
   await next();
   await expect.poll(() => openThread(page)).toBe(neighbor);
   await backButton(page).focus();
   await page.keyboard.press('ControlOrMeta+Alt+ArrowUp');
   await expect.poll(() => openThread(page)).toBe(first);
-  await expect(row).toBeVisible();
-  await expect(caption).toHaveCount(0);
+
+  await edit();
+  await backButton(page).click();
+  await expect.poll(() => openThread(page)).toBeNull();
+  await expect(banner(page)).toHaveCount(0);
+  await card(page, first).click();
+  await expect.poll(() => openThread(page)).toBe(first);
+  await expectOriginal();
 
   await edit();
   const { promise: hold, resolve: release } = deferred<void>();
@@ -323,7 +339,7 @@ test('full-screen stepping waits for an inline media edit to be cancelled or sav
     const content: unknown = savedResponse.request().postDataJSON();
     expect(content).toMatchObject({
       'm.relates_to': { rel_type: 'm.replace', event_id: id },
-      'm.new_content': { body: 'Keep this orchard caption', filename: 'orchard-replacement.png' },
+      'm.new_content': { body: captionText, filename: 'orchard-replacement.png' },
     });
   } finally {
     release();

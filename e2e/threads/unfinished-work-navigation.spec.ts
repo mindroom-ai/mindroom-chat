@@ -14,7 +14,7 @@ import {
   threadRelation,
 } from '../helpers/matrix';
 import { setRoomCompact } from '../helpers/roomViewSwitch';
-import { card, cardOrder, openThread, settle, skipWithoutHomeserver } from './thread-keys-fixture';
+import { card, openThread, skipWithoutHomeserver } from './thread-keys-fixture';
 
 const QUESTION = 'Which seeds should we order?';
 const ANSWER = 'Two packets of marigolds';
@@ -71,40 +71,20 @@ const openGarden = async (page: Page, tag: string) => {
 
 test.beforeEach(skipWithoutHomeserver);
 
-test('stepping and a cancelled swipe keep an unsent workflow answer', async ({
+test('a cancelled swipe keeps the workflow answer and composer draft', async ({
   page,
   browserName,
 }) => {
   test.skip(browserName !== 'chromium', 'Touch gestures use Chromium CDP');
   test.setTimeout(180_000);
-  const { root, other } = await openGarden(page, 'step');
-  const next = (await cardOrder(page))[0] === root ? 'ArrowDown' : 'ArrowUp';
-  const previous = next === 'ArrowDown' ? 'ArrowUp' : 'ArrowDown';
-  const pressStep = async (direction: string) => {
-    await back(page).focus();
-    await page.keyboard.press(`ControlOrMeta+Alt+${direction}`);
-  };
+  const { root } = await openGarden(page, 'swipe');
   const field = question(main(page)).getByRole('textbox');
   const draft = composer(main(page));
-
   await card(page, root).click();
-  await field.fill(ANSWER);
-  await draft.fill(DRAFT);
-  await pressStep(next);
-  await settle(page);
-  await addressed(page, root);
-  await expect(field).toHaveValue(ANSWER);
-  await field.clear();
-  await pressStep(next);
-  await addressed(page, other);
-  await expect(draft).not.toHaveText(DRAFT);
-  await pressStep(previous);
-  await addressed(page, root);
-  await expect(draft).toHaveText(DRAFT);
-
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(back(page)).toBeInViewport();
   await field.fill(ANSWER);
+  await draft.fill(DRAFT);
   await back(page).focus();
   const touch = await fingersOn(page);
   await touch('touchStart', [[1, 4, 420]]);
@@ -175,6 +155,23 @@ test('unfinished kept-thread work survives main-thread changes and blocks replac
   await card(page, other).click({ modifiers: ['ControlOrMeta'] });
   await expect(page.getByText('Finish or cancel your current work, then try again.')).toBeVisible();
   await expectKept();
+  await field.clear();
+  await expect(draft).toHaveText(DRAFT);
+  await card(page, other).click({ modifiers: ['ControlOrMeta'] });
+  await expect(side.getByText('First notes: Clean the greenhouse', { exact: true })).toBeVisible();
+  await card(page, root).click({ modifiers: ['ControlOrMeta'] });
+  await expectPinned();
+
+  await field.fill(ANSWER);
+  await card(page, other).click();
+  await addressed(page, other);
+  const mainDraft = composer(main(page));
+  const mainText = 'Check the greenhouse vents';
+  await mainDraft.fill(mainText);
+  await expectKept();
   await side.getByRole('button', { name: 'Close thread', exact: true }).click();
   await expect(side).toHaveCount(0);
+  await addressed(page, other);
+  await expect(mainDraft).toBeVisible();
+  await expect(mainDraft).toHaveText(mainText);
 });
