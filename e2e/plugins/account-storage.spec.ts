@@ -124,12 +124,12 @@ test("signing out deletes the account's plugin storage and the plugin forgets th
     });
     await paused.goto(threadPath);
     await expect(paused.getByRole('heading', { name: 'Chat is paused in this tab' })).toBeVisible();
-    const documentStarted = await paused.evaluate(() => performance.timeOrigin);
 
     // The last logout deletes the account's local data, then reloads the app.
     const reloaded = page.waitForEvent('load');
+    const loginLoaded = paused.waitForEvent('load');
     await logoutActiveAccount(page);
-    await reloaded;
+    await Promise.all([reloaded, loginLoaded]);
     await expect(paused).toHaveURL(/\/login(?:\/|$)/);
     expect(await pluginKeysOf(page, alice.userId)).toEqual([]);
     expect(await page.evaluate(() => sessionStorage.getItem('example-plugin.forgot'))).toBe(
@@ -143,7 +143,7 @@ test("signing out deletes the account's plugin storage and the plugin forgets th
     await page.reload();
     expect(await pluginKeysOf(page, alice.userId)).toEqual([]);
 
-    // Become visible on the login screen, then sign in without losing this document or its thread.
+    // Become visible on the reloaded login screen, then sign in and return to the thread.
     await page.close();
     await paused.evaluate(() => {
       Object.defineProperty(document, 'visibilityState', { value: 'visible' });
@@ -162,7 +162,6 @@ test("signing out deletes the account's plugin storage and the plugin forgets th
     await paused.getByRole('button', { name: 'Login', exact: true }).click();
     await waitForLoggedInShell(paused);
     await expect(paused).toHaveURL(new URL(threadPath, server.origin).href);
-    expect(await paused.evaluate(() => performance.timeOrigin)).toBe(documentStarted);
     await expect(
       paused.locator(`[data-message-id="${replyId}"] [data-example-plugin]`)
     ).toBeVisible();

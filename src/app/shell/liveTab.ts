@@ -16,11 +16,7 @@ const withTabStorage = <T>(action: (storage: Storage) => T): T | undefined => {
   }
 };
 
-let accountEpoch = 0;
-export const clearPausedTab = () => {
-  accountEpoch += 1;
-  withTabStorage((store) => store.removeItem(PAUSED_TAB_KEY));
-};
+export const clearPausedTab = () => withTabStorage((store) => store.removeItem(PAUSED_TAB_KEY));
 
 export const createLiveTab = (
   locks: LockManager | undefined,
@@ -31,42 +27,39 @@ export const createLiveTab = (
   let status: Status = 'starting';
   let pending: Bid | undefined;
   let ownsLock = false;
-  let superseded = false;
+  let queryAgain = false;
   let wouldLoseWork: (() => boolean) | undefined;
   const listeners = new Set<() => void>();
   const channel =
     locks && typeof BroadcastChannel !== 'undefined'
       ? new BroadcastChannel(LIVE_TAB_LOCK)
       : undefined;
-  const startingEpoch = accountEpoch;
-  const marked = withTabStorage((store) => store.getItem(PAUSED_TAB_KEY));
+  const marked = locks && withTabStorage((store) => store.getItem(PAUSED_TAB_KEY));
   const visible = () => document.visibilityState === 'visible';
+
   const update = (next: Status) => {
     status = next;
     listeners.forEach((listener) => listener());
   };
-  const finishBid = () => {
+
+  const finishBid = (next: Status) => {
+    pending?.controller.abort();
     globalThis.clearTimeout(pending?.timer);
     pending = undefined;
-  };
-  const cancelBid = (next: Status) => {
-    pending?.controller.abort();
-    finishBid();
     update(next);
   };
+
   const goLive = () => {
-    finishBid();
-    const previous =
-      locks && startingEpoch === accountEpoch ? (marked ?? sessionId) : activeSessionId();
     clearPausedTab();
     try {
-      onLive(previous);
+      onLive(marked ?? sessionId);
     } catch (error) {
       // A startup callback failure must not release the lock or retry the callback.
       globalThis.reportError?.(error);
     }
-    update('live');
+    finishBid('live');
   };
+
   const request = (signal?: AbortSignal) => {
     if (!locks) return;
     const obsolete = () => status === 'live' || signal?.aborted || (!signal && pending);
@@ -75,16 +68,19 @@ export const createLiveTab = (
         if (obsolete()) return undefined;
         if (!lock) return update('paused');
         ownsLock = true;
-        superseded = false;
-        const snapshot = await locks.query().catch(() => undefined);
+        let snapshot;
+        do {
+          queryAgain = false;
+          snapshot = await locks.query().catch(() => undefined);
+        } while (queryAgain && !signal?.aborted);
         const queued = snapshot?.pending?.some(({ name }) => name === LIVE_TAB_LOCK);
-        if (snapshot && !queued && !superseded && !signal?.aborted) {
+        if (snapshot && !queued && !signal?.aborted) {
           goLive();
           // Only the departing document releases a live lock.
           return new Promise<never>(() => undefined);
         }
         ownsLock = false;
-        if (!signal?.aborted) cancelBid('paused');
+        if (!signal?.aborted) finishBid('paused');
         return undefined;
       })
       .catch(() => {
@@ -94,30 +90,27 @@ export const createLiveTab = (
         goLive();
       });
   };
+
   const bid = (force = false) => {
     if (!locks || ownsLock || status === 'live') return;
-    if (pending) {
-      channel?.postMessage(pending.ask);
-      return;
+    if (!pending) {
+      const ask: Bid['ask'] = { type: 'ask', id: crypto.randomUUID(), force };
+      const controller = new AbortController();
+      pending = { ask, controller, timer: window.setTimeout(() => update('waiting'), 5_000) };
+      request(controller.signal);
+      update('starting');
     }
-    const ask: Bid['ask'] = { type: 'ask', id: crypto.randomUUID(), force };
-    const controller = new AbortController();
-    update('starting');
-    pending = { ask, controller, timer: window.setTimeout(() => update('waiting'), 5_000) };
-    request(controller.signal);
-    channel?.postMessage(ask);
+    channel?.postMessage(pending.ask);
   };
+
   channel?.addEventListener('message', (event: MessageEvent<Message | null>) => {
     const message = event.data;
-    if (!message) return;
     const ask = pending?.ask;
-    if (message.type === 'busy' && ask?.id === message.id && !ask.force && !ownsLock)
-      cancelBid('busy');
-    if (message.type !== 'ask' || !ownsLock) return;
-    if (status !== 'live') {
-      // A newer ask can arrive while query is still in flight.
-      superseded = true;
-    } else if (
+    if (message?.type === 'busy' && ask?.id === message.id && !ask.force && !ownsLock)
+      finishBid('busy');
+    if (message?.type !== 'ask' || !ownsLock) return;
+    if (status !== 'live') queryAgain = true;
+    else if (
       !message.force &&
       (!listeners.size || accountOperationInFlight() || wouldLoseWork?.())
     ) {
@@ -127,10 +120,11 @@ export const createLiveTab = (
       leavePage(undefined, { tabHandoff: true });
     }
   });
+
   if (locks) {
     document.addEventListener('visibilitychange', () => {
-      if (!visible() && pending) cancelBid('paused');
-      if (visible() && !pending && listeners.size) bid();
+      if (!visible() && pending) finishBid('paused');
+      if (visible() && !pending) bid();
     });
     window.addEventListener('pageshow', (event) => {
       if (event.persisted && status === 'live') leavePage(undefined, { tabHandoff: true });
@@ -148,9 +142,7 @@ export const createLiveTab = (
     bid,
     watchWork: (check: () => boolean) => {
       wouldLoseWork = check;
-      return () => {
-        if (wouldLoseWork === check) wouldLoseWork = undefined;
-      };
+      return () => void (wouldLoseWork = undefined);
     },
   };
 };

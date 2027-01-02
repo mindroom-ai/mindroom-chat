@@ -1,11 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { isLeavingForTabHandoff, leavePage } from '../../boot/inviteFragment';
+import { leavePage } from '../../boot/inviteFragment';
 import { fakeWebLocks, holdLockInOtherTab, settleLocks } from '../../test/utils/fakeWebLocks';
-import { clearPausedTab, createLiveTab, LIVE_TAB_LOCK, PAUSED_TAB_KEY } from './liveTab';
+import { createLiveTab, LIVE_TAB_LOCK, PAUSED_TAB_KEY } from './liveTab';
 
 vi.mock('../../boot/inviteFragment', () => ({
-  isLeavingForTabHandoff: vi.fn(() => false),
   leavePage: vi.fn(),
 }));
 
@@ -58,7 +57,6 @@ describe('one live tab', () => {
     locks = fakeWebLocks();
     sessionStorage.clear();
     vi.mocked(leavePage).mockClear();
-    vi.mocked(isLeavingForTabHandoff).mockReturnValue(false);
   });
   afterEach(() => {
     removeListeners();
@@ -108,33 +106,37 @@ describe('one live tab', () => {
   it('lets a visible bidder win when a hidden tab gets the free lock first', async () => {
     const query = locks.query;
     const queried = Promise.withResolvers<Awaited<ReturnType<typeof query>>>();
-    vi.spyOn(locks, 'query').mockReturnValueOnce(queried.promise);
+    const queriedAgain = vi.spyOn(locks, 'query').mockReturnValueOnce(queried.promise);
     visible = false;
     const hidden = start();
     await settleLocks();
     visible = true;
     const foreground = start();
     await settleLocks();
-    queried.resolve(await query());
+    hidden.channel.receive({ type: 'ask', id: 'waiter', force: false });
+    expect((await query()).pending).toEqual([{ name: LIVE_TAB_LOCK }]);
+    queried.resolve({ held: [], pending: [] });
     await settleLocks();
     expect(hidden.getSnapshot()).toBe('paused');
     expect(hidden.onLive).not.toHaveBeenCalled();
     expect(foreground.getSnapshot()).toBe('live');
+    expect(queriedAgain).toHaveBeenCalledTimes(3);
   });
 
-  it('releases a free lock when an ask arrives during an empty query', async () => {
+  it('keeps the lock when the bidder is gone by the next query', async () => {
     const queried = Promise.withResolvers<Awaited<ReturnType<typeof locks.query>>>();
-    vi.spyOn(locks, 'query').mockReturnValueOnce(queried.promise);
+    const queriedAgain = vi.spyOn(locks, 'query').mockReturnValueOnce(queried.promise);
     visible = false;
     const tab = start();
     await settleLocks();
     tab.channel.receive({ type: 'ask', id: 'waiter', force: false });
     queried.resolve({ held: [], pending: [] });
     await settleLocks();
-    expect(tab.getSnapshot()).toBe('paused');
-    expect(tab.onLive).not.toHaveBeenCalled();
+    expect(queriedAgain).toHaveBeenCalledTimes(2);
+    expect(tab.getSnapshot()).toBe('live');
+    expect(tab.onLive).toHaveBeenCalledOnce();
     expect(leavePage).not.toHaveBeenCalled();
-    expect((await locks.query()).held).toEqual([]);
+    expect((await locks.query()).held).toEqual([{ name: LIVE_TAB_LOCK }]);
   });
 
   it.each([true, false])(
@@ -167,22 +169,8 @@ describe('one live tab', () => {
     const tab = start();
     await settleLocks();
     tab.channel.receive({ type: 'ask', id: 'first', force: true });
-    vi.mocked(isLeavingForTabHandoff).mockReturnValue(true);
     tab.channel.receive({ type: 'ask', id: 'second', force: true });
     expect(leavePage).toHaveBeenCalledTimes(2);
-  });
-
-  it('forgets the former account after signing out of the last account', async () => {
-    visible = false;
-    const held = holdLockInOtherTab(locks, LIVE_TAB_LOCK);
-    sessionStorage.setItem(PAUSED_TAB_KEY, 'alice');
-    const tab = start('alice', vi.fn(), () => 'bob');
-    await settleLocks();
-    clearPausedTab();
-    await held.release();
-    show(true);
-    await settleLocks();
-    expect(tab.onLive).toHaveBeenCalledWith('bob');
   });
 
   it('answers busy when its signed-in gate is unmounted, but not while the client starts', async () => {
