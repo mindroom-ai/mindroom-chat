@@ -68,7 +68,7 @@ export function InvitePage(): JSX.Element {
   }, [halt]);
 
   const framed = window.top !== window.self;
-  const holdsLink = !!link && !framed;
+  const holdsLink = !!link && !framed && state.status !== 'rejected';
   useLayoutEffect(() => (holdsLink ? watchLiveTabWork(() => true) : undefined), [holdsLink]);
   if (framed || !link) {
     const notice = framed ? 'framed' : (link === null && 'invalid') || 'reopen';

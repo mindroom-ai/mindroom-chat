@@ -303,6 +303,7 @@ describe('InvitePage', () => {
     await outcome({ status: 'rejected' });
     expect(textOf()).toContain('This invitation is no longer valid. Ask for a new one.');
     expect(buttons()).toEqual([]);
+    expect(liveTabWouldLoseWork()).toBe(false);
 
     act(() => renderer?.unmount());
     await renderPage();
