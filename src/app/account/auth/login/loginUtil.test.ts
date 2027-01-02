@@ -1,5 +1,4 @@
 import { accountOperationInFlight } from '../../lifecycle/accountOperation';
-import { storeCompletedSession } from '../completeSession';
 import { describe, expect, it, vi } from 'vitest';
 import { createMatrixClient } from '../../../matrix/client/matrixClientFactory';
 import {
@@ -7,7 +6,6 @@ import {
   LoginFailure,
   getMatrixIdServer,
   login,
-  loginAndStore,
   resolveMatrixIdHomeserver,
 } from './loginUtil';
 
@@ -16,30 +14,32 @@ vi.mock('../../../matrix/client/matrixClientFactory', () => ({
   createMatrixFetchFn: (request: typeof fetch) => request,
 }));
 
-vi.mock('../completeSession', () => ({ storeCompletedSession: vi.fn(() => false) }));
-
-it('is busy throughout a sign-in request and while storing the result', async () => {
-  const response = Promise.withResolvers<Awaited<ReturnType<typeof login>>>();
-  vi.mocked(storeCompletedSession).mockImplementationOnce(() => {
-    expect(accountOperationInFlight()).toBe(true);
-    return false;
-  });
-  const done = loginAndStore(() => response.promise, vi.fn());
-  expect(accountOperationInFlight()).toBe(true);
-  response.resolve({
-    baseUrl: 'https://example.org',
-    response: { access_token: 'access', device_id: 'DEVICE', user_id: '@alice:example.org' },
-  });
-  await expect(done).resolves.toBe(false);
-  expect(storeCompletedSession).toHaveBeenCalledOnce();
-  expect(accountOperationInFlight()).toBe(false);
-});
-
 const PASSWORD_LOGIN = {
   type: 'm.login.password',
   identifier: { type: 'm.id.user', user: 'alice' },
   password: 'secret',
 };
+
+it.each([false, true])('is busy until the login request settles (reject: %s)', async (reject) => {
+  const response = Promise.withResolvers<Awaited<ReturnType<typeof login>>['response']>();
+  const loginRequest = vi.fn(() => response.promise);
+  vi.mocked(createMatrixClient).mockReturnValue({ loginRequest } as never);
+
+  const done = login('https://example.org', PASSWORD_LOGIN);
+  expect(accountOperationInFlight()).toBe(true);
+  if (reject) {
+    response.reject(new Error('Network failure'));
+    await expect(done).rejects.toBeInstanceOf(LoginFailure);
+  } else {
+    response.resolve({
+      access_token: 'access',
+      device_id: 'DEVICE',
+      user_id: '@alice:example.org',
+    });
+    await expect(done).resolves.toMatchObject({ baseUrl: 'https://example.org' });
+  }
+  expect(accountOperationInFlight()).toBe(false);
+});
 
 const loginWithWellKnown = async (baseUrl: string, wellKnownBaseUrl?: unknown) => {
   const loginRequest = vi.fn().mockResolvedValue({

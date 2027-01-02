@@ -1,7 +1,15 @@
+import { useEffect, useRef, useState } from 'react';
 import { Box, Spinner, Text } from 'folds';
 import { useTranslation } from 'react-i18next';
+import { getDeviceDisplayName } from '../authUi';
 import { FieldError } from '../FiledError';
-import { LoginError } from './loginUtil';
+import {
+  CustomLoginResponse,
+  LoginError,
+  LoginFailure,
+  login,
+  useLoginComplete,
+} from './loginUtil';
 
 const TOKEN_ERROR_KEYS = {
   [LoginError.ServerNotAllowed]: 'sharedUi.tokenLogin.failedToLoginUnknownReason',
@@ -20,8 +28,46 @@ export function TokenLoginError({ error }: { error: LoginError }) {
   return <FieldError message={t(TOKEN_ERROR_KEYS[error])} />;
 }
 
-export function TokenLogin({ storeFailed }: { storeFailed: boolean }) {
+type TokenLoginProps = {
+  baseUrl: string;
+  /** The `loginToken` the homeserver's SSO redirect handed back. */
+  token: string;
+  /** Takes over when the exchange fails; without it the error shows here. */
+  onFailure?: (error: LoginError) => void;
+};
+
+/** Exchanges the login token from an SSO redirect for a session. */
+export function TokenLogin({ baseUrl, token, onFailure }: TokenLoginProps) {
   const { t } = useTranslation();
+  const [result, setResult] = useState<CustomLoginResponse>();
+  const [error, setError] = useState<LoginError>();
+  const storeFailed = useLoginComplete(result);
+  const failureRef = useRef(onFailure);
+  failureRef.current = onFailure;
+
+  useEffect(() => {
+    let cancelled = false;
+    setError(undefined);
+    login(baseUrl, {
+      type: 'm.login.token',
+      token,
+      initial_device_display_name: getDeviceDisplayName(),
+    })
+      .then((response) => {
+        if (!cancelled) setResult(response);
+      })
+      .catch((loginError: unknown) => {
+        if (cancelled) return;
+        const code = loginError instanceof LoginFailure ? loginError.code : LoginError.Unknown;
+        if (failureRef.current) failureRef.current(code);
+        else setError(code);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [baseUrl, token]);
+
+  if (error) return <TokenLoginError error={error} />;
   if (storeFailed) {
     return (
       <FieldError

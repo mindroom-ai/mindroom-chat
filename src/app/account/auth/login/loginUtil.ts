@@ -9,9 +9,8 @@ import {
   createMatrixFetchFn,
 } from '../../../matrix/client/matrixClientFactory';
 import { trimTrailingSlash } from '../../../lib/common';
-import type { NavigateFunction } from 'react-router-dom';
 import { trackAccountOperation } from '../../lifecycle/accountOperation';
-import { CompletedAuth, storeCompletedSession, useCompleteSession } from '../completeSession';
+import { CompletedAuth, useCompleteSession } from '../completeSession';
 
 /** A finished login: the credentials and the homeserver URL to keep using. */
 export type CustomLoginResponse = CompletedAuth<LoginResponse>;
@@ -82,24 +81,20 @@ const resolveLoginBaseUrl = (baseUrl: string, wellKnownBaseUrl: unknown): string
  * the server's well-known answer when it is safe to follow, `baseUrl` otherwise. Always asks for
  * a refresh token.
  */
-export const login = async (baseUrl: string, data: LoginRequest): Promise<CustomLoginResponse> => {
-  const mx = createMatrixClient({ baseUrl });
-  let response: LoginResponse;
-  try {
-    response = await mx.loginRequest({ ...data, refresh_token: true });
-  } catch (error) {
-    throw toLoginError(error);
+export const login = trackAccountOperation(
+  async (baseUrl: string, data: LoginRequest): Promise<CustomLoginResponse> => {
+    const mx = createMatrixClient({ baseUrl });
+    let response: LoginResponse;
+    try {
+      response = await mx.loginRequest({ ...data, refresh_token: true });
+    } catch (error) {
+      throw toLoginError(error);
+    }
+    return {
+      baseUrl: resolveLoginBaseUrl(baseUrl, response.well_known?.['m.homeserver']?.base_url),
+      response,
+    };
   }
-  return {
-    baseUrl: resolveLoginBaseUrl(baseUrl, response.well_known?.['m.homeserver']?.base_url),
-    response,
-  };
-};
-
-/** Keeps a tab busy through the request and the synchronous session write. */
-export const loginAndStore = trackAccountOperation(
-  async (request: () => Promise<CustomLoginResponse>, navigate: NavigateFunction) =>
-    storeCompletedSession(await request(), navigate)
 );
 
 /** Finishes a login: stores the session and leaves the login page. */

@@ -6,7 +6,8 @@ import { PasswordLoginForm } from './PasswordLoginForm';
 
 vi.mock('./loginUtil', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./loginUtil')>()),
-  loginAndStore: vi.fn(async () => {
+  useLoginComplete: vi.fn(),
+  login: vi.fn(async () => {
     const { LoginError, LoginFailure } = await import('./loginUtil');
     throw new LoginFailure(LoginError.Forbidden);
   }),
