@@ -1,41 +1,26 @@
 import { useSyncExternalStore, type ReactNode } from 'react';
 import { Box, Text, config } from 'folds';
 import { useTranslation } from 'react-i18next';
-import { matchPath, parsePath } from 'react-router-dom';
 import { installIndexedDbLossRecovery } from '../account/lifecycle/indexedDbLossRecovery';
-import { readCachedClientConfig } from '../config/ClientConfigLoader';
 import { isBundledApp } from '../lib/nativeShell';
 import { getActiveSession } from '../matrix/session/sessions';
-import { AUTH_PAGE_PATHS } from '../routes/brandedRoutes';
-import { getAppRouterAddressing } from '../routes/pathUtils';
+import { isAuxiliaryWindowPath } from '../routes/pathUtils';
 import { Dialog } from '../ui/glass/GlassPrimitives';
 import { KitButton } from '../ui/kit/Button';
 import { MindRoomSplashScreen } from '../ui/splash/BrandedSplashScreen';
 import { SplashScreen } from '../ui/splash/SplashScreen';
 import { createLiveTab } from './liveTab';
 
-const addAccountOpen = () => {
-  if (!getActiveSession()) return false;
-  const { hashMode, basename } = getAppRouterAddressing(readCachedClientConfig()?.hashRouter);
-  const { pathname, hash } = window.location;
-  const part = hashMode ? (parsePath(hash.slice(1)).pathname ?? '/') : pathname;
-  const path = part.startsWith('/') ? part : `/${part}`;
-  return Object.values(AUTH_PAGE_PATHS).some(
-    (route) => !!matchPath(`${basename.replace(/\/$/, '')}${route}`, path)
-  );
-};
-
 let liveTab: ReturnType<typeof createLiveTab> | undefined;
 export const startLiveTab = () =>
   (liveTab ??= createLiveTab(
-    // Auxiliary windows are bundled. A web pathname alone can still route to Chat in hash mode.
-    isBundledApp() ? undefined : navigator.locks,
+    isBundledApp() || isAuxiliaryWindowPath(window.location.pathname ?? '')
+      ? undefined
+      : navigator.locks,
     () => getActiveSession()?.sessionId,
-    installIndexedDbLossRecovery,
-    addAccountOpen
+    installIndexedDbLossRecovery
   ));
 export const takePreviousTabSession = () => liveTab?.takePreviousSessionId();
-export const watchLiveTabWork = (check: () => boolean) => liveTab?.watchWork(check);
 const subscribe = (listener: () => void) => liveTab?.subscribe(listener) ?? (() => undefined);
 const getSnapshot = () => liveTab?.getSnapshot() ?? 'starting';
 

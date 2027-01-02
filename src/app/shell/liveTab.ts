@@ -1,5 +1,6 @@
 import { leavePage } from '../../boot/inviteFragment';
 import { accountOperationInFlight } from '../account/lifecycle/accountOperation';
+import { liveTabWouldLoseWork } from '../account/lifecycle/liveTabWork';
 
 export const LIVE_TAB_LOCK = 'mindroom-live-tab';
 export const PAUSED_TAB_KEY = 'mindroom.pausedTab';
@@ -19,13 +20,11 @@ const withTabStorage = <T>(action: (storage: Storage) => T): T | undefined => {
 export const createLiveTab = (
   locks: LockManager | undefined,
   activeSessionId: () => string | undefined,
-  onLive: () => void,
-  addAccountOpen: () => boolean = () => false
+  onLive: () => void
 ) => {
   let status: Status = 'starting';
   let pending: Bid | undefined;
   let superseded = false;
-  let wouldLoseWork: (() => boolean) | undefined;
   const listeners = new Set<() => void>();
   const channel =
     locks && typeof BroadcastChannel !== 'undefined'
@@ -35,7 +34,10 @@ export const createLiveTab = (
   let previousSessionId = locks ? (marked ?? activeSessionId()) : undefined;
   const visible = () => document.visibilityState === 'visible';
 
+  const mark = (sessionId: string | undefined) =>
+    withTabStorage((store) => store.setItem(PAUSED_TAB_KEY, sessionId ?? ''));
   const update = (next: Status) => {
+    if (next === 'paused' || next === 'busy') mark(previousSessionId);
     status = next;
     listeners.forEach((listener) => listener());
   };
@@ -55,7 +57,7 @@ export const createLiveTab = (
     update('live');
   };
   const yieldTab = (sessionId: string | undefined) => {
-    withTabStorage((store) => store.setItem(PAUSED_TAB_KEY, sessionId ?? ''));
+    mark(sessionId);
     leavePage(undefined, { tabHandoff: true });
   };
 
@@ -103,10 +105,7 @@ export const createLiveTab = (
     }
     if (message?.type !== 'ask') return;
     if (status !== 'live') superseded = true;
-    else if (
-      !message.force &&
-      (accountOperationInFlight() || addAccountOpen() || wouldLoseWork?.())
-    )
+    else if (!message.force && (accountOperationInFlight() || liveTabWouldLoseWork()))
       channel.postMessage({ type: 'busy', id: message.id });
     else yieldTab(activeSessionId());
   });
@@ -133,10 +132,6 @@ export const createLiveTab = (
       return () => void listeners.delete(listener);
     },
     bid,
-    watchWork: (check: () => boolean) => {
-      wouldLoseWork = check;
-      return () => void (wouldLoseWork = undefined);
-    },
     takePreviousSessionId: () => {
       const id = previousSessionId;
       previousSessionId = undefined;

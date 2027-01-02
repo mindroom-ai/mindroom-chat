@@ -25,6 +25,8 @@ import { AutoDiscoveryAction, autoDiscovery, type AutoDiscoveryInfo } from '../.
 import { AutoDiscoveryInfoProvider } from '../../matrix/hooks/useAutoDiscoveryInfo';
 import { useClientConfig } from '../../config/useClientConfig';
 import { useActiveSession } from '../../matrix/session/useSessionStore';
+import { getActiveSession } from '../../matrix/session/sessions';
+import { watchLiveTabWork } from '../lifecycle/liveTabWork';
 import { useDeploymentBranding } from '../../ui/branding/deploymentBranding';
 import { BrandLogo } from './BrandLogo';
 import { createMatrixFetchFn } from '../../matrix/client/matrixClientFactory';
@@ -240,6 +242,7 @@ export function AuthLayout() {
   const server = resolveAuthServer(requestedServer, defaultServer, locked, homeserverList);
   const [discovery, retryDiscovery] = useServerDiscovery(server);
   const activeSession = useActiveSession();
+  useEffect(() => watchLiveTabWork(() => !!getActiveSession()), []);
   // Add account opens these pages over a live voice recording, and nothing here shows one: it
   // parks, and waits as a recovered recording for the way back.
   const store = useStore();

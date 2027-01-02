@@ -55,7 +55,7 @@ import {
 import { ClientStartupProvider } from '../matrix/ClientStartupContext';
 import { SpecVersions } from './SpecVersions';
 import { SyncStatus } from './SyncStatus';
-import { watchLiveTabWork } from './LiveTabGate';
+import { watchLiveTabWork } from '../account/lifecycle/liveTabWork';
 import { reloadWouldLoseWork } from './reloadWouldLoseWork';
 import { ReloadWouldLoseWorkContext } from '../ui/PartUnavailable';
 import type { TFunction } from 'i18next';

@@ -296,15 +296,36 @@ describe('application bootstrap', () => {
     expect(mocks.createRoot).toHaveBeenCalledOnce();
   });
 
-  it.each([true, false])(
-    'starts IndexedDB loss recovery when there is no lock manager (native app: %s)',
-    async (nativeApp) => {
-      mocks.isNativeApp.mockReturnValue(nativeApp);
+  it('starts IndexedDB loss recovery when there is no lock manager', async () => {
+    await import('./index');
+    expect(mocks.installIndexedDbLossRecovery).toHaveBeenCalledOnce();
+    expect(mocks.createRoot).toHaveBeenCalledOnce();
+  });
 
-      await import('./index');
-
-      expect(mocks.installIndexedDbLossRecovery).toHaveBeenCalledOnce();
-      expect(mocks.createRoot).toHaveBeenCalledOnce();
+  it.each(['bundled app', 'auxiliary web window', 'web app'] as const)(
+    'starts recovery without asking for a lock only if bypassed: %s',
+    async (kind) => {
+      const request = vi.fn(() => new Promise<never>(() => undefined));
+      const original = Object.getOwnPropertyDescriptor(navigator, 'locks');
+      const originalPath = window.location.href;
+      Object.defineProperty(navigator, 'locks', { configurable: true, value: { request } });
+      window.history.replaceState(
+        null,
+        '',
+        kind === 'auxiliary web window' ? '/quick-capture/' : '/'
+      );
+      if (kind === 'bundled app') vi.stubGlobal('mindroomDesktop', { onShellEvent: vi.fn() });
+      try {
+        await import('./index');
+        expect(request).toHaveBeenCalledTimes(kind === 'web app' ? 1 : 0);
+        expect(mocks.installIndexedDbLossRecovery).toHaveBeenCalledTimes(
+          kind === 'web app' ? 0 : 1
+        );
+      } finally {
+        if (original) Object.defineProperty(navigator, 'locks', original);
+        else Reflect.deleteProperty(navigator, 'locks');
+        window.history.replaceState(null, '', originalPath);
+      }
     }
   );
 

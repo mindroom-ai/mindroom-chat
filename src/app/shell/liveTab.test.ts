@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { watchLiveTabWork } from '../account/lifecycle/liveTabWork';
 import { leavePage } from '../../boot/inviteFragment';
 import { fakeWebLocks, holdLockInOtherTab, settleLocks } from '../../test/utils/fakeWebLocks';
 import { createLiveTab, LIVE_TAB_LOCK, PAUSED_TAB_KEY } from './liveTab';
@@ -30,13 +31,8 @@ const show = (value: boolean) => {
   visible = value;
   document.dispatchEvent(new Event('visibilitychange'));
 };
-const start = (onLive = vi.fn(), activeSessionId = () => 'alice', addAccountOpen = () => false) => {
-  const tab = createLiveTab(
-    locks as unknown as LockManager,
-    activeSessionId,
-    onLive,
-    addAccountOpen
-  );
+const start = (onLive = vi.fn(), activeSessionId = () => 'alice') => {
+  const tab = createLiveTab(locks as unknown as LockManager, activeSessionId, onLive);
   const unmount = tab.subscribe(() => undefined);
   return { ...tab, onLive, channel: Channel.latest, unmount };
 };
@@ -104,6 +100,33 @@ describe('one live tab', () => {
     expect((await locks.query()).held).toEqual([{ name: LIVE_TAB_LOCK }]);
   });
 
+  it('keeps the hidden tab address associated with Alice across a reload after switching to Bob', async () => {
+    visible = false;
+    const held = holdLockInOtherTab(locks, LIVE_TAB_LOCK);
+    const first = start();
+    await settleLocks();
+    expect(first.getSnapshot()).toBe('paused');
+    expect(sessionStorage.getItem(PAUSED_TAB_KEY)).toBe('alice');
+
+    await held.release();
+    const reloaded = start(vi.fn(), () => 'bob');
+    await settleLocks();
+    expect(reloaded.getSnapshot()).toBe('live');
+    expect(reloaded.takePreviousSessionId()).toBe('alice');
+  });
+
+  it('ignores the cleanup of an older work registration', async () => {
+    const tab = start();
+    await settleLocks();
+    const unwatch = watchLiveTabWork(() => false);
+    const unwatchNew = watchLiveTabWork(() => true);
+    unwatch();
+    tab.channel.receive({ type: 'ask', id: 'waiter', force: false });
+    expect(tab.channel.postMessage).toHaveBeenLastCalledWith({ type: 'busy', id: 'waiter' });
+    expect(leavePage).not.toHaveBeenCalled();
+    unwatchNew();
+  });
+
   it('does not bid on a marked reload, but bids when shown and aborts when hidden', async () => {
     holdLockInOtherTab(locks, LIVE_TAB_LOCK);
     sessionStorage.setItem(PAUSED_TAB_KEY, 'alice');
@@ -164,11 +187,8 @@ describe('one live tab', () => {
 
   it('answers busy on Add account, but not an idle signed-out page with no subscribers', async () => {
     let adding = true;
-    const tab = start(
-      vi.fn(),
-      () => 'alice',
-      () => adding
-    );
+    const tab = start();
+    const unwatch = watchLiveTabWork(() => adding);
     await settleLocks();
     tab.unmount();
     tab.channel.receive({ type: 'ask', id: 'add-account', force: false });
@@ -177,12 +197,13 @@ describe('one live tab', () => {
     adding = false;
     tab.channel.receive({ type: 'ask', id: 'idle', force: false });
     expect(leavePage).toHaveBeenCalledOnce();
+    unwatch();
   });
 
   it('answers busy without yielding, then marks and leaves on a forced ask', async () => {
     const tab = start();
     await settleLocks();
-    tab.watchWork(() => true);
+    const unwatch = watchLiveTabWork(() => true);
     tab.channel.receive({ type: 'ask', id: 'waiter', force: false });
     expect(tab.channel.postMessage).toHaveBeenLastCalledWith({ type: 'busy', id: 'waiter' });
     expect(leavePage).not.toHaveBeenCalled();
@@ -190,6 +211,7 @@ describe('one live tab', () => {
     expect(leavePage).toHaveBeenCalledOnce();
     expect(sessionStorage.getItem(PAUSED_TAB_KEY)).toBe('alice');
     expect((await locks.query()).held).toEqual([{ name: LIVE_TAB_LOCK }]);
+    unwatch();
   });
 
   it('cancels a busy bid, and ignores a busy reply when forced', async () => {
@@ -202,6 +224,7 @@ describe('one live tab', () => {
     await settleLocks();
     busy();
     expect(tab.getSnapshot()).toBe('busy');
+    expect(sessionStorage.getItem(PAUSED_TAB_KEY)).toBe('alice');
     expect((await locks.query()).pending).toEqual([]);
     tab.bid(true);
     await settleLocks();
