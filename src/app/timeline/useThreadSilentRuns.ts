@@ -7,6 +7,7 @@ import {
   RelationType,
   RoomEvent,
   SyncState,
+  type EventTimeline,
   type Room,
   type RoomEventHandlerMap,
 } from 'matrix-js-sdk';
@@ -33,6 +34,7 @@ import { SCREEN_REPLIES } from '../threads/open/threadOpenFirstPaint';
 import { planSilentRunFolds, projectRoomRows, viewMembershipFolds } from './membershipFolds';
 
 const EMPTY: MatrixEvent[] = [];
+const RUNS_PER_PAGE = 100;
 // Count only detached targets installed by this hook, not other users of the room lookup.
 const knownTargetUsersByRoom = new WeakMap<Room, WeakMap<MatrixEvent, number>>();
 
@@ -56,11 +58,29 @@ const releaseOwned = (
 };
 
 /**
- * What a closed thread showed, so that it reopens folded. Like its replies in the SDK, it stays in
- * memory with the room, and its detached targets stay known so that redactions still reach them.
+ * The newest runs a closed thread showed, so that it reopens folded. Their detached targets stay
+ * known so that redactions still reach them.
  */
-type ClosedThreadRuns = { events: MatrixEvent[]; owned: Map<MatrixEvent, string> };
+type ClosedThreadRuns = {
+  events: MatrixEvent[];
+  owned: Map<MatrixEvent, string>;
+  timeline: EventTimeline;
+};
 const closedRunsByRoom = new WeakMap<Room, Map<string, ClosedThreadRuns>>();
+
+/**
+ * Leaves out what a redaction may have missed: everything after a gap in the room's history, and
+ * runs the room forgot, such as with its offline content.
+ */
+const readClosedRuns = (room: Room, threadId: string | undefined): MatrixEvent[] => {
+  const closed = threadId && closedRunsByRoom.get(room)?.get(threadId);
+  if (!closed || closed.timeline !== room.getLiveTimeline()) return EMPTY;
+  return closed.events.filter((event) => {
+    const id = event.getId()!;
+    const isKnown = [room.findTimelineEventById(id), room.getKnownEvent(id)].includes(event);
+    return isKnown && !event.isRedacted();
+  });
+};
 
 /** Reference history is separate from thread replies; fetch it on open, then follow Matrix sync. */
 export function useThreadSilentRuns(room: Room, threadId: string | undefined): MatrixEvent[] {
@@ -78,12 +98,13 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
     const closedRuns = closedRunsByRoom.get(room) ?? new Map<string, ClosedThreadRuns>();
     closedRunsByRoom.set(room, closedRuns);
     const last = closedRuns.get(threadId);
+    const lastRuns = readClosedRuns(room, threadId);
     closedRuns.delete(threadId);
+    const owned = last?.owned ?? new Map<MatrixEvent, string>();
     const visible = new Map<string, MatrixEvent>();
     const detached = new Map<string, MatrixEvent>();
     const knownTargetUsers = knownTargetUsersByRoom.get(room) ?? new WeakMap<MatrixEvent, number>();
     knownTargetUsersByRoom.set(room, knownTargetUsers);
-    const owned = last?.owned ?? new Map<MatrixEvent, string>();
     const pendingRedactions = new Map<string, Set<MatrixEvent>>();
     const deleted = new Set<string>();
     const watched = new Set<MatrixEvent>();
@@ -291,7 +312,7 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
           room.roomId,
           threadId,
           RelationType.Reference,
-          { from, signal, limit: 100 }
+          { from, signal, limit: RUNS_PER_PAGE }
         );
         if (signal.aborted) return;
         const events = page.chunk
@@ -380,8 +401,7 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
     mx.on(ClientEvent.Event, onEvent);
     mx.on(MatrixEventEvent.Decrypted, onDecrypted);
     mx.on(ClientEvent.Sync, onSync);
-    last?.events.forEach((event) => {
-      if (event.isRedacted()) return;
+    lastRuns.forEach((event) => {
       watch(event);
       visible.set(event.getId()!, event);
     });
@@ -398,15 +418,19 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
       mx.off(MatrixEventEvent.Decrypted, onDecrypted);
       mx.off(ClientEvent.Sync, onSync);
       watched.forEach((target) => target.off(MatrixEventEvent.BeforeRedaction, onBeforeRedaction));
-      releaseOwned(room, owned, (event) => visible.get(event.getId() ?? '') === event);
+      const newest = [...visible.values()].sort((a, b) => b.getTs() - a.getTs());
+      const kept = new Set(newest.slice(0, RUNS_PER_PAGE));
+      releaseOwned(room, owned, (event) => kept.has(event));
       // Another view of this thread can have closed first.
       releaseOwned(room, closedRuns.get(threadId)?.owned ?? new Map());
-      closedRuns.set(threadId, { events: [...visible.values()], owned });
+      closedRuns.delete(threadId);
+      if (kept.size)
+        closedRuns.set(threadId, { events: [...kept], owned, timeline: room.getLiveTimeline() });
       loader.dispose();
     };
   }, [mx, room, threadId]);
   if (snapshot?.room === room && snapshot.threadId === threadId) return snapshot.events;
-  return (threadId && closedRunsByRoom.get(room)?.get(threadId)?.events) || EMPTY;
+  return readClosedRuns(room, threadId);
 }
 
 const wakeCache = new WeakMap<Record<string, unknown>, TriggerWakeInfo | null>();
