@@ -6,6 +6,7 @@ import {
 import { SCHEDULED_TASK_EVENT_TYPES } from '../../matrix/protocol/scheduledTaskContract';
 import { roomThreadBackgroundJobs } from '../../matrix/protocol/threadBackgroundJobs';
 import { isAgentTrustStateEvent } from '../../matrix/protocol/roomAgentTrust';
+import { getAppliedEdit } from '../../matrix/protocol/untrustedContent';
 import {
   createExpiryTimer,
   MINDROOM_ACTIVE_RUNS_EVENT,
@@ -36,7 +37,11 @@ import { allRoomsAtom } from '../../matrix/state/roomList';
 import { makeRecentThreadsAtom } from '../../event-store/threads/recentThreads';
 import { loadCachedThreadRootsByIds } from '../../event-store/cache/eventRepository';
 import { isConfirmedMatrixEventId } from '../../event-store/threads/threadRouteUtils';
-import { isNestedThreadReplyEvent } from '../../event-store/threads/compactThreadRootData';
+import {
+  hasCompactThreadActivity,
+  isNestedThreadReplyEvent,
+} from '../../event-store/threads/compactThreadRootData';
+import { getKnownThreadReplyCount } from '../../event-store/threads/threadUtils';
 import {
   ensureThreadSummaryStateLoaded,
   getThreadSummaryStateSnapshot,
@@ -245,6 +250,14 @@ export const useCrossRoomThreadIndex = () => {
       // skip them here too so they don't linger in the sidebar. Nothing creates
       // new ones (backend #1340 removed that notice).
       if (isNestedThreadReplyEvent(rootEvent)) return undefined;
+      if (
+        rootEvent?.isRedacted() &&
+        (thread
+          ? !hasCompactThreadActivity(thread, rootEvent)
+          : (getKnownThreadReplyCount(rootEvent) ?? 0) === 0)
+      ) {
+        return undefined;
+      }
 
       const sessionId = sessionIdRef.current;
       const summaryMap = getThreadSummaryStateSnapshot(sessionId, roomId);
@@ -623,9 +636,21 @@ export const useCrossRoomThreadIndex = () => {
         },
       });
       const handleActiveRunsRoomChange = () => syncActiveRuns();
+      const handleBeforeRedaction = (event: MatrixEvent) => {
+        // Hydration can redact an indexed event without emitting Room.redaction.
+        enqueueTrackedEntriesContainingEvent(room, event);
+        // Read the edit relation before the SDK prunes it; the rebuild runs after redaction.
+        enqueueTrackedEntriesContainingEventId(room, getReplaceRelationTargetId(event));
+      };
+      const handleRedaction = (event: MatrixEvent) => {
+        syncActiveRuns();
+        // Detached events from cached permalinks do not relay BeforeRedaction to the room.
+        enqueueTrackedEntriesContainingEventId(room, event.getAssociatedId());
+      };
       activeRunsRefreshers.set(room.roomId, syncActiveRuns);
       room.on(RoomEvent.CurrentStateUpdated, handleActiveRunsRoomChange);
-      room.on(RoomEvent.Redaction, handleActiveRunsRoomChange);
+      room.on(MatrixEventEvent.BeforeRedaction, handleBeforeRedaction);
+      room.on(RoomEvent.Redaction, handleRedaction);
       room.on(RoomEvent.Receipt, handleReceipt);
       room.on(RoomEvent.Timeline, handleTimelineEvent);
       room.on(RoomEvent.LocalEchoUpdated, handleTimeline);
@@ -671,7 +696,8 @@ export const useCrossRoomThreadIndex = () => {
           scheduleWatchers.delete(room.roomId);
           activeRunsRefreshers.delete(room.roomId);
           room.removeListener(RoomEvent.CurrentStateUpdated, handleActiveRunsRoomChange);
-          room.removeListener(RoomEvent.Redaction, handleActiveRunsRoomChange);
+          room.removeListener(MatrixEventEvent.BeforeRedaction, handleBeforeRedaction);
+          room.removeListener(RoomEvent.Redaction, handleRedaction);
           room.removeListener(RoomEvent.Receipt, handleReceipt);
           room.removeListener(RoomEvent.Timeline, handleTimelineEvent);
           room.removeListener(RoomEvent.LocalEchoUpdated, handleTimeline);
@@ -880,6 +906,13 @@ export const useCrossRoomThreadIndex = () => {
       enqueueTrackedEntriesContainingEvent(room, event);
     };
 
+    const handleReplaced = (event: MatrixEvent) => {
+      // A bundled-only edit can be cleared without a redaction event on the room.
+      if (getAppliedEdit(event)) return;
+      const room = mx.getRoom(event.getRoomId());
+      if (room) enqueueTrackedEntriesContainingEvent(room, event);
+    };
+
     const refreshTrustWatchers = (roomId: string) => {
       const room = mx.getRoom(roomId);
       if (!room || !roomDisposers.has(roomId)) return;
@@ -906,6 +939,7 @@ export const useCrossRoomThreadIndex = () => {
     // Members fires after the SDK updates getMember(); Events fires before it.
     mx.on(RoomStateEvent.Members, handleMembers);
     mx.on(MatrixEventEvent.Decrypted, handleDecrypted);
+    mx.on(MatrixEventEvent.Replaced, handleReplaced);
 
     return () => {
       disposed = true;
@@ -927,6 +961,7 @@ export const useCrossRoomThreadIndex = () => {
       mx.removeListener(RoomStateEvent.Events, handleStateEvent);
       mx.removeListener(RoomStateEvent.Members, handleMembers);
       mx.removeListener(MatrixEventEvent.Decrypted, handleDecrypted);
+      mx.removeListener(MatrixEventEvent.Replaced, handleReplaced);
     };
   }, [activeSession?.sessionId, mx, setSnapshot, store, userId]);
 

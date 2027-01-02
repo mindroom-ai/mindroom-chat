@@ -82,5 +82,7 @@ export const resolveRecentThreadSummaryText = ({
 }: ResolveRecentThreadSummaryTextOptions): string | undefined =>
   (summaryInfo?.summaryText && truncateRecentThreadSummaryText(summaryInfo.summaryText)) ||
   getRecentThreadRootPreviewText(room, threadRootId, rootEvent) ||
-  (fallbackSummaryText && truncateRecentThreadSummaryText(fallbackSummaryText)) ||
+  (!rootEvent?.isRedacted?.() &&
+    fallbackSummaryText &&
+    truncateRecentThreadSummaryText(fallbackSummaryText)) ||
   (roomName ? getRecentThreadFallbackSummary(room, roomName, t) : undefined);

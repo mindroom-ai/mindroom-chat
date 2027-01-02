@@ -264,6 +264,29 @@ describe('thread reply counts', () => {
     vi.restoreAllMocks();
   });
 
+  it.each(['initial', 'saved'])('forwards redactions once after %s sync', async (source) => {
+    const root = message(rootId, 1);
+    const f = fixture({ replies: [], saved: source === 'saved' ? savedSync([root]) : undefined });
+    await f.start();
+    if (source === 'initial') await f.deliver([root]);
+
+    // The mapper already forwards events arriving after their room is stored.
+    const second = message('$second', 2);
+    await f.deliver([second]);
+    const before = vi.fn((event: MatrixEvent) => event.getId());
+    f.room().on(MatrixEventEvent.BeforeRedaction, before);
+    await f.deliver(
+      [root, second].map(({ event_id: id }) => ({
+        ...message(`$delete-${id}`, 3),
+        type: 'm.room.redaction',
+        redacts: id,
+        content: { redacts: id },
+      }))
+    );
+
+    expect(before.mock.results.map(({ value }) => value)).toEqual([rootId, '$second']);
+  });
+
   it('counts the replies that come with their root once', async () => {
     const replies = [reply(1), reply(2), reply(3)];
     const f = fixture({ replies });

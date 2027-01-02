@@ -1,4 +1,5 @@
 import {
+  ClientEvent,
   MatrixEventEvent,
   PendingEventOrdering,
   RoomEvent,
@@ -338,6 +339,9 @@ export const keepThreadReplyCounts = (mx: MatrixClient): (() => void) => {
     // Redactions saved with the threads, before the threads are counted.
     room.getThreads().forEach((thread) => {
       thread.events.forEach((event) => forwardRedactions(room, event));
+      // A bundled latest reply can be mapped before registration without entering a timeline.
+      const reply = thread.replyToEvent;
+      if (reply) forwardRedactions(room, reply);
     });
     return () => {
       room.removeListener(ThreadEvent.Delete, stopThread);
@@ -358,11 +362,21 @@ export const keepThreadReplyCounts = (mx: MatrixClient): (() => void) => {
     forwardRedactions(room, event);
   };
 
+  const onSyncedEvent = (event: MatrixEvent) => {
+    // Initial and saved sync map events before storing their room. The SDK announces them
+    // after storing it, including edits that were buffered outside either timeline.
+    const room = mx.getRoom(event.getRoomId());
+    // The SDK's re-emitter deduplicates subscriptions the mapper or Timeline already made.
+    if (room && event.getId()) forwardRedactions(room, event);
+  };
+
   mx.on(RoomEvent.Timeline, onTimeline);
+  mx.on(ClientEvent.Event, onSyncedEvent);
   const stopRooms = watchRoomThreads(mx, { onThread, onRoom });
 
   return () => {
     mx.removeListener(RoomEvent.Timeline, onTimeline);
+    mx.removeListener(ClientEvent.Event, onSyncedEvent);
     stopRooms();
   };
 };
