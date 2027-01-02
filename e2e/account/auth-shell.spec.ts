@@ -166,12 +166,28 @@ test('leaves an abandoned add-account flow for the current account', async ({ pa
 });
 
 test('resets a password through the email the server sends', async ({ page }) => {
+  const server = 'chat.example.test';
+  await serveWellKnown(page, server, HOMESERVER);
+  await page.route(`${HOMESERVER}/_matrix/client/v3/login`, (route) =>
+    route.fulfill({
+      json: {
+        flows: [
+          { type: 'm.login.sso', identity_providers: [{ id: 'example', name: 'Example ID' }] },
+        ],
+      },
+    })
+  );
+  let emailResetAvailable = false;
   const requests: string[] = [];
   await page.route(`${HOMESERVER}/_matrix/client/v3/account/password**`, async (route) => {
     const { pathname } = new URL(route.request().url());
     requests.push(pathname.replace('/_matrix/client/v3', ''));
     if (pathname.endsWith('/email/requestToken')) {
-      await route.fulfill({ json: { sid: 'reset-sid' } });
+      await route.fulfill(
+        emailResetAvailable
+          ? { json: { sid: 'reset-sid' } }
+          : { status: 403, json: { errcode: 'M_THREEPID_DENIED', error: 'No email resets' } }
+      );
       return;
     }
     const body = route.request().postDataJSON() as {
@@ -183,10 +199,20 @@ test('resets a password through the email the server sends', async ({ page }) =>
     await route.fulfill({ json: {} });
   });
 
-  await page.goto(`/reset-password/${encodeURIComponent(HOMESERVER)}?addAccount=1`);
-  await page.locator('input[name="emailInput"]').fill('someone@example.org');
+  const email = 'someone@example.org';
+  const loginPath = `/login/${encodeURIComponent(server)}/?addAccount=1`;
+  await page.goto(
+    `/reset-password/${encodeURIComponent(server)}?addAccount=1&email=${encodeURIComponent(email)}`
+  );
+  await expect(page.locator('input[name="emailInput"]')).toHaveValue(email);
   await page.locator('input[name="passwordInput"]').fill('a-new-password');
   await page.locator('input[name="confirmPasswordInput"]').fill('a-new-password');
+  await page.getByRole('button', { name: 'Reset Password' }).click();
+  await expect(page.getByRole('link', { name: 'sign in with Example ID' })).toHaveAttribute(
+    'href',
+    loginPath
+  );
+  emailResetAvailable = true;
   await page.getByRole('button', { name: 'Reset Password' }).click();
   await expect(page.getByText('Please check your email "someone@example.org"')).toBeVisible({
     timeout: 30_000,
@@ -196,10 +222,12 @@ test('resets a password through the email the server sends', async ({ page }) =>
   await expect(
     page.getByRole('status').filter({ hasText: 'Password has been reset successfully.' })
   ).toBeVisible();
-  expect(requests).toEqual(['/account/password/email/requestToken', '/account/password']);
+  expect(requests).toEqual([
+    '/account/password/email/requestToken',
+    '/account/password/email/requestToken',
+    '/account/password',
+  ]);
 
   await page.getByRole('button', { name: 'Login' }).click();
-  await expect(page).toHaveURL(
-    new RegExp(`/login/${encodeURIComponent(HOMESERVER)}/?\\?addAccount=1`)
-  );
+  await expect(page).toHaveURL(loginPath);
 });

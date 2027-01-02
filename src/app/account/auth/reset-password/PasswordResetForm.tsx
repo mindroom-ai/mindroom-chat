@@ -3,11 +3,10 @@ import { TextField } from '../../../ui/kit/TextField';
 import { FormEvent, useCallback, useMemo, useState } from 'react';
 import { Box, Spinner, Text } from 'folds';
 import { Trans, useTranslation } from 'react-i18next';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useOutletContext } from 'react-router-dom';
 import type { IIdentityProvider, MatrixClient, MatrixError } from 'matrix-js-sdk';
 import { createMatrixClient } from '../../../matrix/client/matrixClientFactory';
 import { useAutoDiscoveryInfo } from '../../../matrix/hooks/useAutoDiscoveryInfo';
-import { useAuthServer } from '../useAuthServer';
 import { AsyncStatus, useAsyncCallback } from '../../../lib/hooks/useAsyncCallback';
 import { FieldError } from '../FiledError';
 import { AuthField } from '../AuthField';
@@ -16,7 +15,7 @@ import { getSsoProviderNames } from '../ssoProviders';
 type PasswordResetFormProps = {
   defaultEmail?: string;
   /** Where the Login button goes once the new password is set. */
-  loginLink?: string;
+  loginLink: string;
 };
 
 type EmailToken = {
@@ -46,7 +45,7 @@ async function fetchSsoProviderNames(
 export function PasswordResetForm({ defaultEmail, loginLink }: PasswordResetFormProps) {
   const baseUrl = useAutoDiscoveryInfo()['m.homeserver'].base_url;
   // Named the way the user entered it in the server field.
-  const serverName = useAuthServer();
+  const { server: serverName } = useOutletContext<{ server: string }>();
   const { t } = useTranslation();
   const navigate = useNavigate();
   const mx = useMemo(() => createMatrixClient({ baseUrl }), [baseUrl]);
@@ -123,13 +122,11 @@ export function PasswordResetForm({ defaultEmail, loginLink }: PasswordResetForm
             'sharedUi.passwordResetForm.passwordHasBeenResetSuccessfullyPleaseLoginWithYourNewPassword'
           )}
         </Text>
-        {loginLink && (
-          <KitButton fullWidth tone="primary" size="xl" onClick={() => void navigate(loginLink)}>
-            <Text as="span" size="B500">
-              {t('sharedUi.passwordResetForm.login')}
-            </Text>
-          </KitButton>
-        )}
+        <KitButton fullWidth tone="primary" size="xl" onClick={() => void navigate(loginLink)}>
+          <Text as="span" size="B500">
+            {t('sharedUi.passwordResetForm.login')}
+          </Text>
+        </KitButton>
       </Box>
     );
   }
@@ -169,7 +166,7 @@ export function PasswordResetForm({ defaultEmail, loginLink }: PasswordResetForm
             <Trans
               i18nKey="sharedUi.passwordResetForm.emailResetUnavailableSso"
               values={{ provider: ssoProviderNames }}
-              components={{ authLink: loginLink ? <Link to={loginLink} /> : <span /> }}
+              components={{ authLink: <Link to={loginLink} /> }}
             />
           ) : (
             t('sharedUi.passwordResetForm.emailResetUnavailable')
