@@ -209,7 +209,7 @@ function auditText(text, where) {
       /(?<=@)mindroom_router(?=:)|(?<=@)mindroom_|\[\[mindroom-paste:|mindroom-paste-(?=[a-f\d]{6}\.txt)/gi,
       ' '
     )
-    .replace(/^(\s*(?:>\s*)*)\d{1,9}(?=[.)][ \t])/gm, '$1');
+    .replace(/^(\s*(?:>\s*)*)\d{1,3}(?=[.)][ \t])/gm, '$1');
 }
 const htmlText = (html) =>
   html.replace(/<br\s*\/?>|<\/(?:p|li|h\d|tr|pre|div)>/g, '\n').replace(/<[^>]*>/g, '');

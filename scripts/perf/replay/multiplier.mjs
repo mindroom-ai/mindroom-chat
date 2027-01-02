@@ -395,11 +395,12 @@ function maxSnapshotTimestamp(snapshot, manifest) {
   return maxTs || Date.now();
 }
 
-/** All copies in time order, tiebreaking by original index then copy. One copy keeps its order. */
+/** All copies in time order, tiebreaking by original index then copy. */
 function interleaveCopies(events, copies) {
-  const entries = events.flatMap((ev) => Array.from({ length: copies }, (_, k) => ({ ev, k })));
   const ts = ({ ev }) => (typeof ev?.origin_server_ts === 'number' ? ev.origin_server_ts : 0);
-  return copies > 1 ? entries.sort((a, b) => ts(a) - ts(b)) : entries;
+  return events
+    .flatMap((ev) => Array.from({ length: copies }, (_, k) => ({ ev, k })))
+    .sort((a, b) => ts(a) - ts(b));
 }
 
 /**
@@ -587,18 +588,28 @@ export function createReplayMultiplier(bundle, options = {}) {
       };
       liveStreams.set(key, state);
     }
+    const withQueue = (docs) =>
+      Array.isArray(docs?.pending_mid_turn)
+        ? {
+            ...docs,
+            pending_mid_turn: docs.pending_mid_turn.map((entry) =>
+              isRecord(entry) ? { ...entry, event_id: ctx.mapEv(entry.event_id) } : entry
+            ),
+          }
+        : docs;
     const isSourceSnapshot = isRecord(c.snapshot);
+    const delta = withQueue(c.delta);
     const prevDocs = state.docs;
     const spliceFits = (doc, s) =>
       !s || (s.at + s.del <= doc.length && doc.length - s.del + s.ins.length === s.len);
     const deltaFits =
       !isSourceSnapshot &&
-      isRecord(c.delta) &&
-      spliceFits(prevDocs.md, c.delta.md) &&
-      spliceFits(prevDocs.reasoning, c.delta.reasoning);
+      isRecord(delta) &&
+      spliceFits(prevDocs.md, delta.md) &&
+      spliceFits(prevDocs.reasoning, delta.reasoning);
     state.docs = isSourceSnapshot
-      ? makeLiveDocs(c.snapshot)
-      : applyLiveDeltaToDocs(prevDocs, c.delta);
+      ? makeLiveDocs(withQueue(c.snapshot))
+      : applyLiveDeltaToDocs(prevDocs, delta);
 
     const sendSnapshot = !state.emitted || isSourceSnapshot || !deltaFits;
     const seq = state.seq;
@@ -610,7 +621,7 @@ export function createReplayMultiplier(bundle, options = {}) {
       origin_server_ts: nowMs,
       content: sendSnapshot
         ? { v: 1, reply, sid: state.sid, seq, snapshot: state.docs }
-        : { v: 1, reply, sid: state.sid, seq, delta: c.delta },
+        : { v: 1, reply, sid: state.sid, seq, delta },
     };
   }
 
@@ -798,6 +809,10 @@ export function createReplayMultiplier(bundle, options = {}) {
     return acc;
   }
 
+  // A replay that keeps timestamps also keeps the homeserver's order, which may differ from time order.
+  const inOrder = (events, copies) =>
+    keepTimestamps ? events.map((ev) => ({ ev, k: 0 })) : interleaveCopies(events, copies);
+
   function applyLiveResponse(response, r, k, gen, nowMs) {
     const outRooms = {};
     const outAccountData = [];
@@ -910,7 +925,7 @@ export function createReplayMultiplier(bundle, options = {}) {
         }
       }
 
-      for (const { ev, k } of interleaveCopies(roomSync?.timeline?.events ?? [], threadCopies)) {
+      for (const { ev, k } of inOrder(roomSync?.timeline?.events ?? [], threadCopies)) {
         const ctx = ctxByK[k];
         if (typeof ev?.state_key === 'string') {
           for (const stEv of transformStateEvent(roomId, ev, ctx, `${r}:${k}`, {
@@ -928,7 +943,7 @@ export function createReplayMultiplier(bundle, options = {}) {
       // The tail is newest-first, as /messages?dir=b returns it.
       const tailChrono = [];
       const capturedTail = [...(roomExtra.messagesTail ?? [])].reverse();
-      for (const { ev, k } of interleaveCopies(capturedTail, threadCopies)) {
+      for (const { ev, k } of inOrder(capturedTail, threadCopies)) {
         if (typeof ev?.state_key === 'string' && k > 0 && STRUCTURAL_STATE_TYPES.has(ev.type)) {
           continue;
         }

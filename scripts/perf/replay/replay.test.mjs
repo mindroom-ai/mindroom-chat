@@ -12,6 +12,7 @@ import {
   buildCaptureSyncFilter,
   extractMxcReferences,
   isInsideGitRepo,
+  loadCaptureDir,
   matrixGet,
   parseCaptureArgs,
   parseMxcUri,
@@ -578,6 +579,7 @@ test('capture helpers: GET-only sync filter and prioritized mxc extraction', () 
     'm.receipt',
     'io.mindroom.live',
     'io.mindroom.subagents',
+    'io.mindroom.workflow',
   ]);
 
   assert.deepEqual(parseMxcUri('mxc://srv.test/abc123'), {
@@ -3426,4 +3428,61 @@ test('multiplier: queued mid-turn messages survive rebuilt live snapshots', () =
   const replay = createReplayMultiplier({ ...bundle, liveEntries: [{ tauMs: 0, response }] }, {});
   const [frame] = replay.advance(1).rooms[ROOM_ID].ephemeralEvents;
   assert.deepEqual(frame.content.snapshot.pending_mid_turn, queued);
+  const copies = createReplayMultiplier(
+    { ...bundle, liveEntries: [{ tauMs: 900, response }] },
+    { multiplyThreads: 2 }
+  );
+  const frames = copies.advance(copies.meta.durationMs).rooms[ROOM_ID].ephemeralEvents;
+  assert.deepEqual(
+    new Set(frames.map(({ content }) => content.snapshot.pending_mid_turn[0].event_id)),
+    new Set(['$queued', '$queued__r0_k1'])
+  );
+});
+
+test('multiplier: one copy is replayed in time order unless it keeps timestamps', () => {
+  const bundle = makeFixtureBundle();
+  const { events } = bundle.snapshot.initialSync.rooms.join[ROOM_ID].timeline;
+  const message = (event_id, ts) => ({ event_id, type: 'm.room.message', origin_server_ts: ts });
+  events.splice(0, events.length, message('$late', BASE_TS + 5), message('$early', BASE_TS + 1));
+  const order = (options) =>
+    createReplayMultiplier(bundle, options).initialState.rooms[ROOM_ID].timeline.map(
+      (ev) => ev.event_id
+    );
+  assert.deepEqual(order({}), ['$early', '$late']);
+  assert.deepEqual(order({ keepTimestamps: true }), ['$late', '$early']);
+});
+
+test('server: replies of one millisecond keep their captured order', async (t) => {
+  const bundle = makeFixtureBundle();
+  bundle.liveEntries = [];
+  const room = bundle.snapshot.rooms[ROOM_ID];
+  const root = room.threads[0];
+  const replies = ['$b', '$a', '$c'].map((event_id) => ({
+    event_id,
+    type: 'm.room.message',
+    sender: AGENT,
+    origin_server_ts: BASE_TS + 50,
+    content: { 'm.relates_to': { rel_type: 'm.thread', event_id: root.event_id } },
+  }));
+  bundle.snapshot.initialSync.rooms.join[ROOM_ID].timeline.events = [];
+  room.messagesTail = [];
+  room.threadRelations = { [root.event_id]: replies.toReversed() };
+  const srv = await startReplayServer({ bundle, keepTimestamps: true });
+  t.after(srv.close);
+  const api = apiOf(srv, ROOM_PATH);
+  const relations = `/relations/${encodeURIComponent(root.event_id)}/m.thread`;
+  const order = async (query) =>
+    (await api(`${relations}?${query}`)).chunk.map((ev) => ev.event_id);
+  assert.deepEqual(await order('dir=f'), ['$b', '$a', '$c']);
+  const { start } = await api(`/context/${encodeURIComponent('$a')}?limit=0`);
+  assert.deepEqual(await order(`dir=b&from=${encodeURIComponent(start)}`), ['$b']);
+});
+
+test('loadCaptureDir never quotes a damaged file', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'replay-damaged-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  for (const name of ['manifest.json', 'snapshot.json'])
+    fs.writeFileSync(path.join(dir, name), '{}');
+  fs.writeFileSync(path.join(dir, 'previews.json'), 'Orchid canopy');
+  assert.throws(() => loadCaptureDir(dir), { message: 'previews.json is not valid JSON' });
 });

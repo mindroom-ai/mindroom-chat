@@ -11,7 +11,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const EPHEMERAL_TYPES = ['m.typing', 'm.receipt', 'io.mindroom.live', 'io.mindroom.subagents'];
+// The same events as SYNC_EPHEMERAL_TYPES in clientSyncPolicy.ts.
+const EPHEMERAL_TYPES = [
+  'm.typing',
+  'm.receipt',
+  'io.mindroom.live',
+  'io.mindroom.subagents',
+  'io.mindroom.workflow',
+];
 const DEFAULT_MAX_BLOB_BYTES = 2 * 1024 * 1024;
 export const isRecord = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const trimSlash = (url) => url.replace(/\/+$/, '');
@@ -444,21 +451,29 @@ export function faviconUrl(page) {
 
 /** Load the snapshot, live deltas and optional previews from a capture directory. */
 export function loadCaptureDir(captureDir) {
-  const manifest = JSON.parse(fs.readFileSync(path.join(captureDir, 'manifest.json'), 'utf8'));
-  const snapshot = JSON.parse(fs.readFileSync(path.join(captureDir, 'snapshot.json'), 'utf8'));
-  const livePath = path.join(captureDir, 'live.jsonl');
-  const liveEntries = fs.existsSync(livePath)
-    ? fs
-        .readFileSync(livePath, 'utf8')
-        .split('\n')
-        .filter(Boolean)
-        .map((line) => JSON.parse(line))
-    : [];
-  const previewPath = path.join(captureDir, 'previews.json');
-  const previews = fs.existsSync(previewPath)
-    ? JSON.parse(fs.readFileSync(previewPath, 'utf8'))
-    : {};
-  return { manifest, snapshot, liveEntries, previews, blobsDir: path.join(captureDir, 'blobs') };
+  const read = (name, parse, missing) => {
+    const file = path.join(captureDir, name);
+    if (missing !== undefined && !fs.existsSync(file)) return missing;
+    const text = fs.readFileSync(file, 'utf8');
+    try {
+      return parse(text);
+    } catch {
+      // The parser's own message would quote the private file.
+      throw new Error(`${name} is not valid JSON`);
+    }
+  };
+  const lines = (text) =>
+    text
+      .split('\n')
+      .filter((line) => line.trim())
+      .map((line) => JSON.parse(line));
+  return {
+    manifest: read('manifest.json', JSON.parse),
+    snapshot: read('snapshot.json', JSON.parse),
+    liveEntries: read('live.jsonl', lines, []),
+    previews: read('previews.json', JSON.parse, {}),
+    blobsDir: path.join(captureDir, 'blobs'),
+  };
 }
 
 /** Return true if `targetPath` lies inside a git repository or worktree. */

@@ -21,8 +21,8 @@ const TICK_MS = 50;
 const ACTIVE_RUN_REFRESH_MS = 60_000;
 const REPLY_STALE_MS = 10_000;
 const RELATION_RECURSION_DEPTH = 3;
-const compareEvents = (a, b) =>
-  (a.origin_server_ts ?? 0) - (b.origin_server_ts ?? 0) || a.event_id.localeCompare(b.event_id);
+/** Events of the same millisecond keep the order in which they were captured. */
+const compareEvents = (a, b) => (a.origin_server_ts ?? 0) - (b.origin_server_ts ?? 0);
 
 const dec = (s) => {
   try {
@@ -1268,10 +1268,12 @@ export async function startReplayServer(options = {}) {
           if (from.startsWith('ctx:')) {
             const anchor = store.eventsById.get(from.slice(4));
             if (anchor) {
+              const at = ordered.findIndex((e) => e.event_id === anchor.event_id);
               const found = ordered.findIndex((e) =>
                 dir === 'b' ? compareEvents(e, anchor) < 0 : compareEvents(e, anchor) > 0
               );
-              offset = found >= 0 ? found : ordered.length;
+              if (at >= 0) offset = at + 1;
+              else offset = found >= 0 ? found : ordered.length;
             }
           } else if (from.startsWith('m') && store.timeline.length > 0) {
             const mIdx = Number.parseInt(from.slice(1), 10);

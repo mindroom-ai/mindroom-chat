@@ -70,7 +70,10 @@ const pathWords = new RegExp(`${wordEmoji.source}|[\\p{L}\\p{Nd}_-]+`, 'giu');
 const pathTokens = new RegExp(`(?:%[a-f\\d]{2})+|${pathWords.source}`, 'giu');
 const emojiChoices = [
   '☀☁☂☃☄☏☕☘☠☢☣☮☯♟♨⚓⚔⚕⚖⚗⚙⚛⚜⚡⚪⚫⛅⛄✈✉✊✋✌✍❤⭐',
-  '😀😃😄😁😆😅😂🙂🙃😉😊😋😎🤩😍🥳🦊🐱🐻🐼🐨🦁🐸🐵🦄🐙🦋🍀🌵🌻🌼🍅🍉🍎🍐🍒🍓🚀🛸💎',
+  Array.from({ length: 0x350 }, (_, i) => String.fromCodePoint(0x1f300 + i)).filter(
+    (c) =>
+      /^\p{Emoji_Presentation}$/u.test(c) && !/\p{Emoji_Modifier}/u.test(c) && !keepEmoji.has(c)
+  ),
   '👨👩🧑👦👧👶👴👵',
 ].map((s) => [...s]);
 const shortcodes =
@@ -109,13 +112,14 @@ const hyphenatedCodeWords = new RegExp(
 );
 const repoToken = /(?<![\w/.-])[\w.-]+\/[\w.-]+#\d+\b/u;
 const fileToken = /\bmindroom-paste-[\da-f]{6}\.txt\b/iu;
+const pasteFile = /^mindroom-paste-[\da-f]{6}\.txt$/i;
 const toolMarker = /🔧(?:[^\S\n]|&nbsp;)*`[\w.-]+`[^\S\n]*\[\d+\](?:[^\S\n]*⏳)?/u;
 const term = /(?<![\w:]):[a-z0-9_+-]{1,40}:(?![\w:])/iu;
-const markdownNumber = /^[ \t]*(?:>[ \t]*)*\d{1,9}(?=[.)][ \t])/mu;
+const markdownNumber = /^[ \t]*(?:>[ \t]*)*\d{1,3}(?=[.)][ \t])/mu;
 const escape =
   /\\(?:frac|dfrac|tfrac|sqrt|sum|prod|int|lim|log|sin|cos|tan|alpha|beta|gamma|delta|epsilon|theta|lambda|mu|pi|sigma|phi|omega|begin|end|mathbf|mathbb|mathrm|text|left|right|cdot|times|infty|leq|geq|neq|pm|to|rightarrow|otimes|overline|underline|vec|bar|hat|dot|qquad|quad)\b|\\(?:u[\da-f]{4}|x[\da-f]{2}|[bfnrt"\\/])/iu;
 const tokens = {
-  task: /^[ \t]*(?:>[ \t]*)*(?:[-+*]|\d{1,9}[.)])[ \t]+\[[ xX]\](?=[ \t])/mu,
+  task: /^[ \t]*(?:>[ \t]*)*(?:[-+*]|\d{1,3}[.)])[ \t]+\[[ xX]\](?=[ \t])/mu,
   marker: toolMarker,
   phrase: phrases,
   command,
@@ -176,8 +180,9 @@ const escapePart = (v) => Buffer.from(v).toString('hex').toUpperCase().replace(/
 function safeAttr(key, value) {
   if (key === 'style') return safeStyle(value);
   if (key === 'class') return value.trim().split(/\s+/).every(safeClass);
-  if (/^(?:start|value|rowspan|colspan|width|height|data-mindroom-paste-chars)$/.test(key))
-    return /^[+-]?\d+(?:\.\d+)?(?:%|px)?$/.test(value);
+  if (key === 'data-mindroom-paste-chars') return /^\d+$/.test(value);
+  if (/^(?:start|value|rowspan|colspan)$/.test(key)) return /^-?\d{1,3}$/.test(value);
+  if (key === 'width' || key === 'height') return /^\d{1,4}(?:\.\d+)?(?:%|px)?$/.test(value);
   if (key === 'data-mx-color' || key === 'data-mx-bg-color') return cssColor(value);
   if ((key === 'id' || key === 'href') && /^#?fn(?:ref)?\d+(?::\d+)?$/.test(value)) return true;
   return /^(?:dir:(?:ltr|rtl|auto)|align:(?:left|center|right|middle|top|bottom)|loading:(?:lazy|eager)|decoding:(?:async|sync|auto)|target:_(?:blank|self|top|parent)|rel:(?:noopener|noreferrer|nofollow)(?: (?:noopener|noreferrer|nofollow))*|scope:(?:row|col|rowgroup|colgroup)|data-mx-emoticon:(?:true|)|data-mindroom-paste-marker:true|aria-hidden:(?:true|false)|aria-current:(?:true|false|page|step|location)|role:(?:img|presentation|button|heading|region))$/.test(
@@ -690,8 +695,7 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report, hos
       return value;
     }
   }
-  const urlContext = { emoji: new Map() };
-  const pathWord = (v) => (wordEmoji.test(v) ? emoji(v, urlContext, false) : opaqueId(v));
+  const pathWord = (v) => (wordEmoji.test(v) ? emoji(v, false) : opaqueId(v));
   function pathPart(value) {
     // Preserve percent escapes and familiar file extensions, not their decoded content.
     const ext =
@@ -708,7 +712,7 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report, hos
     );
   }
   const pasteName = (v) =>
-    v.replace(fileToken, (name) => name.slice(0, 9) + opaqueId(name.slice(9, -4)) + name.slice(-4));
+    pasteFile.test(v) ? v.slice(0, 9) + opaqueId(v.slice(9, -4)) + v.slice(-4) : pathPart(v);
   function model(value, context) {
     const lower = value.toLowerCase();
     const [provider, name, extra] = lower.split(/[/:]/);
@@ -743,11 +747,12 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report, hos
         ? `browser${opaqueId(v.slice(7))}`
         : opaqueId(v);
   }
-  function emoji(v, context, preserveMarkers = true) {
+  const emojis = new Map();
+  function emoji(v, preserveMarkers = true) {
     if (preserveMarkers && (keepEmoji.has(v) || !/\p{Emoji_Presentation}|\uFE0F|\u20E3/u.test(v)))
       return v;
-    if (!context.emoji.has(v)) {
-      const usedEmoji = new Set(context.emoji.values());
+    if (!emojis.has(v)) {
+      const usedEmoji = new Set(emojis.values());
       let alias;
       for (let i = 0; i < 40; i++) {
         alias = v.replace(
@@ -771,14 +776,15 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report, hos
         );
         if (alias !== v && !usedEmoji.has(alias)) break;
       }
-      context.emoji.set(v, alias);
+      emojis.set(v, alias);
     }
-    return context.emoji.get(v);
+    return emojis.get(v);
   }
-  function plain(value, context, { code = false, args = false } = {}) {
+  function plain(value, context, { code = false, args = false, lineStart = false } = {}) {
     return value.replace(token, (match, ...args_) => {
       const [offset, input, groups] = args_.slice(-3);
-      if (groups.task || groups.phrase || groups.command || groups.number) return match;
+      if (groups.phrase || groups.command) return match;
+      if (lineStart && offset === 0 && (groups.task || groups.number)) return match;
       if (groups.escape) {
         const hex = /^\\([ux])([\da-f]+)$/i.exec(match);
         if (!hex) return match;
@@ -794,7 +800,7 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report, hos
           const val = JSON.parse(raw);
           if (/^\s*:/.test(match.slice(at + raw.length)) && /^(?:v|id|chars|file)$/.test(val))
             return raw;
-          return JSON.stringify(fileToken.test(val) ? pasteName(val) : opaqueId(val));
+          return JSON.stringify(pasteFile.test(val) ? pasteName(val) : opaqueId(val));
         });
       }
       if (groups.paste) return pasteName(match);
@@ -819,7 +825,7 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report, hos
         );
         return other ? `:${other}:` : match;
       }
-      if (groups.emoji) return emoji(match, context);
+      if (groups.emoji) return emoji(match);
       if (
         args &&
         argumentKeys.has(match) &&
@@ -961,7 +967,7 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report, hos
         untrusted = !line.includes('</');
         result.push(line);
       } else if (fence || untrusted) payload += line;
-      else if (toolMarker.test(line)) result.push(plain(line, context));
+      else if (toolMarker.test(line)) result.push(plain(line, context, { lineStart: true }));
       else {
         const trigger = /^([ \t]*Reactive trigger context:)([^\r\n]*)(\r?\n)?$/.exec(line);
         if (trigger)
@@ -1007,10 +1013,10 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report, hos
         if (inCode && language === 'json')
           return json(decoded, context) ?? plain(decoded, context, { code: true });
         if (markdown)
-          return decoded.replace(/(`+)([^`\r\n]+)\1|[^`]+|`/g, (v, delimiter, core) =>
+          return decoded.replace(/(`+)([^`\r\n]+)\1|[^`]+|`/g, (v, delimiter, core, at) =>
             delimiter
               ? delimiter + plain(core, context, { code: true }) + delimiter
-              : plain(v, context, options)
+              : plain(v, context, { ...options, lineStart: start + at === 0 })
           );
         if (decoded.trim().startsWith('Reactive trigger context:')) return text(decoded, context);
         return plain(decoded, context, { code: inCode });
@@ -1049,8 +1055,9 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report, hos
       const attrs = tag
         .slice(stem[0].length)
         .replace(
-          /(\s+)([^\s=<>/]+)(?:(\s*=\s*)("([^"]*)"|'([^']*)'|([^\s>]+)))?/g,
+          /(\s+)([^\s=<>/]+)(?:(\s*=\s*)("([^"]*)"|'([^']*)'|([^\s>]+)))?|[\p{L}\p{N}][^\s>]*/gu,
           (all, whitespace, attr, equal, raw, dq, sq, uq) => {
+            if (!attr) return plain(all, context);
             const key = attr.toLowerCase();
             if (!htmlAttributes.has(key)) {
               count('unrecognized_html_attributes');
@@ -1075,14 +1082,13 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report, hos
     result.push(run(value.slice(start)));
     return result.join('');
   }
-  const context = () => ({ words: new Map(), emoji: new Map() });
+  const context = () => ({ words: new Map() });
   return {
     alias: opaqueId,
     agent,
     blurhash,
     context,
     count,
-    emoji,
     html,
     id,
     model,

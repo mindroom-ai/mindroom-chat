@@ -9,88 +9,51 @@ import {
   extractMxcReferences,
   isInsideGitRepo,
   isRecord,
+  loadCaptureDir,
   parseMxcUri,
   previewKey,
 } from './capture.mjs';
 import { collectWords, createTextScrubber, set } from './anonymize-text.mjs';
 
-// Names in captures and in the content read by src/app/matrix/protocol. `isSchemaKey` also accepts
-// every namespaced Matrix and MindRoom name.
-const keys = set(`
-  manifest snapshot live previews anonymized initialSync threadRelations messagesTail members capturedAt capturedAtMs homeserver userId viewerDomain primaryRoomId primaryRoomName focusedRoomIds durationMs stats liveEntries blobs blobsSkipped blobsTooLarge blobIndex contentType bytes tauMs response
-  account_data rooms join invite knock leave ephemeral presence to_device device_lists device_one_time_keys_count device_unused_fallback_key_types changed left next_batch prev_batch next_token prev_token start end limited timeline state events chunk notification_count highlight_count unread_notifications unread_thread_notifications summary
-  event_id origin_server_ts room_id sender type state_key unsigned age transaction_id replaces_state redacted_because auth_events prev_events depth origin content prev_content prev_sender redacts membership displayname avatar_url is_direct alias alt_aliases topic room_version predecessor creator guest_access join_rule history_visibility allow users users_default events_default state_default ban kick redact notifications pinned via ts thread_id ignored_users tags canonical_alias
-  latest_event current_user_participated is_falling_back rel_type user_ids key msgtype format reason body formatted_body name filename info file url thumbnail_url thumbnail_file thumbnail_info h w duration mimetype size v iv hashes sha256 key_ops kty k alg ext waveform answers answer_ids max_selections question
-  action added after_tokens after_tool agent agent_user_id args_preview assigned_agent at attempt attempt_cost_usd before_tokens body_line branches cache_read_input_tokens cache_read_tokens cache_write_input_tokens cache_write_tokens cached canvas changes chars command_event_id compacted_run_count compaction completed config content_truncated context cost cost_unknown cost_usd count counts creator_agent decision delivery_id denied description detail diff diff_truncated disk display_name done duration_ms edges encoding ended_at ended_for env error error_code estimated_tokens event expires_at failed fallback fallback_from files graph group groups history_budget_tokens html id indeterminate inline input_tokens is_complete_content is_error items job job_id keep kept kind label large limit_tokens log memory messages mode model nodes omitted operation option_labels options order original_event_size outcome output_tokens output_tokens_per_second override parent path phase phases placeholder placeholder_body prepared_context preview preview_size principal priority projected_cost_usd provider question_text queued reasoning_tokens recommended_key removed replay_plan reply_id request_id request_tokens requester requester_id response_event_id result_preview retryable run run_id running runs_before runtime_device_id runtime_user_id segments seq session session_id sid skill source_event_id stage started_at status status_code subagents_usd summary_model text threads time_to_first_token title tokens tool_call_id tool_calls tool_name tools total total_count total_tokens trigger_id trigger_tokens truncated turns uncached_input_tokens until usage usd version waiting window_tokens workflows_usd
-  updated_at ttl_ms jobs service set_by set_at marked_unread tags_by_thread auto_approval auto_approve_options approvable approved_by approved_at grant_id grant_card_event_id granted_by revoked_at resolved_at resolved_by resolution_reason scheduled_for scheduled_scope_options scheduled_window_seconds scheduled_task_id approver_user_id arguments arguments_truncated argument_labels requested_at full_arguments_file full_arguments_url entity_name invoking_agent mcp_server_id mcp_tool_name scope document mxc_url mxcUrl source_room_id source_thread_id root_event_id parent_event_id task_id schedule_id user_id owner message status_text enabled timezone cron scheduled_at next_run_at taken_at locked_at slot prompt agent_name executor payload index delete insert delta docs splices markdown prose reasoning tool_events member_count encryption_algorithm format_version
-  ended_at_ms prompt_preview started_at_ms trigger_event_id generated_at message_count tool subagent initial_enrichment_complete
-  md activity ins del len set compactions doc job_ids source_type trigger triage scheduler_id workflow slot_id slot_room_id scheduled_for_ms execution_id queued_at queue_depth
-  signed_curve25519 curve25519 canvases schedule_type execute_at created_by created_at cron_schedule cron_timezone cron_description minute hour day month weekday new_thread silent is_conditional pre_approved_call history_limit legacy_id revision
-  meta root source caller caller_tool_call_id interrupted_by_restart pending_mid_turn task result reply
-  approval_id approval_scope approval_provenance approval_target explicit_confirmation background_run_id granted_at duration_seconds scheduled_scope full_arguments full_arguments_info auto_approve_seconds args
-  global underride room conditions pattern actions push_rules rule_id default profile_tag event_match contains_display_name room_member_count sender_notification_permission set_tweak value is
-  from from_name to to_name sent_at more role xyz.amorgan.blurhash failure_reason code background_job_id
-  og:title og:description og:site_name og:image og:image:alt og:image:height og:image:width og:image:type og:video og:video:type og:video:width og:video:height og:type og:url twitter:card matrix:image:size author handle media media_thumbnail media_type thumbnail quote width height bitrate layout thumbnail_width thumbnail_height platform avatar verified mime_type
-  passive_total waiting_on worker_wait_ms log_append messages_append question_id free_text max_cost_usd call_id transcript_event_id app_name offset_seconds remote_speaker peer_room_id peer_thread_id thread_root_id owner_user_id additional_creators new_service path_prefix placeholder_env pin_batches
+// The app can only react to names and values that its own source mentions, so these sets follow it.
+const appSource = fs
+  .globSync('**/*.{ts,tsx}', { cwd: fileURLToPath(new URL('../../../src/app', import.meta.url)) })
+  .filter((file) => !/\.test\.|(?:^|\/)(?:__fixtures__|fixtures|test)\//.test(file))
+  .map((file) => fs.readFileSync(new URL(`../../../src/app/${file}`, import.meta.url), 'utf8'))
+  .join('\n');
+const appNames = new Set(appSource.match(/\b[a-z][a-z\d_]*\b/g));
+const appValues = new Set(
+  [...appSource.matchAll(/'([a-z][a-z\d]*(?:[_.-][a-z\d]+)*)'/g)].map(([, value]) => value)
+);
+// Names and values that it does not mention: capture files, other Matrix words, and run statistics.
+const otherWords = set(`
+  anonymized initialSync threadRelations messagesTail capturedAt capturedAtMs userId viewerDomain
+  primaryRoomId primaryRoomName focusedRoomIds durationMs liveEntries blobsSkipped blobsTooLarge
+  blobIndex contentType tauMs to_device device_lists device_one_time_keys_count
+  device_unused_fallback_key_types prev_token unread_thread_notifications auth_events prev_events
+  answer_ids attempt_cost_usd cache_write_input_tokens creator_agent delivery_id estimated_tokens
+  fallback_from limit_tokens prepared_context principal reasoning_tokens replay_plan
+  request_tokens total_tokens trigger_tokens marked_unread tags_by_thread mxc_url mxcUrl
+  source_room_id source_thread_id root_event_id parent_event_id schedule_id timezone next_run_at
+  taken_at locked_at splices tool_events encryption_algorithm format_version
+  initial_enrichment_complete job_ids scheduler_id slot_id slot_room_id scheduled_for_ms
+  execution_id queued_at queue_depth underride event_match room_member_count
+  sender_notification_permission sound highlight final sleep xyz.amorgan.blurhash og:title
+  og:description og:site_name og:image og:image:alt og:image:height og:image:width og:image:type
+  og:video og:video:type og:video:width og:video:height og:type og:url twitter:card
+  matrix:image:size media_type thumbnail_width thumbnail_height can_join forbidden world_readable
+  knock_restricted oct A256CTR v1 v2 m.megolm.v1.aes-sha2 m.olm.v1.curve25519-aes-sha2
 `);
-const isSchemaKey = (key) =>
-  keys.has(key) ||
-  /^(?:m\.[a-z_.]+|(?:io|com)\.mindroom\.[a-z_.]+|org\.matrix\.msc\d+\.[a-z_.]+)$/.test(key);
-const enumValues = {
-  __proto__: null,
-  type: /^(?:m\.(?:room\.[a-z_]+|space(?:\.(?:child|parent))?|receipt|typing|presence|direct|tag|fully_read|ignored_user_list|push_rules|marked_unread|reaction|call\.[a-z_]+|sticker)|(?:io|com)\.mindroom\.[a-z_]+(?:\.[a-z_]+)?|org\.matrix\.msc\d+\.[a-z_.]+|tool_call_(?:started|ended|completed)|snapshot|delta|heartbeat|reset|text|image|video|audio|file)$/,
-  msgtype:
-    /^(?:m\.(?:text|notice|emote|image|video|audio|file|location|key\.verification\.request)|io\.mindroom\.tool_approval|org\.matrix\.msc\d+\.[a-z_.]+)$/,
-  format: /^org\.matrix\.custom\.html$/,
-  rel_type: /^(?:m\.(?:thread|replace|reference|annotation)|io\.mindroom\.[a-z_.]+)$/,
-  membership: /^(?:join|leave|invite|ban|knock)$/,
-  join_rule: /^(?:public|invite|restricted|knock|knock_restricted|private)$/,
-  history_visibility: /^(?:invited|joined|shared|world_readable)$/,
-  guest_access: /^(?:can_join|forbidden)$/,
-  mimetype:
-    /^(?:application|audio|font|image|text|video|model)\/[a-z0-9.+-]+(?:;\s*charset=[a-z0-9-]+)?$/i,
-  alg: /^(?:A256CTR|m\.megolm\.v1\.aes-sha2|m\.olm\.v1\.curve25519-aes-sha2)$/,
-  kty: /^oct$/,
-  v: /^v\d+$/,
-  key_ops: /^(?:encrypt|decrypt)$/,
-  status:
-    /^(?:ok|open|answered|saved|applied|streaming|suppressed|error|queued|pending|running|waiting|completed|complete|failed|cancelled|canceled|active|inactive|paused|stopped|started|finished|in_progress|success|succeeded|expired|recovered|approved|declined|denied|accepted|awaiting_approval|indeterminate|skipped|cached|resolved|request|provided|received|revoked|ignored|no_change)$/,
-  kind: /^(?:once|post|timed_grant|scheduled_approval|tool|foreach|session|subagent|runtime_error|sleep|value|turn|authentication_failed|stream_stalled|provider_unavailable|rate_limited|context_window|tokens_per_minute|safeguard_refusal|quota_exhausted|missing_api_key|tool_job|workflow|step|call|action|agent|group|serial|sequential|parallel|fanout|map|branch|loop|phase|python|code|function|async|sync|unknown|provider|api|rate_limit|timeout|cancelled|context_length|content_filter|message|event|trigger|scheduled|reactive|external|key|secret|text|image|video|audio|file|gif|photo|input|output|canvas|run|webhook|http|poll|event_match|event_property_is|event_property_contains|related_event_match|contains_display_name|room_member_count|sender_notification_permission)$/,
-  set_tweak: /^(?:highlight|sound)$/,
-  stage:
-    /^(?:initial|placeholder|final|reply|progress|update|complete|start|end|source|draft|stream|error|followup|response|ack)$/,
-  phase:
-    /^(?:before|pre_turn|mid_turn|manual|notice|after|preflight|running|completed|prompt|response|pre_run|post_run|tool|stream|prose|reasoning)$/,
-  decision: /^(?:skip|required|compact|defer|none|keep|run|maybe)$/,
-  outcome:
-    /^(?:skipped|no_report|suppressed|compacted|not_needed|failed|success|succeeded|none|completed|deferred|no_op)$/,
-  source_kind:
-    /^(?:scheduled|silent_scheduled|external_trigger|reactive_trigger|hook_dispatch|hook|trusted_internal|trusted_internal_replay|trusted_internal_relay|user|manual|trigger_health)$/,
-  mode: /^(?:room|mixed|configured|limited|idle|thread|compact|threads|classic|automatic|auto|none|full|tail|replay|selective|compact|summary|incremental|steer|queue|interrupt|replace|append|new|existing|live|silent)$/,
-  operation:
-    /^(?:set|show|clear|select|reset|query|get|list|remove|create|update|delete|run|revoke|inspect)$/,
-  priority: /^(?:low|normal|medium|high|urgent|critical|p[0-4])$/i,
-  action:
-    /^(?:add|show_canvas|continue|retry|compact|added|remove|removed|update|updated|modify|modified|delete|deleted|create|created|open|close|show|render|replace|respond|approve|deny|revoke_auto_approval|present|canvas)$/,
-  encoding: /^(?:matrix_event_content_json|utf-8|utf8|json|base64)$/,
-  'twitter:card': /^(?:summary|summary_large_image|app|player)$/,
-  'og:type':
-    /^(?:article|website|profile|video(?:\.(?:movie|episode|tv_show|other))?|music\.[a-z_]+|object)$/,
-  'io.mindroom.stream_status':
-    /^(?:streaming|completed|complete|final|failed|cancelled|running|error|interrupted|pending|done)$/,
-  approval_target: /^scheduled_call$/,
-  scheduled_scope: /^(?:exact|any)_arguments$/,
-  scheduled_scope_options: /^(?:exact|any)_arguments$/,
-  scope: /^(?:exact|any)_arguments$/,
-  role: /^(?:attachment|caption)$/,
-  state: /^(?:queued|steering)$/,
-  schedule_type: /^(?:once|cron)$/,
-  device_unused_fallback_key_types: /^(?:signed_curve25519|curve25519)$/,
-  platform: /^(?:x|bluesky)$/,
-  encryption_algorithm: /^(?:m\.megolm\.v1\.aes-sha2|m\.olm\.v1\.curve25519-aes-sha2)$/,
-  'io.mindroom.mid_turn': /^(?:steer|queue|interrupt|new|drop|ignore|wait|queued|steered)$/,
-};
-const mimeKeys = set('contentType og:image:type og:video:type mime_type');
+const namespaced =
+  /^(?:m\.[a-z_.]+|(?:io|com)\.mindroom\.[a-z_.]+|org\.matrix\.msc\d+\.[a-z_.]+|org\.matrix\.custom\.html)$/;
+const isSchemaKey = (key) => appNames.has(key) || otherWords.has(key) || namespaced.test(key);
+// Fields that people or models write. A value that happens to be one of the app's words is text here.
+const textKeys = set(
+  'body formatted_body html title name displayname display_name description topic label text md reasoning question question_text note message filename prompt task alt summary key author handle og:title og:description og:site_name og:image:alt'
+);
+const mimeType =
+  /^(?:application|audio|font|image|text|video|model)\/[a-z0-9.+-]+(?:;\s*charset=[a-z0-9-]+)?$/i;
+const mimeKeys = set('contentType mimetype mime_type media_type og:image:type og:video:type');
 const modelKey = /^(?:id|config|display_name|provider|model|summary_model|fallback_from|override)$/;
 const modelRecords = set(
   'model io.mindroom.ai_run io.mindroom.thread_model io.mindroom.model_selection io.mindroom.model_selection_result io.mindroom.workflow_run io.mindroom.compactions'
@@ -105,9 +68,7 @@ const numericKeys = set(
   'og:image:width og:image:height og:video:width og:video:height matrix:image:size'
 );
 const scheduleTypes = set('com.mindroom.scheduled.task com.mindroom.scheduled.slot');
-const dateFields = set(
-  'capturedAt execute_at scheduled_at created_at updated_at requested_at expires_at resolved_at granted_at approved_at revoked_at scheduled_for'
-);
+const dateKey = /(?:^capturedAt|_at|_for|^until)$/;
 const argumentFields = set('args arguments full_arguments');
 const argumentMaps = new Set([...argumentFields, 'argument_labels']);
 // Display order and contact captions in approvals/argumentFields.ts and approvalLabels.ts,
@@ -343,26 +304,6 @@ function pdfStandIn(source) {
   return { data, approximate: !sizes.length || sizes.some((v) => !v) };
 }
 
-function readInput(dir) {
-  const read = (name, fallback) => {
-    try {
-      return fs.readFileSync(path.join(dir, name), 'utf8');
-    } catch (error) {
-      if (fallback !== undefined && error.code === 'ENOENT') return fallback;
-      throw error;
-    }
-  };
-  const previews = read('previews.json', '');
-  return {
-    manifest: JSON.parse(read('manifest.json')),
-    snapshot: JSON.parse(read('snapshot.json')),
-    live: read('live.jsonl')
-      .split('\n')
-      .filter((line) => line.trim())
-      .map((line) => JSON.parse(line)),
-    ...(previews && { previews: JSON.parse(previews) }),
-  };
-}
 function encodeLike(bytes, like) {
   const base64 = bytes.toString(/[-_]/.test(like) ? 'base64url' : 'base64');
   if (like.endsWith('=')) return base64.padEnd(Math.ceil(base64.length / 4) * 4, '=');
@@ -412,12 +353,11 @@ export function anonymize({ in: input, out, seed, allowUnknown = false }) {
   fs.chmodSync(out, 0o700);
   const write = (name, text) =>
     fs.writeFileSync(path.join(out, name), text, { mode: 0o600, flag: 'wx' });
-  const { manifest, snapshot, live, previews } = readInput(input);
+  const { manifest, snapshot, liveEntries: live, previews } = loadCaptureDir(input);
   const report = {
     rules: {},
     widths: {},
     unknownKeys: [],
-    enumFallbacks: [],
     attributes: {},
     blobs: [],
     summary: { encrypted: 0, sidecars: 0, written: 0, missing: 0, generatedMissing: 0 },
@@ -461,12 +401,12 @@ export function anonymize({ in: input, out, seed, allowUnknown = false }) {
   const annotation = (key) => {
     if (stopReactions.has(key)) return key;
     if (!reactions.has(key)) {
+      const isEmoji = /\p{Extended_Pictographic}/u.test(key);
+      const available = (candidate) =>
+        !usedReactions.has(candidate) && (isEmoji || candidate !== key);
       let alias;
-      const available = (candidate) => candidate !== key && !usedReactions.has(candidate);
       for (let i = 0; i < 32; i++) {
         alias = scrub.text(key, scrub.context());
-        if (alias === key && /\p{Extended_Pictographic}/u.test(key))
-          alias = scrub.emoji(key, scrub.context(), false);
         if (available(alias)) break;
       }
       for (let i = usedReactions.size; !available(alias); i++)
@@ -478,8 +418,7 @@ export function anonymize({ in: input, out, seed, allowUnknown = false }) {
   };
   // The reaction that answers a question carries the key of the chosen option.
   const optionKey = (key) => (/^\d+$/.test(key) ? key : annotation(key));
-  const rootContexts = new Map(),
-    enumFallbacks = new Map();
+  const rootContexts = new Map();
   const message = (root) => {
     if (!root) return scrub.context();
     if (!rootContexts.has(root)) rootContexts.set(root, scrub.context());
@@ -781,7 +720,7 @@ export function anonymize({ in: input, out, seed, allowUnknown = false }) {
         fieldAliases.set('tool', scrub.tool(handle.tool));
         fieldAliases.set(
           'status',
-          enumValues.status.test(handle.status) ? handle.status : scrub.text(handle.status, ctx)
+          appValues.has(handle.status) ? handle.status : scrub.text(handle.status, ctx)
         );
       }
       if (typeof handle?.subagent_id === 'string')
@@ -792,25 +731,25 @@ export function anonymize({ in: input, out, seed, allowUnknown = false }) {
     if (/^(?:filename|body|file)$/.test(key) && /^mindroom-paste-[\da-f]{6}\.txt$/.test(value))
       return scrub.pasteName(value);
     const leaf = key.split('.').at(-1);
-    const enumRe =
-      enumValues[key] ?? enumValues[leaf] ?? (mimeKeys.has(key) ? enumValues.mimetype : undefined);
     const inModel = loc.some((part) => modelRecords.has(part));
     if (
-      enumRe?.test(value) ||
-      (parent === 'meta' && key === 'source' && /^(?:delegate|workflow)$/.test(value)) ||
+      (mimeKeys.has(key) && mimeType.test(value)) ||
+      (!textKeys.has(key) &&
+        !/^(?:options|option_labels)$/.test(parent) &&
+        !nameAgent.test(key) &&
+        (appValues.has(value) || otherWords.has(value) || namespaced.test(value))) ||
       (key === 'reason' &&
         loc.some((v) => v === 'compaction' || v === 'io.mindroom.compactions') &&
         /^[a-z][a-z_]{0,45}$/.test(value)) ||
       (key === 'code' && parent === 'error' && /^[a-z][a-z_]{0,45}$/.test(value)) ||
-      (parent === 'tags' && tagNames.has(value)) ||
-      (key === 'thread_id' && value === 'main')
+      (parent === 'tags' && tagNames.has(value))
     ) {
       scrub.count('enums');
       return value;
     }
     if (
       (numericKeys.has(key) && number.test(value)) ||
-      (dateFields.has(key) && isoDate.test(value)) ||
+      (dateKey.test(key) && isoDate.test(value)) ||
       (parent === 'cron_schedule' && cron.test(value)) ||
       (key === 'cron_timezone' && timeZones.has(value))
     ) {
@@ -819,15 +758,14 @@ export function anonymize({ in: input, out, seed, allowUnknown = false }) {
     }
     if ((key === 'model' || inModel) && modelKey.test(key) && (key !== 'id' || parent === 'model'))
       return scrub.model(value, ctx);
-    if (enumRe) {
-      const location = reportPath(loc);
-      enumFallbacks.set(location, (enumFallbacks.get(location) ?? 0) + 1);
-    }
     if (key === 'xyz.amorgan.blurhash') {
       scrub.count('blurhash');
       return scrub.blurhash(value);
     }
-    if (loc.includes('graph') && /^(?:from|to)(?:_name)?$/.test(key)) {
+    if (
+      (loc.includes('graph') || type === 'io.mindroom.workflow') &&
+      /^(?:from|to)(?:_name)?$/.test(key)
+    ) {
       if (value === 'script') return value;
       return key.endsWith('_name') ? scrub.text(value, ctx) : scrub.id(value);
     }
@@ -859,9 +797,9 @@ export function anonymize({ in: input, out, seed, allowUnknown = false }) {
     }
     if (
       /^(?:state_key|task_id|scheduled_task_id|slot|slot_id)$/.test(leaf) &&
-      /^(?:v1:|s1_)/.test(value)
+      /^(?:v1:|s1_[\w-]{16}_)[\w-]{16}$/.test(value)
     )
-      return value.replace(/(?<=^v1:|^s1_|^s1_[A-Za-z0-9_-]{16}_)[A-Za-z0-9_-]{16}/g, scrub.alias);
+      return value.replace(/(?<=^v1:|^s1_|^s1_[\w-]{16}_)[\w-]{16}/g, scrub.alias);
     if (key !== 'body' && urls.test(value) && !/\s/.test(value)) {
       scrub.count('urls');
       return scrub.url(value);
@@ -976,8 +914,9 @@ export function anonymize({ in: input, out, seed, allowUnknown = false }) {
       );
     if (!isRecord(v)) return v;
     const liveType =
-      !inArgs && (v.type === 'io.mindroom.live' || v.type === 'io.mindroom.subagents');
+      !inArgs && /^io\.mindroom\.(?:live|subagents|workflow)$/.test(v.type) && !eventShape(v);
     if (liveType) {
+      type = v.type;
       root =
         v.content?.reply ??
         v.content?.run ??
@@ -1062,7 +1001,7 @@ export function anonymize({ in: input, out, seed, allowUnknown = false }) {
   for (const [key, item] of prepared) if (item.ref.sidecar) makeBlob(key, item);
   const cloneSnapshot = walk(snapshot, ['snapshot'], message());
   const cloneLive = walk(live, ['live'], message());
-  const clonePreviews = previews ? walk(previews, ['previews'], message()) : undefined;
+  const clonePreviews = walk(previews, ['previews'], message());
   for (const [bare, canonical] of barePreviews) clonePreviews[bare] = clonePreviews[canonical];
   const cloneManifest = walk(
     { ...manifest, blobIndex: {}, anonymized: true },
@@ -1088,7 +1027,6 @@ export function anonymize({ in: input, out, seed, allowUnknown = false }) {
     };
   }
   report.summary.written = stands.size;
-  report.enumFallbacks = [...enumFallbacks].map(([path, count]) => ({ path, count }));
   if (!allowUnknown && report.unknownKeys.length)
     refuse(
       `Unknown schema keys: ${report.unknownKeys.length}; see private report.json (or use --allow-unknown)`
@@ -1100,7 +1038,7 @@ export function anonymize({ in: input, out, seed, allowUnknown = false }) {
   write('manifest.json', JSON.stringify(cloneManifest, null, 2) + '\n');
   write('snapshot.json', JSON.stringify(cloneSnapshot) + '\n');
   write('live.jsonl', cloneLive.map((row) => JSON.stringify(row) + '\n').join(''));
-  if (clonePreviews) write('previews.json', JSON.stringify(clonePreviews) + '\n');
+  write('previews.json', JSON.stringify(clonePreviews) + '\n');
   return report;
 }
 
@@ -1122,16 +1060,13 @@ function parseArgs(argv) {
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
-    const { rules, widths, unknownKeys, enumFallbacks, summary } = anonymize(
-      parseArgs(process.argv.slice(2))
-    );
+    const { rules, widths, unknownKeys, summary } = anonymize(parseArgs(process.argv.slice(2)));
     console.log(
       JSON.stringify({
         rules,
         widths,
         summary,
         unknownKeys: unknownKeys.length,
-        enumFallbacks: enumFallbacks.reduce((sum, item) => sum + item.count, 0),
       })
     );
   } catch (error) {

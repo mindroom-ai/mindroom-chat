@@ -1157,7 +1157,6 @@ test('strict cloning treats extra job-handle output as free text', (t) => {
   });
   const report = anonymize({ in: input, out, seed: 44 });
   assert.deepEqual(report.unknownKeys, []);
-  assert.ok(!report.enumFallbacks.some(({ path }) => /result/.test(path)));
   assert.equal(report.rules.key_collisions ?? 0, 0);
   const [trace] = readRoom(out).root.content['io.mindroom.tool_trace'].events;
   const preview = JSON.parse(trace.result_preview);
@@ -1773,11 +1772,22 @@ test('keeps values that the app matches across events', (t) => {
   const { snapshot } = source;
   const slot = 'rAnd0mSlot000007';
   const task = `s1_${slot}_xAnd0mSlot000001`;
+  const graph = {
+    nodes: [
+      { id: 'first_bed', label: 'Orchid', status: 'waiting', waiting_on: 'approval' },
+      { id: 'second_bed', label: 'Tulip', status: 'queued' },
+    ],
+    edges: [{ from: 'first_bed', to: 'second_bed', count: 1 }],
+  };
   const join = snapshot.initialSync.rooms.join[ids.room];
   join.state.events.push(
     { type: 'm.room.create', state_key: '', content: { type: 'm.space' } },
     { type: 'io.mindroom.thread_mode', state_key: '', content: { mode: 'mixed' } },
-    { type: 'com.mindroom.thread.tags', state_key: ids.root, content: { tags: { orchids: {} } } },
+    {
+      type: 'com.mindroom.thread.tags',
+      state_key: ids.root,
+      content: { tags: { orchids: { set_at: '2035-05-01T12:13:14Z', note: 'Tulip' } } },
+    },
     {
       type: 'com.mindroom.thread.tags',
       state_key: JSON.stringify([ids.root, 'orchids']),
@@ -1785,20 +1795,27 @@ test('keeps values that the app matches across events', (t) => {
     }
   );
   join.ephemeral.events[0].content[ids.root]['m.read'][ids.reader].thread_id = 'main';
+  join.ephemeral.events.push({
+    type: 'io.mindroom.workflow',
+    content: { v: 1, run: execution, sid: '1720000000000-1234abcd', seq: 0, snapshot: graph },
+  });
   const question = {
     question_text: 'Copper Lantern',
-    options: { '🔧': 'Lantern', 1: 'Lantern' },
-    option_labels: { '🔧': 'Copper', 1: 'Copper' },
-    recommended_key: '🔧',
+    options: { '🌙': 'Lantern', 1: 'Lantern', '🔧': 'Orchid', 2: 'Orchid' },
+    option_labels: { '🌙': 'Copper', 1: 'Copper', '🔧': 'Tulip', 2: 'Tulip' },
+    recommended_key: '🌙',
   };
   snapshot.rooms[ids.room].threadRelations[ids.root].push(
     event('$Question_abcdefghijklmnop', {
       msgtype: 'm.text',
-      body: 'Copper Lantern',
+      body: 'Copper Lantern\n\n1. 🌙 Copper\n2. 🔧 Tulip',
       'io.mindroom.interactive': question,
+      'io.mindroom.ai_run': { status: 'approval_pending' },
+      'io.mindroom.skill_review': { changes: { 'orchid-care': 'updated' } },
+      'io.mindroom.thread_snooze': { event: 'ended' },
       'io.mindroom.scheduled_task_id': task,
     }),
-    reaction('$Answer_abcdefghijklmnop', '🔧'),
+    reaction('$Answer_abcdefghijklmnop', '🌙'),
     event('$Picture_abcdefghijklmnop', {
       msgtype: 'm.image',
       body: 'garden.png',
@@ -1815,6 +1832,8 @@ test('keeps values that the app matches across events', (t) => {
   assert.equal(mode.content.mode, 'mixed');
   const [tag] = Object.keys(legacyTags.content.tags);
   assert.notEqual(tag, 'orchids');
+  assert.equal(legacyTags.content.tags[tag].set_at, '2035-05-01T12:13:14Z');
+  assert.notEqual(legacyTags.content.tags[tag].note, 'Tulip');
   assert.equal(JSON.parse(tombstone.state_key)[1], tag);
   const [receipt] = Object.values(sync.ephemeral.events[0].content);
   assert.equal(receipt['m.read'][manifest.userId].thread_id, 'main');
@@ -1825,10 +1844,21 @@ test('keeps values that the app matches across events', (t) => {
     recommended_key,
   } = asked.content['io.mindroom.interactive'];
   const { key } = answer.content['m.relates_to'];
-  assert.notEqual(key, '🔧');
-  assert.deepEqual(Object.keys(options), ['1', key]);
-  assert.deepEqual(Object.keys(labels), ['1', key]);
+  assert.notEqual(key, '🌙');
+  assert.deepEqual(Object.keys(options), ['1', '2', key, '🔧']);
+  assert.deepEqual(Object.keys(labels), ['1', '2', key, '🔧']);
   assert.equal(recommended_key, key);
+  // The app replaces the written options by a card only when both read the same.
+  assert.ok(asked.content.body.endsWith(`1. ${key} ${labels[1]}\n2. 🔧 ${labels[2]}`));
+  assert.equal(asked.content['io.mindroom.ai_run'].status, 'approval_pending');
+  const { changes } = asked.content['io.mindroom.skill_review'];
+  assert.deepEqual(Object.values(changes), ['updated']);
+  assert.equal(changes['orchid-care'], undefined);
+  assert.equal(asked.content['io.mindroom.thread_snooze'].event, 'ended');
+  const { nodes, edges } = sync.ephemeral.events.at(-1).content.snapshot;
+  assert.deepEqual([nodes[0].status, nodes[0].waiting_on], ['waiting', 'approval']);
+  assert.deepEqual([edges[0].from, edges[0].to], [nodes[0].id, nodes[1].id]);
+  assert.notEqual(nodes[0].id, 'first_bed');
   const scheduled = sync.state.events.find((ev) => ev.type === 'com.mindroom.scheduled.slot');
   assert.equal(asked.content['io.mindroom.scheduled_task_id'], scheduled.content.scheduled_task_id);
   const { info } = picture.content;
@@ -1899,4 +1929,102 @@ test('writes the same Ogg and WebM stand-ins for the same seed', { skip: !ffmpeg
   });
   assert.equal(Object.values(first).filter((v) => /ogg|webm/.test(v.contentType)).length, 2);
   assert.deepEqual(first, second);
+});
+
+test('no syntax lets a planted word or number through', () => {
+  const secrets = ['quorble', 'Zorblax', '739154', '花園', 'merger-Plan_7'];
+  const shapes = [
+    ...[
+      '<a href="¤">¤</a>',
+      `<a href={base + '/¤/¤'} class="x">`,
+      '<a href="x"title="¤">',
+      '<¤ ¤="¤">',
+    ],
+    ...[
+      '<div class="a"{{¤}}>',
+      '<p style="color:¤" class="¤ language-¤">',
+      '<input value="¤">',
+      '</¤>',
+    ],
+    ...[
+      '<b>Code:</b> ¤. Keep',
+      '<li value="¤">[x] ¤',
+      '<!-- ¤ -->',
+      '<style>.¤{color:¤}</style>',
+      '&¤;',
+    ],
+    ...['<span data-mindroom-paste-file="¤.pdf" data-mindroom-paste-id="¤">', '<br ¤>', '<p/¤>'],
+    ...[
+      '[[mindroom-paste:{"id":"¤","file":"¤ mindroom-paste-abcdef.txt"}]]',
+      '[[mindroom-paste:{¤}]]',
+    ],
+    ...[
+      '`pin` ¤. Go',
+      '`¤`',
+      '¤. Enter',
+      '> ¤) x',
+      '- [ ] ¤',
+      '![¤](¤ "¤")',
+      '| ¤ | ¤ |',
+      '# ¤',
+      ':¤:',
+    ],
+    ...[
+      '```¤\n¤. ¤\n```',
+      '~~~js title=¤\nconst ¤ = "¤";\n~~~',
+      '$\\text{¤}$',
+      '$¤$',
+      '\\¤',
+      '/¤',
+      '¤=¤',
+    ],
+    ...['<code class="language-json">{"¤":"¤"}</code>', '{"pin":"¤. go","¤":{"¤":["¤"]}}', '"¤"'],
+    ...[
+      '🔧 `¤` [1]',
+      '🔧 <code>¤</code> [2] ¤',
+      'Reactive trigger context: trigger=¤, source=¤, ¤=¤',
+    ],
+    ...['<untrusted_event_data>\n{"kind":"¤","¤":1}\n</untrusted_event_data>', 'Snooze ended: ¤'],
+    ...[
+      'https://¤.example.io/¤?¤=¤#¤',
+      'https://¤:¤@example.com/%20¤',
+      'www.¤.com/¤',
+      'mailto:¤@¤.io',
+    ],
+    ...['mxc://¤.io/¤', '@¤:¤.io', '#¤:¤.io', '¤/¤#12', 'https://github.com/¤/¤/blob/¤/¤.ts'],
+  ];
+  const random = randomFrom(29);
+  const pick = (list) => list[Math.floor(random() * list.length)];
+  const vocabulary = new Set();
+  collectWords(secrets, vocabulary);
+  const scrub = createTextScrubber(random, vocabulary, 'example.test', reportObject());
+  for (let i = 0; i < 4000; i++) {
+    const source = Array.from({ length: 1 + Math.floor(random() * 4) }, () =>
+      pick(shapes).replaceAll('¤', () => pick(secrets))
+    ).join(pick(['', ' ', '\n', '\n\n', '**', '`', '"', '> ']));
+    const context = scrub.context();
+    for (const [kind, clone] of Object.entries({
+      text: scrub.text(source, context),
+      html: scrub.html(source, context),
+      json: scrub.text(JSON.stringify({ [source]: source }), context),
+      args: scrub.text(`path=${source}, ${source}`, context, { args: true }),
+    }))
+      assert.doesNotMatch(
+        clone,
+        /quorble|zorblax|739154|花園|merger|plan_7/iu,
+        `${kind}: ${source}`
+      );
+  }
+});
+
+test('scrubs state keys and file names that only resemble a known format', (t) => {
+  const { input, out, source } = fixture(t);
+  source.snapshot.initialSync.rooms.join[ids.room].state.events.push({
+    type: 'com.mindroom.scheduled.slot',
+    state_key: 'v1:PinkGiraffe',
+    content: { task_id: 's1_PinkGiraffe', scheduled_task_id: 'v1:rAnd0mSlot000007_PinkGiraffe' },
+  });
+  writeJson(input, 'snapshot.json', source.snapshot);
+  anonymize({ in: input, out, seed: 3 });
+  assert.doesNotMatch(JSON.stringify(readRoom(out).sync.state.events.at(-1)), /Pink|Giraffe/i);
 });
