@@ -244,30 +244,191 @@ const expectInstant = (widths: number[], from: number, to: number) => {
 
 const widthOf = async (panel: Locator) => Math.round((await panel.boundingBox())?.width ?? 0);
 
-/**
- * Where the conversation's timeline stands: the first row below the reader's top edge (under the
- * sticky header, as the timeline anchors it), how far that row's top is from the timeline's, and
- * how far the timeline is from its bottom.
- */
-const timelineAnchor = (page: Page) =>
-  page.evaluate(() => {
-    const row = document.querySelector<HTMLElement>('[data-message-item]');
-    let scroller = row?.parentElement ?? null;
-    while (scroller && !['auto', 'scroll'].includes(getComputedStyle(scroller).overflowY)) {
-      scroller = scroller.parentElement;
-    }
-    if (!scroller) throw new Error('Timeline scroller not found.');
-    const viewport = scroller.getBoundingClientRect();
-    const readerTop =
-      viewport.top + (Number.parseFloat(getComputedStyle(scroller).scrollPaddingTop) || 0) + 8;
-    const rows = Array.from(scroller.querySelectorAll<HTMLElement>('[data-message-item]'));
-    const anchor = rows.find((candidate) => candidate.getBoundingClientRect().bottom > readerTop);
-    return {
-      text: (anchor?.textContent ?? '').slice(0, 12),
-      top: Math.round((anchor?.getBoundingClientRect().top ?? 0) - viewport.top),
-      fromBottom: Math.round(scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop),
+const ANCHOR_TOLERANCE = 3;
+type RowBox = { top: number; height: number };
+type TimelineFrame = {
+  time: number;
+  width: number;
+  scrollTop: number;
+  scrollHeight: number;
+  gap: number;
+  readingLine: number;
+  viewportHeight: number;
+  rows: (RowBox | null)[];
+};
+type TimelineProbeWindow = Window & { afterTimelineResize?: () => void };
+
+const watchTimelineResize = (page: Page) =>
+  page.addInitScript(() => {
+    const win: TimelineProbeWindow = window;
+    const Native = window.ResizeObserver;
+    window.ResizeObserver = class extends Native {
+      constructor(callback: ResizeObserverCallback) {
+        super((entries, observer) => {
+          callback(entries, observer);
+          queueMicrotask(() => win.afterTimelineResize?.());
+        });
+      }
     };
   });
+
+const sampleTimeline = async (
+  scroller: Locator,
+  label: string,
+  latestKey: string | null,
+  action: () => Promise<void>,
+  originalKey?: string
+) => {
+  const trackedKeys = { latest: latestKey, original: originalKey };
+  const probe = await scroller.evaluateHandle((area, { latest, original }) => {
+    const readViewport = () => {
+      const view = area.getBoundingClientRect();
+      const readingLine = Number.parseFloat(getComputedStyle(area).scrollPaddingTop) || 0;
+      return { view, readingLine };
+    };
+    const initial = readViewport();
+    const candidates = Array.from(area.querySelectorAll('[data-message-item][data-message-id]'));
+    const first = candidates.findIndex(
+      (row) => row.getBoundingClientRect().bottom > initial.view.top + initial.readingLine
+    );
+    const keys = latest
+      ? [latest]
+      : candidates.slice(first, first + 2).map((row) => row.getAttribute('data-message-id')!);
+    if (!latest && (first < 0 || keys.length !== 2)) throw new Error('No two reading rows');
+    if (original && !keys.includes(original)) keys.push(original);
+    const selectors = keys.map((key) => `[data-message-id="${CSS.escape(key)}"]`);
+    const start = performance.now();
+    const read = (): TimelineFrame => {
+      const { view, readingLine } = readViewport();
+      return {
+        time: performance.now() - start,
+        width: view.width,
+        scrollTop: area.scrollTop,
+        scrollHeight: area.scrollHeight,
+        gap: area.scrollHeight - area.clientHeight - area.scrollTop,
+        readingLine,
+        viewportHeight: view.height,
+        rows: selectors.map((selector) => {
+          const row = area.querySelector(selector);
+          const box = row?.getBoundingClientRect();
+          return box && box.height > 0 ? { top: box.top - view.top, height: box.height } : null;
+        }),
+      };
+    };
+    const before = read();
+    const frames: { raf: TimelineFrame; paint: TimelineFrame }[] = [];
+    const win: TimelineProbeWindow = window;
+    // rAF can see the new width before ResizeObserver has corrected the scroll position.
+    // Keep both reads so pre-paint correction is not mistaken for visible lag.
+    win.afterTimelineResize = () => {
+      const frame = frames.at(-1);
+      if (frame) frame.paint = read();
+    };
+    const observer = new ResizeObserver(() => {});
+    observer.observe(area);
+    let frame = requestAnimationFrame(function sampleFrame() {
+      const raf = read();
+      frames.push({ raf, paint: raf });
+      frame = requestAnimationFrame(sampleFrame);
+    });
+    return async () => {
+      await new Promise<void>((done) => {
+        requestAnimationFrame(() =>
+          requestAnimationFrame(() => requestAnimationFrame(() => done()))
+        );
+      });
+      const settled = read();
+      await new Promise((done) => window.setTimeout(done, 1_000));
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+      win.afterTimelineResize = undefined;
+      return { keys, before, frames, settled, after: read() };
+    };
+  }, trackedKeys);
+  let evidence;
+  try {
+    await action();
+  } finally {
+    evidence = await probe.evaluate((finish) => finish());
+    await probe.dispose();
+    await test.info().attach(`${label}.json`, {
+      body: JSON.stringify(evidence),
+      contentType: 'application/json',
+    });
+  }
+  return evidence;
+};
+
+const timelinePosition = (frame: TimelineFrame, index: number, latest: boolean) => {
+  const row = frame.rows[index];
+  if (!row) return NaN;
+  // The newest bubble must stay above the composer, even if the list holds extra space.
+  return latest ? frame.viewportHeight - row.top - row.height : row.top;
+};
+
+const expectTimelineMotion = (
+  { keys, before, frames, settled, after }: Awaited<ReturnType<typeof sampleTimeline>>,
+  label: string,
+  phase: 'close' | 'open'
+) => {
+  const latest = keys.length === 1;
+  const missing = [before, ...frames.map(({ paint }) => paint), settled, after].filter(({ rows }) =>
+    rows.slice(0, latest ? 1 : 2).some((row) => row === null)
+  );
+  expect.soft(missing.length, `${label}: keyed rows are measured throughout`).toBe(0);
+  const direction = phase === 'close' ? 1 : -1;
+  expect
+    .soft((settled.width - before.width) * direction, `${label}: timeline resized`)
+    .toBeGreaterThan(100);
+  const intermediate = frames
+    .map(({ paint }) => paint.width)
+    .filter(
+      (width) => (width - before.width) * direction > 1 && (settled.width - width) * direction > 1
+    );
+  expect
+    .soft(new Set(intermediate.map(Math.round)).size, `${label}: intermediate widths`)
+    .toBeGreaterThanOrEqual(2);
+
+  // The top of a clipped row can move as it unwraps while the next readable row stays put.
+  // Choose from pre-motion geometry, never from which key moved least.
+  const clipped = !latest && (before.rows[0]?.top ?? NaN) < before.readingLine - 2;
+  if (clipped) {
+    const upperHalf = (before.viewportHeight + before.readingLine) / 2;
+    expect
+      .soft(before.rows[1]?.top ?? NaN, `${label}: next row starts in the readable upper half`)
+      .toBeLessThan(upperHalf);
+  }
+  const anchor = clipped ? 1 : 0;
+  const position = (frame: TimelineFrame) => timelinePosition(frame, anchor, latest);
+  const drift = (frame: TimelineFrame) => Math.abs(position(frame) - position(before));
+  const peak = Math.max(...frames.map(({ paint }) => drift(paint)));
+  const atSettle = position(settled);
+  const lateDrift = Math.max(
+    0,
+    ...frames
+      .filter(({ paint }) => paint.time >= settled.time)
+      .map(({ paint }) => Math.abs(position(paint) - atSettle))
+  );
+  const contract = `${label}: ${latest ? 'latest row bottom' : clipped ? 'next readable row' : 'first row'}`;
+  expect.soft(peak, `${contract}: peak painted-frame drift (px)`).toBeLessThan(ANCHOR_TOLERANCE);
+  expect.soft(drift(settled), `${contract}: settled drift (px)`).toBeLessThan(ANCHOR_TOLERANCE);
+  expect.soft(drift(after), `${contract}: drift after 1 s (px)`).toBeLessThan(ANCHOR_TOLERANCE);
+  expect
+    .soft(
+      Math.max(lateDrift, Math.abs(position(after) - atSettle)),
+      `${contract}: no late jump (px)`
+    )
+    .toBeLessThan(1);
+  if (latest) {
+    expect
+      .soft(
+        Math.max(...[before, settled, after].map(({ gap }) => Math.abs(gap))),
+        `${label}: settled latest gap (px)`
+      )
+      .toBeLessThan(ANCHOR_TOLERANCE);
+  } else expect.soft(before.gap, `${label}: away from latest`).toBeGreaterThan(300);
+  return { key: keys[anchor]!, offset: position(before) };
+};
 
 const openRoom = async (page: Page, messages = 0) => {
   const homeserver = getHomeserver();
@@ -277,14 +438,19 @@ const openRoom = async (page: Page, messages = 0) => {
     name: `Panel motion ${Date.now()}`,
     topic: 'A room whose panels move',
   });
+  const messageKeys: string[] = [];
   for (let index = 0; index < messages; index += 1) {
-    await sendRoomMessage(homeserver, session.accessToken, roomId, {
-      msgtype: 'm.text',
-      // Long and short messages, so a wider conversation wraps them into fewer lines.
-      body: `Message ${index + 1}: ${'a panel that moves keeps the reader in place '.repeat(
-        1 + (index % 4) * 3
-      )}`,
-    });
+    // Leave enough history below Message 23 to position it above the viewport without clamping.
+    const tail = messages === 30 && index >= 23 ? 12 : 0;
+    messageKeys.push(
+      await sendRoomMessage(homeserver, session.accessToken, roomId, {
+        msgtype: 'm.text',
+        // Long and short messages, so a wider conversation wraps them into fewer lines.
+        body: `Message ${index + 1}: ${'a panel that moves keeps the reader in place '.repeat(
+          1 + (index % 4) * 3 + tail
+        )}`,
+      })
+    );
   }
   await loginWithPassword(page, { homeserver, ...credentials });
   await seedRoomOverviewState({
@@ -299,7 +465,7 @@ const openRoom = async (page: Page, messages = 0) => {
   await expect(
     page.locator('[data-footer-of="room"] [data-editable-name="RoomInput"]')
   ).toBeVisible();
-  return { roomId, userId: session.userId };
+  return messageKeys;
 };
 
 test('the page navigation and the members panel open and close in one motion @webkit', async ({
@@ -449,84 +615,143 @@ test('a drag below the smallest width holds while charging and glides out or set
   await expect(showMembers).toHaveCount(0);
 });
 
-test('the conversation keeps its place while a panel moves @webkit', async ({
-  page,
-  browserName,
-}) => {
-  test.setTimeout(240_000);
-  await openRoom(page, 60);
-  const members = page.locator(MEMBERS);
-  const showMembers = page.getByRole('button', { name: 'Show Members', exact: true });
-  const hideMembers = page.getByRole('button', { name: 'Hide Members', exact: true });
-  if (await showMembers.isVisible()) await showMembers.click();
-  await expect.poll(() => widthOf(members)).toBe(266);
-  await expect(page.locator('[data-message-item]').last()).toBeVisible();
+for (const count of [30, 60]) {
+  test(`the conversation keeps its place while a panel moves (${count} messages) @webkit`, async ({
+    page,
+    browserName,
+  }) => {
+    test.setTimeout(240_000);
+    const resizeLoops: string[] = [];
+    page.on('pageerror', ({ message }) => {
+      if (/ResizeObserver loop/.test(message)) resizeLoops.push(message);
+    });
+    await watchTimelineResize(page);
+    const keys = await openRoom(page, count);
+    const latestKey = keys.at(-1)!;
+    const scroller = page.getByTestId('room-virtual-inner').locator('xpath=../..');
+    const members = page.locator(MEMBERS);
+    const showMembers = page.getByRole('button', { name: 'Show Members', exact: true });
+    const hideMembers = page.getByRole('button', { name: 'Hide Members', exact: true });
+    if (await showMembers.isVisible()) await showMembers.click();
+    await expect.poll(() => widthOf(members)).toBe(266);
+    await expect(scroller.locator(`[data-message-id="${latestKey}"]`)).toBeVisible();
+    const gap = () =>
+      scroller.evaluate((area) => area.scrollHeight - area.clientHeight - area.scrollTop);
+    await expect.poll(gap).toBeLessThan(ANCHOR_TOLERANCE);
 
-  // At the bottom, the timeline stays at the bottom through a close and an open. The motion's
-  // frames (the panel and the conversation's reflow on each) block the page for no long task; the
-  // click's own task, which mounts or unmounts the panel's content as before panels moved, is
-  // reported. The page navigation, whose list mounts again when it opens, too.
-  await expect.poll(async () => (await timelineAnchor(page)).fromBottom).toBeLessThan(3);
-  const toggles: Awaited<ReturnType<typeof traceToggle>>[] = [];
-  const toggle = async (selector: string, button: Locator) => {
-    if (browserName === 'chromium') toggles.push(await traceToggle(page, () => button.click()));
-    else await sample(page, selector, () => button.click(), 600);
-  };
-  await toggle(MEMBERS, hideMembers);
-  expect((await timelineAnchor(page)).fromBottom).toBeLessThan(3);
-  await toggle(MEMBERS, showMembers);
-  expect((await timelineAnchor(page)).fromBottom).toBeLessThan(3);
-  const collapse = page.getByRole('button', { name: 'Collapse navigation panel' });
-  const expand = page.getByRole('button', { name: 'Expand navigation panel' });
-  await toggle(NAV, collapse);
-  await toggle(NAV, expand);
-  expect((await timelineAnchor(page)).fromBottom).toBeLessThan(3);
-  if (browserName === 'chromium') {
-    const listed = (key: 'click' | 'motion') =>
-      toggles.map(({ [key]: { wall, cpu } }) => `${wall} ms (${cpu} ms CPU)`).join(', ');
-    test
-      .info()
-      .annotations.push(
-        { type: 'click task of each toggle', description: listed('click') },
-        { type: 'longest motion task of each toggle', description: listed('motion') }
-      );
-    const production = await page.evaluate(
-      () => !document.querySelector('script[src*="/@vite/client"]')
+    const traceTasks: Awaited<ReturnType<typeof traceToggle>>[] = [];
+    const trace = async (button: Locator) => {
+      if (count === 60 && browserName === 'chromium') {
+        traceTasks.push(await traceToggle(page, () => button.click()));
+      } else await button.click();
+    };
+    const check = async (position: 'latest' | 'history') => {
+      let original: ReturnType<typeof expectTimelineMotion> | undefined;
+      for (const phase of ['close', 'open'] as const) {
+        const label = `${count} messages ${position} ${phase}`;
+        const evidence = await sampleTimeline(
+          scroller,
+          label,
+          position === 'latest' ? latestKey : null,
+          async () => {
+            const button = phase === 'close' ? hideMembers : showMembers;
+            if (position === 'latest') await trace(button);
+            else await button.click();
+            if (phase === 'close') await expect(members).toHaveCount(0);
+            else {
+              await expect.poll(() => widthOf(members)).toBe(266);
+              await expect(members).not.toHaveAttribute('data-panel-motion', 'enter');
+            }
+          },
+          original?.key
+        );
+        const anchor = expectTimelineMotion(evidence, label, phase);
+        if (original) {
+          // Each motion can pass on its own while two small shifts add up.
+          const index = evidence.keys.indexOf(original.key);
+          const { offset } = original;
+          for (const [when, frame] of [
+            ['settled', evidence.settled],
+            ['after 1 s', evidence.after],
+          ] as const) {
+            const reopened = timelinePosition(frame, index, position === 'latest');
+            expect
+              .soft(Math.abs(reopened - offset), `${label}: round-trip drift ${when} (px)`)
+              .toBeLessThan(ANCHOR_TOLERANCE);
+          }
+        } else original = anchor;
+        if (count === 30 && position === 'history') {
+          expect(evidence.keys).toEqual(keys.slice(22, 24));
+          expect(evidence.before.rows[0]!.top).toBeLessThan(evidence.before.readingLine - 2);
+          const change = evidence.settled.rows[0]!.height - evidence.before.rows[0]!.height;
+          expect(phase === 'close' ? -change : change).toBeGreaterThan(ANCHOR_TOLERANCE);
+        }
+      }
+    };
+    await check('latest');
+
+    if (count === 60) {
+      const nav = page.locator(NAV);
+      await trace(page.getByRole('button', { name: 'Collapse navigation panel' }));
+      await expect(nav).toHaveCount(0);
+      await trace(page.getByRole('button', { name: 'Expand navigation panel' }));
+      await expect.poll(() => widthOf(nav)).toBe(256);
+      await expect(nav).not.toHaveAttribute('data-panel-motion', 'enter');
+      await expect.poll(gap).toBeLessThan(ANCHOR_TOLERANCE);
+      if (browserName === 'chromium') {
+        const listed = (key: 'click' | 'motion') =>
+          traceTasks.map(({ [key]: { wall, cpu } }) => `${wall} ms (${cpu} ms CPU)`).join(', ');
+        test
+          .info()
+          .annotations.push(
+            { type: 'click task of each toggle', description: listed('click') },
+            { type: 'longest motion task of each toggle', description: listed('motion') }
+          );
+        const production = await page.evaluate(
+          () => !document.querySelector('script[src*="/@vite/client"]')
+        );
+        if (production) {
+          const long = traceTasks.filter(({ motion }) => motion.cpu >= 50);
+          expect.soft(long, `motion tasks: ${listed('motion')}`).toEqual([]);
+        }
+      }
+    }
+
+    // Release the opening pin before positioning history. In the 30-message repro, Message 23
+    // starts 31 px above the viewport; keep the existing midpoint setup for 60 messages.
+    await scroller.dispatchEvent('pointerdown');
+    await scroller.dispatchEvent('pointerup');
+    if (count === 30) {
+      const first = `[data-message-id="${keys[22]!}"]`;
+      await scroller.evaluate((area) => {
+        area.scrollTop -= 800;
+      });
+      await expect
+        .poll(() =>
+          scroller.evaluate((area, selector) => {
+            const row = area.querySelector(selector);
+            if (!row) return Number.POSITIVE_INFINITY;
+            const delta = row.getBoundingClientRect().top - area.getBoundingClientRect().top + 31;
+            if (Math.abs(delta) > 1) area.scrollTop += delta;
+            return Math.abs(delta);
+          }, first)
+        )
+        .toBeLessThanOrEqual(1);
+    } else {
+      await scroller.evaluate((area) => {
+        area.scrollTop = (area.scrollHeight - area.clientHeight) / 2;
+      });
+    }
+    await expect.poll(gap).toBeGreaterThan(300);
+    await page.evaluate(
+      () =>
+        new Promise<void>((done) => {
+          requestAnimationFrame(() =>
+            requestAnimationFrame(() => requestAnimationFrame(() => done()))
+          );
+        })
     );
-    if (production) {
-      const long = toggles.filter(({ motion }) => motion.cpu >= 50);
-      expect(long, `motion tasks: ${listed('motion')}`).toEqual([]);
-    }
-  }
-
-  // Scrolled up, the message in the middle stays in view, and nothing moves once the panel has.
-  await page.evaluate(() => {
-    const row = document.querySelector<HTMLElement>('[data-message-item]');
-    let scroller = row?.parentElement ?? null;
-    while (scroller && !['auto', 'scroll'].includes(getComputedStyle(scroller).overflowY)) {
-      scroller = scroller.parentElement;
-    }
-    scroller?.scrollTo({ top: (scroller.scrollHeight - scroller.clientHeight) / 2 });
+    await check('history');
+    expect(resizeLoops, 'no ResizeObserver loop while changing panel width').toEqual([]);
   });
-  await expect.poll(async () => (await timelineAnchor(page)).fromBottom).toBeGreaterThan(300);
-  const before = await timelineAnchor(page);
-  const place = async () => {
-    const { text, top } = await timelineAnchor(page);
-    return { text, top };
-  };
-  await sample(page, MEMBERS, () => hideMembers.click(), 400);
-  await expect(members).toHaveCount(0);
-  const settled = await place();
-  expect(settled.text).toBe(before.text);
-  expect(Math.abs(settled.top - before.top), `${before.top} then ${settled.top}`).toBeLessThan(3);
-  // The timeline settles with the panel: a second later it has not remeasured into a jump.
-  await page.waitForTimeout(1_000);
-  expect(await place()).toEqual(settled);
-  await sample(page, MEMBERS, () => showMembers.click(), 400);
-  await expect.poll(() => widthOf(members)).toBe(266);
-  const reopened = await place();
-  expect(reopened.text).toBe(before.text);
-  expect(Math.abs(reopened.top - before.top), `${before.top} then ${reopened.top}`).toBeLessThan(3);
-  await page.waitForTimeout(1_000);
-  expect(await place()).toEqual(reopened);
-});
+}
