@@ -23,6 +23,7 @@ import {
 import { useLatestRef } from '../lib/hooks/useLatestRef';
 import { scrollToBottom } from '../lib/dom';
 import { stopIOSFlick } from '../lib/iosFlickStop';
+import { keepIOSScrollWrites } from '../lib/iosScrollWrites';
 import { clearVirtualizerHoldOffset } from './virtualizerPort';
 import { readScrollPadding } from '../ui/styles/threadHeaderInset';
 import { READER_INTENT_EVENTS } from './scrollQuiescence';
@@ -56,8 +57,10 @@ export const useTimelineScrollElement = (
         publishedScrollRef.current = attached;
         setScrollElement(attached);
       };
-      if (element) publishAttached();
-      else queueMicrotask(publishAttached);
+      if (element) {
+        keepIOSScrollWrites(element);
+        publishAttached();
+      } else queueMicrotask(publishAttached);
     },
     [scrollRef]
   );
