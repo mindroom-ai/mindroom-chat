@@ -124,7 +124,7 @@ All and Space restore up to 5,000 distinct roots across their eligible rooms, sa
 
 ### Unfinished conversation work when navigating
 
-Full-thread Previous and Next do not take over a focused composer with a draft, but stepping from Back parks the draft for return.
+Full-thread Previous and Next do not take over a focused composer containing text, but stepping from Back parks the draft for return.
 An open message edit, including a media edit, holds stepping until cancelled or saved, and attachment preparation can hold it too.
 Unlike the recoverable draft, a free-text workflow answer stays local to its mounted editor and holds stepping while the question is open and the answer is nonblank, even during submission.
 Stepping is unavailable while a distinct kept thread is active.
