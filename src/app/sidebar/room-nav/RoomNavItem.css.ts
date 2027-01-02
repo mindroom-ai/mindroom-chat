@@ -6,8 +6,8 @@ import { ListNavigation, menuFill, quietNavInk, roomFill, roomNotch } from '../L
 export const roomNotchInset = createVar();
 export const roomRowSpacingVar = createVar();
 export const roomRowSpacing = fallbackVar(roomRowSpacingVar, config.space.S200);
-/** Rooms nested under a room keep the tighter row spacing between icon, name and marks. */
-export const roomContentGapVar = createVar();
+/** Extra space after a room icon, so names line up with the space's on touch's tighter rows. */
+export const roomGlyphMarginVar = createVar();
 export const roomGlyphSize = toRem(20);
 const disclosureWidth = createVar();
 
@@ -52,6 +52,10 @@ export const RoomGlyph = style({
       blockSize: roomGlyphSize,
       borderRadius: toRem(6),
       flexShrink: 0,
+      marginInlineEnd: fallbackVar(
+        roomGlyphMarginVar,
+        `calc(${config.space.S200} - ${roomRowSpacing})`
+      ),
     },
   },
 });
@@ -87,10 +91,7 @@ globalStyle(`${RoomRow} [data-restoring-room-options-focus]`, {
 });
 export const RoomContent = style({
   selectors: {
-    [`${ListNavigation} &&`]: {
-      paddingInline: roomRowSpacing,
-      gap: fallbackVar(roomContentGapVar, config.space.S200),
-    },
+    [`${ListNavigation} &&`]: { paddingInline: roomRowSpacing, gap: roomRowSpacing },
     // The toggle supplies the end space. Leave the rest of the link to the name and its marks.
     [`${RoomRow}:has(> ${RoomDisclosure}) &&`]: { paddingInlineEnd: 0 },
     [`${RoomRow}:has(> ${RoomDisclosure}):has(> [data-shown=true]) &&`]: {
