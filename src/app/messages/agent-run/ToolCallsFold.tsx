@@ -120,7 +120,7 @@ function Cog({ calls, open, onToggle, cogRef }: CogProps) {
  * An agent reply, with a small cog at its top while its thread or room hides tool calls: the cog
  * counts all of the reply's calls, and while one runs it turns and a comet laps its outline. It
  * shows each run of calls where it ran, as the line it has when tool calls show, and hides them
- * again. The reply's reasoning line shows the cog (withReasoning in Reasoning.tsx), so it keeps one
+ * again. The reply's reasoning line shows the cog (ReplyReasoning in Reasoning.tsx), so it keeps one
  * place while the reply streams.
  */
 export function ToolCallsFold({ children }: { children: ReactNode }) {
