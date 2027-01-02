@@ -200,7 +200,7 @@ test('resets a password through the email the server sends', async ({ page }) =>
   });
 
   const email = 'someone@example.org';
-  const loginPath = `/login/${encodeURIComponent(server)}/?addAccount=1`;
+  const loginPath = `/login/${encodeURIComponent(server)}?addAccount=1`;
   await page.goto(
     `/reset-password/${encodeURIComponent(server)}?addAccount=1&email=${encodeURIComponent(email)}`
   );
