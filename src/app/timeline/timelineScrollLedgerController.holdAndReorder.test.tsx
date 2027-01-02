@@ -437,6 +437,9 @@ describe('oldest-first room anchoring with real virtualizer', () => {
       scrollWrites.length = 0;
       // iOS moves the list without the page's setter.
       Reflect.set(Element.prototype, 'scrollTop', 1195, scrollElement);
+      // The list can render before the scroll event.
+      render();
+      expect(readVirtualizerHoldOffset(getVirtualizer())).toBe(100);
       scrollElement.dispatchEvent(new Event('scroll'));
       expect(readVirtualizerHoldOffset(getVirtualizer())).toBe(100);
       expect(getTileTop('$ev-12')! - scrollElement.scrollTop).toBe(5);

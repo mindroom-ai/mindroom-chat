@@ -113,14 +113,16 @@ export const clearVirtualizerHoldOffset = (virtualizer: {
   if (!internal) return;
   if (internal._externalScrollHold) internal._externalScrollHold = false;
   if (!internal._holdOffset) return;
+  // Read first: on iOS this can add to the hold.
+  const scrollTop = virtualizer.scrollElement?.scrollTop;
   internal._holdOffset = 0;
-  if (virtualizer.scrollElement) virtualizer.scrollOffset = virtualizer.scrollElement.scrollTop;
+  if (scrollTop !== undefined) virtualizer.scrollOffset = scrollTop;
   internal.notify?.(false);
 };
 
 /**
  * Holds `px` that the scroller lost: the rows stay where they were drawn, and the position is
- * written when scrolling ends. The scroll event that follows makes the virtualizer render it.
+ * written when scrolling ends. The next render or scroll event draws it.
  * Without a touch in progress iOS is still finishing an earlier flick, so wait for that as well.
  */
 export const holdVirtualizerOffset = (virtualizer: unknown, px: number): void => {
