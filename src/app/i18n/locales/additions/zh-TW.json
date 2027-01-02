@@ -834,6 +834,7 @@
         "usage": "權杖, 費用, 價格, 模型, 工具呼叫, 子代理, 背景工作",
         "plugins": "外掛程式, 插件, 擴充功能, 整合",
         "appUpdates": "更新, 版本, 升級, 重新啟動",
+        "voiceInputButtons": "聽寫、語音訊息、麥克風、訊息編輯區",
         "iosMicrophonePriority": "麥克風、話筒、AirPods、藍牙、Bluetooth、音訊、聽寫、語音輸入、語音訊息",
         "mediaCompression": "螢幕截圖, 螢幕錄影, 圖片, 影片, 壓縮, 上傳大小",
         "autoZipLargeFiles": "zip, 壓縮檔, 壓縮, json, csv, 日誌, 大型檔案, 上傳大小",
@@ -891,6 +892,14 @@
           "restricted": "受限制",
           "unknown": "未確認"
         }
+      },
+      "voiceInputButtons": {
+        "title": "語音輸入按鈕",
+        "description": "選擇訊息編輯區要顯示的語音按鈕。",
+        "both": "兩者都顯示",
+        "voice": "僅顯示語音訊息",
+        "dictation": "僅顯示聽寫",
+        "neither": "兩者都不顯示"
       },
       "iosMicrophonePriority": {
         "title": "優先使用內建麥克風",

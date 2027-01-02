@@ -834,6 +834,7 @@
         "usage": "トークン, コスト, 料金, モデル, ツール呼び出し, サブエージェント, バックグラウンドジョブ",
         "plugins": "プラグイン, 拡張機能, アドオン, 連携",
         "appUpdates": "アップデート, 更新, バージョン, アップグレード, 再起動",
+        "voiceInputButtons": "音声入力、音声メッセージ、マイク、入力欄",
         "iosMicrophonePriority": "マイク、マイクロフォン、AirPods、エアポッズ、Bluetooth、ブルートゥース、オーディオ、音声入力、音声、ボイスメッセージ",
         "mediaCompression": "スクリーンショット, 画面録画, 画像, 動画, 圧縮, アップロードサイズ",
         "autoZipLargeFiles": "zip, アーカイブ, 圧縮, json, csv, ログ, 大きなファイル, アップロードサイズ",
@@ -891,6 +892,14 @@
           "restricted": "制限あり",
           "unknown": "未確認"
         }
+      },
+      "voiceInputButtons": {
+        "title": "音声入力ボタン",
+        "description": "メッセージ入力欄に表示する音声ボタンを選びます。",
+        "both": "両方",
+        "voice": "音声メッセージのみ",
+        "dictation": "音声入力のみ",
+        "neither": "どちらも表示しない"
       },
       "iosMicrophonePriority": {
         "title": "内蔵マイクを優先",

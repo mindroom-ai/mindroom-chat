@@ -834,6 +834,7 @@
         "usage": "토큰, 비용, 가격, 모델, 도구 호출, 하위 에이전트, 백그라운드 작업",
         "plugins": "플러그인, 확장 기능, 애드온, 연동",
         "appUpdates": "업데이트, 버전, 업그레이드, 재시작, 다시 시작",
+        "voiceInputButtons": "받아쓰기, 음성 메시지, 마이크, 작성창",
         "iosMicrophonePriority": "마이크, 마이크로폰, AirPods, 에어팟, Bluetooth, 블루투스, 오디오, 받아쓰기, 음성 입력, 음성 메시지",
         "mediaCompression": "스크린샷, 화면 녹화, 이미지, 동영상, 압축, 업로드 크기",
         "autoZipLargeFiles": "zip, 아카이브, 압축, json, csv, 로그, 대용량 파일, 업로드 크기",
@@ -891,6 +892,14 @@
           "restricted": "제한됨",
           "unknown": "확인되지 않음"
         }
+      },
+      "voiceInputButtons": {
+        "title": "음성 입력 버튼",
+        "description": "메시지 작성창에 표시할 음성 버튼을 선택하세요.",
+        "both": "둘 다",
+        "voice": "음성 메시지만",
+        "dictation": "받아쓰기만",
+        "neither": "둘 다 표시 안 함"
       },
       "iosMicrophonePriority": {
         "title": "내장 마이크 우선 사용",

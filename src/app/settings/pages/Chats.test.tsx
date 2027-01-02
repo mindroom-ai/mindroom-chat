@@ -232,6 +232,7 @@ describe('Chats settings page', () => {
       .map((node) => node.props['data-focus-id']);
     expect(editorFocusIds).toEqual([
       'enterForNewline',
+      'voiceInputButtons',
       'voiceHoldShortcut',
       'markdown',
       'mediaCompression',
@@ -252,6 +253,28 @@ describe('Chats settings page', () => {
       ['balanced', 'Balanced'],
       ['small', 'Small'],
     ]);
+  });
+
+  it('shows all voice input choices and saves the selection to the signed-in account', () => {
+    const storageKey = pendingRoamingSettingsKey('@reader:example.org', 'DESKTOP');
+    store.set(pendingRoamingSettingsAtom, { storageKey, values: {} });
+    renderChats();
+
+    const tile = renderer.root.findByProps({ 'data-focus-id': 'voiceInputButtons' });
+    const picker = () => tile.findByProps({ 'data-choice-label': 'Voice input buttons' });
+    expect(picker().props['data-choice-value']).toBe('both');
+    expect(
+      picker()
+        .findAllByType('button')
+        .map((option) => option.children.join(''))
+    ).toEqual(['Both', 'Voice messages only', 'Dictation only', 'Neither']);
+
+    act(() => {
+      picker().findByProps({ 'data-choice-option': 'voice' }).props.onClick();
+    });
+    expect(picker().props['data-choice-value']).toBe('voice');
+    expect(loadPendingRoamingSettings(storageKey)).toEqual({ voiceInputButtons: 'voice' });
+    expect(getSettings().voiceInputButtons).toBe('both');
   });
 
   it('persists selected preset to device storage when signed out and to pending roaming edits when signed in', () => {

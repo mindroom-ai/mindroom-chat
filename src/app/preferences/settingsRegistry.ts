@@ -625,6 +625,15 @@ export const SETTINGS = [
     scope: 'account',
   },
   {
+    id: 'voiceInputButtons',
+    page: 'chats',
+    group: 'settings.general.editor.sectionTitle',
+    labelKey: 'featureUi.settings.voiceInputButtons.title',
+    descriptionKey: 'featureUi.settings.voiceInputButtons.description',
+    keywordsKey: `${KEYWORDS}.voiceInputButtons`,
+    scope: 'account',
+  },
+  {
     id: 'voiceHoldShortcut',
     page: 'chats',
     group: 'settings.general.editor.sectionTitle',

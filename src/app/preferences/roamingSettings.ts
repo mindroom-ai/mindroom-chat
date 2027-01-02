@@ -25,6 +25,7 @@
 import { atom } from 'jotai';
 import type { Settings } from './settings';
 import { isMidTurnMode } from './midTurnModes';
+import { isVoiceInputButtons } from './voiceInputButtons';
 import { isMediaCompressionPreset } from './mediaCompression';
 import { isRecord } from '../lib/isRecord';
 import {
@@ -61,6 +62,7 @@ export const ROAMING_SETTINGS = {
   dateFormat: 'dateFormatString',
   midTurnSend: 'midTurnSend',
   mediaCompression: 'mediaCompression',
+  voiceInputButtons: 'voiceInputButtons',
   autoZipLargeFiles: 'autoZipLargeFiles',
 } as const satisfies Record<string, keyof Settings>;
 
@@ -76,6 +78,7 @@ const isRoamingValue = (key: RoamingKey, value: unknown): boolean => {
   }
   if (key === 'midTurnSend') return isMidTurnMode(value);
   if (key === 'mediaCompression') return isMediaCompressionPreset(value);
+  if (key === 'voiceInputButtons') return isVoiceInputButtons(value);
   return typeof value === 'boolean';
 };
 

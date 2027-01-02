@@ -834,6 +834,7 @@
         "usage": "令牌, 费用, 价格, 模型, 工具调用, 子智能体, 后台任务",
         "plugins": "插件, 扩展, 附加组件, 集成",
         "appUpdates": "更新, 版本, 升级, 重启",
+        "voiceInputButtons": "听写、语音消息、麦克风、消息编辑区",
         "iosMicrophonePriority": "麦克风、话筒、AirPods、蓝牙、Bluetooth、音频、听写、语音输入、语音消息",
         "mediaCompression": "截图, 录屏, 图片, 视频, 压缩, 上传大小",
         "autoZipLargeFiles": "zip, 归档, 压缩, json, csv, 日志, 大文件, 上传大小",
@@ -891,6 +892,14 @@
           "restricted": "受限制",
           "unknown": "未确认"
         }
+      },
+      "voiceInputButtons": {
+        "title": "语音输入按钮",
+        "description": "选择消息编辑区要显示的语音按钮。",
+        "both": "两者都显示",
+        "voice": "仅显示语音消息",
+        "dictation": "仅显示听写",
+        "neither": "两者都不显示"
       },
       "iosMicrophonePriority": {
         "title": "优先使用内置麦克风",

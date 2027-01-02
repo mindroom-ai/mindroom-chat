@@ -850,6 +850,7 @@
         "usage": "Tokens, Kosten, Preis, Modell, Tool-Aufrufe, Sub-Agenten, Hintergrundaufgaben",
         "plugins": "Plugins, Erweiterungen, Add-ons, Integrationen",
         "appUpdates": "Update, Updates, Aktualisierung, Version, Upgrade, Neustart",
+        "voiceInputButtons": "diktieren, diktat, sprachnachricht, mikrofon, nachrichtenfeld",
         "iosMicrophonePriority": "Mikrofon, Mikro, AirPods, Bluetooth, Audio, Diktat, Sprache, Sprachnachricht",
         "mediaCompression": "Screenshots, Bildschirmaufnahmen, Bilder, Videos, Komprimierung, Upload-Größe",
         "autoZipLargeFiles": "zip, Archiv, komprimieren, json, csv, Log, große Dateien, Upload-Größe",
@@ -907,6 +908,14 @@
           "restricted": "Eingeschränkt",
           "unknown": "Nicht bestätigt"
         }
+      },
+      "voiceInputButtons": {
+        "title": "Spracheingabetasten",
+        "description": "Wähle, welche Tasten für die Spracheingabe im Nachrichtenfeld erscheinen.",
+        "both": "Beide",
+        "voice": "Nur Sprachnachrichten",
+        "dictation": "Nur Diktieren",
+        "neither": "Keine"
       },
       "iosMicrophonePriority": {
         "title": "Integriertes Mikro bevorzugen",

@@ -159,6 +159,17 @@ describe('getSettings', () => {
     storageValue = null;
   });
 
+  it('defaults voice input buttons to Both and falls back from an invalid stored value', async () => {
+    const { getSettings } = await import('./settings');
+    storageValue = null;
+    expect(getSettings().voiceInputButtons).toBe('both');
+    storageValue = JSON.stringify({ voiceInputButtons: 'dictation' });
+    expect(getSettings().voiceInputButtons).toBe('dictation');
+    storageValue = JSON.stringify({ voiceInputButtons: 'unknown' });
+    expect(getSettings().voiceInputButtons).toBe('both');
+    storageValue = null;
+  });
+
   it.each([
     [undefined, 'system'],
     ['system', 'system'],

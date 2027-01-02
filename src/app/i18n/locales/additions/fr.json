@@ -866,6 +866,7 @@
         "usage": "jetons, coût, prix, modèle, appels d’outils, sous-agents, tâches en arrière-plan",
         "plugins": "plugins, extensions, modules, intégrations",
         "appUpdates": "mise à jour, mises à jour, version, actualiser, redémarrer",
+        "voiceInputButtons": "dictée, message vocal, micro, éditeur",
         "iosMicrophonePriority": "microphone, micro, AirPods, Bluetooth, audio, dictée, voix, message vocal",
         "mediaCompression": "captures d’écran, enregistrements d’écran, images, vidéos, compression, taille d’envoi",
         "autoZipLargeFiles": "zip, archive, compresser, json, csv, journal, log, fichiers volumineux, taille d’envoi",
@@ -923,6 +924,14 @@
           "restricted": "Restreint",
           "unknown": "Non confirmé"
         }
+      },
+      "voiceInputButtons": {
+        "title": "Boutons de saisie vocale",
+        "description": "Choisissez les boutons de saisie vocale qui s’affichent dans l’éditeur de messages.",
+        "both": "Les deux",
+        "voice": "Messages vocaux seulement",
+        "dictation": "Dictée seulement",
+        "neither": "Aucun"
       },
       "iosMicrophonePriority": {
         "title": "Privilégier le micro intégré",

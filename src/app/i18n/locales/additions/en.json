@@ -844,6 +844,7 @@
         "usage": "tokens, cost, price, model, tool calls, sub-agents, background jobs",
         "plugins": "plugins, extensions, add-ons, integrations",
         "appUpdates": "update, updates, version, upgrade, restart",
+        "voiceInputButtons": "dictation, voice message, microphone, mic, composer",
         "iosMicrophonePriority": "microphone, mic, airpods, bluetooth, audio, dictation, voice",
         "mediaCompression": "screenshots, screen recordings, images, videos, compression, upload size",
         "autoZipLargeFiles": "zip, archive, compress, json, csv, log, large files, upload size",
@@ -901,6 +902,14 @@
           "restricted": "Restricted",
           "unknown": "Not confirmed"
         }
+      },
+      "voiceInputButtons": {
+        "title": "Voice input buttons",
+        "description": "Choose which voice buttons appear in the composer.",
+        "both": "Both",
+        "voice": "Voice messages only",
+        "dictation": "Dictation only",
+        "neither": "Neither"
       },
       "iosMicrophonePriority": {
         "title": "Prefer built-in mic",

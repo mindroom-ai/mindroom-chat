@@ -370,6 +370,7 @@ export function RoomInput({
   const store = useStore();
   const [isMarkdown] = useSetting(settingsAtom, 'isMarkdown');
   const [enterForNewline] = useSetting(settingsAtom, 'enterForNewline');
+  const [voiceButtons] = useSetting(settingsAtom, 'voiceInputButtons');
   const sendHotkey = enterForNewline || mobileOrTablet() ? 'mod+enter' : 'enter';
   const [midTurnSend] = useSetting(settingsAtom, 'midTurnSend');
   const userId = mx.getUserId() ?? '';
@@ -1700,11 +1701,15 @@ export function RoomInput({
     !attachments.isPreparing &&
     !hasVoice &&
     !dictationCanSend;
-  const showPhoneEmptyVoice =
-    phone && voiceEligible && dictation.available && !dictation.active && composerEmpty;
+  // This preference only changes launch controls, not capture ownership, recovery, or shortcuts.
+  const showVoice = voiceButtons !== 'dictation' && voiceButtons !== 'neither';
+  const showDictation =
+    dictation.available && voiceButtons !== 'voice' && voiceButtons !== 'neither';
+  const showPhoneVoice = phone && voiceEligible && showVoice;
+  const showPhoneEmptyVoice = showPhoneVoice && showDictation && !dictation.active && composerEmpty;
   const showMenuVoice = phone
-    ? voiceEligible && dictation.available && !showPhoneEmptyVoice
-    : voiceActive;
+    ? showPhoneVoice && showDictation && !showPhoneEmptyVoice
+    : showVoice && voiceActive;
   const questionShortcutUnavailable = !!ask || !!forkFrom || conversationHidden;
   // A visible command can have no sendable text. A file can be staged but not sendable yet.
   const hasDraftOrPendingSendForControls =
@@ -1718,7 +1723,11 @@ export function RoomInput({
     sessions.joinedSendPending ||
     ((swappableVoice || !questionShortcutUnavailable) && attachments.hasVisibleFiles());
   const showDesktopEmptyVoice =
-    swappableVoice && !hasDraftOrPendingSendForControls && !recorder && !dictation.capsule;
+    showVoice &&
+    swappableVoice &&
+    !hasDraftOrPendingSendForControls &&
+    !recorder &&
+    !dictation.capsule;
 
   const autocomplete =
     autocompleteQuery &&
@@ -1982,7 +1991,7 @@ export function RoomInput({
                 }
               />
               {phone ? (
-                !dictation.available && voiceEligible && voice.microphone
+                showPhoneVoice && !showDictation && voice.microphone
               ) : (
                 <>
                   <ComposerIconButton
@@ -2047,7 +2056,7 @@ export function RoomInput({
               />
             )}
             {!desktopTools && <AiEditSparkle ai={aiEdit} />}
-            {dictation.button}
+            {showDictation && dictation.button}
             <InlineTrailingAction
               key={showDesktopEmptyVoice ? 'record' : 'send'}
               onRetire={swappableVoice ? restoreFocusAfterTrailingSwap : undefined}
@@ -2058,7 +2067,7 @@ export function RoomInput({
                 <ComposerSendButton
                   label={sendLabel}
                   upArrow={conversationTools}
-                  alone={phone && !dictation.available}
+                  alone={phone && !showDictation}
                   agentReplying={agentReplying}
                   hasContent={() =>
                     buildTextContent(midTurnSend) !== undefined ||

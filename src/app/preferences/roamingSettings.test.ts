@@ -79,6 +79,16 @@ describe('readRoamingSettings', () => {
     expect(read(1)).toEqual({});
   });
 
+  it('ignores unknown voice input choices in account data', () => {
+    const read = (voiceInputButtons: unknown) =>
+      readRoamingSettings({ version: ROAMING_SETTINGS_VERSION, voiceInputButtons });
+    for (const choice of ['both', 'voice', 'dictation', 'neither']) {
+      expect(read(choice)).toEqual({ voiceInputButtons: choice });
+    }
+    expect(read('record')).toEqual({});
+    expect(read(true)).toEqual({});
+  });
+
   it('never reads a setting that stays on the device, whatever the content holds', () => {
     // 🔒 Account data is input the homeserver controls: it may not set the zoom, the theme, link
     // previews in encrypted rooms, error reports or the computer server of this device.
@@ -221,6 +231,7 @@ describe('roamingMigration', () => {
         if (value === undefined) return [key, true];
         if (key === 'midTurnSend') return [key, 'queue'];
         if (key === 'mediaCompression') return [key, 'small'];
+        if (key === 'voiceInputButtons') return [key, 'neither'];
         return [key, typeof value === 'boolean' ? !value : 'YYYY-MM-DD'];
       })
     );
@@ -229,6 +240,7 @@ describe('roamingMigration', () => {
     expect(patch.urlPreview).toBe(false);
     expect(patch.midTurnSend).toBe('queue');
     expect(patch.mediaCompression).toBe('small');
+    expect(patch.voiceInputButtons).toBe('neither');
     expect(patch.autoZipLargeFiles).toBe(true);
     ROAMING_KEYS.forEach((key) => expect(patch[key], key).not.toBe(DEFAULT_SETTINGS[key]));
     expect(roamingMigration({}, device(), DEFAULT_SETTINGS)).toEqual({});

@@ -15,6 +15,7 @@ import {
   isConversationAppearance,
   type ConversationAppearance,
 } from '../lib/conversationAppearance';
+import { isVoiceInputButtons, type VoiceInputButtons } from './voiceInputButtons';
 import { isMidTurnMode, type MidTurnMode } from './midTurnModes';
 import {
   DEFAULT_MEDIA_COMPRESSION,
@@ -131,6 +132,7 @@ export type Settings = Record<BooleanSettingKey, boolean> &
     midTurnSend: MidTurnMode;
     /** Quality preset for client-side compression of attached images and videos. */
     mediaCompression: MediaCompressionPreset;
+    voiceInputButtons: VoiceInputButtons;
     /** Which microphone to prefer for dictation and voice messages in the iOS app. */
     iosMicrophonePriority: IosMicrophonePriority;
     /**
@@ -168,6 +170,7 @@ export const DEFAULT_SETTINGS: Settings = {
   dateFormatString: 'D MMM YYYY',
   midTurnSend: 'steer',
   mediaCompression: DEFAULT_MEDIA_COMPRESSION,
+  voiceInputButtons: 'both',
   iosMicrophonePriority: DEFAULT_IOS_MICROPHONE_PRIORITY,
 };
 
@@ -225,6 +228,9 @@ const sanitizeSettings = (value: unknown): Settings => {
     mediaCompression: isMediaCompressionPreset(record.mediaCompression)
       ? record.mediaCompression
       : DEFAULT_SETTINGS.mediaCompression,
+    voiceInputButtons: isVoiceInputButtons(record.voiceInputButtons)
+      ? record.voiceInputButtons
+      : DEFAULT_SETTINGS.voiceInputButtons,
     iosMicrophonePriority: sanitizeIosMicrophonePriority(record.iosMicrophonePriority),
     hideThreadFilterBar:
       record.hideThreadFilterBar === undefined ? undefined : Boolean(record.hideThreadFilterBar),

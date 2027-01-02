@@ -13,6 +13,10 @@ import {
 } from '../../preferences/mediaCompression';
 import { settingsAtom } from '../../preferences/settings';
 import { useSetting } from '../../preferences/useSetting';
+import {
+  VOICE_INPUT_BUTTON_CHOICES,
+  type VoiceInputButtons,
+} from '../../preferences/voiceInputButtons';
 import { SettingTile } from '../../ui/SettingTile';
 import { ChoiceButton } from '../../ui/settings/ChoiceButton';
 import { SettingsPageFrame, type SettingsPageProps } from '../../ui/settings/SettingsPageFrame';
@@ -51,6 +55,38 @@ function MediaCompressionTile() {
             label: t(MEDIA_COMPRESSION_LABEL_KEYS[value]),
           }))}
           onChoose={setPreset}
+        />
+      }
+    />
+  );
+}
+
+const VOICE_INPUT_LABEL_KEYS = {
+  both: 'featureUi.settings.voiceInputButtons.both',
+  voice: 'featureUi.settings.voiceInputButtons.voice',
+  dictation: 'featureUi.settings.voiceInputButtons.dictation',
+  neither: 'featureUi.settings.voiceInputButtons.neither',
+} as const satisfies Record<VoiceInputButtons, ParseKeys>;
+
+function VoiceInputButtonsTile() {
+  const { t } = useTranslation();
+  const [buttons, setButtons] = useSetting(settingsAtom, 'voiceInputButtons');
+  const label = t('featureUi.settings.voiceInputButtons.title');
+
+  return (
+    <SettingTile
+      focusId="voiceInputButtons"
+      title={label}
+      description={t('featureUi.settings.voiceInputButtons.description')}
+      after={
+        <ChoiceButton
+          label={label}
+          value={buttons}
+          choices={VOICE_INPUT_BUTTON_CHOICES.map((value) => ({
+            value,
+            label: t(VOICE_INPUT_LABEL_KEYS[value]),
+          }))}
+          onChoose={setButtons}
         />
       }
     />
@@ -126,6 +162,7 @@ export function Chats({ requestClose }: SettingsPageProps) {
           title={t('settings.general.editor.enterForNewline')}
           description={t('settings.general.editor.enterForNewlineDescription', { sendKey })}
         />
+        <VoiceInputButtonsTile />
         <SettingSwitchTile
           focusId="voiceHoldShortcut"
           setting="voiceHoldShortcut"

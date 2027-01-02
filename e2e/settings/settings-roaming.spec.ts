@@ -186,6 +186,67 @@ test.beforeEach(async () => {
   );
 });
 
+test('voice input buttons roam to an open phone composer without hiding Send', async ({
+  browser,
+}) => {
+  test.setTimeout(180_000);
+  const account = await register('voice_buttons');
+  const name = 'Trail planning';
+  const roomId = await createRoom(HOMESERVER, account.accessToken, { name });
+  const laptop = await openDevice(browser, account);
+  const phone = await openDevice(browser, account, undefined, {
+    viewport: { width: 390, height: 844 },
+    isMobile: true,
+    hasTouch: true,
+  });
+  try {
+    await phone.page.locator('#phone-nav-drawer').getByText(name, { exact: true }).click();
+    const editor = phone.page.locator('[data-editable-name="RoomInput"]');
+    const record = phone.page.getByRole('button', { name: 'Record voice message', exact: true });
+    const send = phone.page.getByRole('button', { name: 'Send message', exact: true });
+    await expect(editor).toBeVisible();
+    await expect(record).toBeEnabled();
+
+    const dialog = await openSettingsPage(laptop.page, 'Chats');
+    const row = tile(dialog, 'voiceInputButtons');
+    await expect(row).toContainText('Your account (all devices)');
+    const trigger = row.getByRole('button', { name: 'Both', exact: true });
+    await trigger.press('Enter');
+    const choices = laptop.page.getByRole('menuitemradio');
+    await expect(choices).toHaveText(['Both', 'Voice messages only', 'Dictation only', 'Neither']);
+    await laptop.page.getByRole('menuitemradio', { name: 'Neither', exact: true }).click();
+    const changedTrigger = row.getByRole('button', { name: 'Neither', exact: true });
+    await expect(changedTrigger).toBeFocused();
+    await expect
+      .poll(() => accountContent(account), { timeout: 30_000 })
+      .toMatchObject({
+        voiceInputButtons: 'neither',
+      });
+    await expect(record).toHaveCount(0, { timeout: 30_000 });
+
+    const body = 'Bring the trail map on Saturday.';
+    await editor.fill(body);
+    await send.tap();
+    await expect
+      .poll(async () => {
+        const { chunk } = await matrixFetch<{ chunk: { content: { body?: string } }[] }>(
+          HOMESERVER,
+          `/rooms/${encodeURIComponent(roomId)}/messages?dir=b&limit=10`,
+          { accessToken: account.accessToken }
+        );
+        return chunk.map((event) => event.content.body);
+      })
+      .toContain(body);
+
+    await changedTrigger.click();
+    await laptop.page.getByRole('menuitemradio', { name: 'Both', exact: true }).click();
+    await expect(record).toBeEnabled({ timeout: 30_000 });
+  } finally {
+    await laptop.context.close();
+    await phone.context.close();
+  }
+});
+
 test('the clock and Markdown follow the account to the other devices; the theme stays', async ({
   browser,
 }) => {
