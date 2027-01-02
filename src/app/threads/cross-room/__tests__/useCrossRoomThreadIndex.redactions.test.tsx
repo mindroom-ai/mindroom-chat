@@ -2,6 +2,7 @@
 
 import { createStore, Provider } from 'jotai';
 import {
+  ClientEvent,
   createClient,
   MatrixEvent,
   Room,
@@ -18,6 +19,7 @@ import {
   buildPerTagStateKey,
   MINDROOM_THREAD_TAGS_EVENT,
 } from '../../../event-store/threads/threadTags';
+import { keepThreadReplyCounts } from '../../../matrix/client/threadReplyCounts';
 import { useMatrixClient } from '../../../matrix/hooks/useMatrixClient';
 import { installEventContentGuard } from '../../../matrix/protocol/untrustedContent';
 import { allRoomsAtom } from '../../../matrix/state/roomList';
@@ -46,6 +48,14 @@ const sdkMessage = (id: string, ts: number, extraContent = {}) =>
     content: { msgtype: 'm.text', body: id, ...extraContent },
   });
 
+const edit = (id: string, target: string, body: string, ts = 300) =>
+  sdkMessage(id, ts, {
+    body: `* ${body}`,
+    'm.new_content': { msgtype: 'm.text', body },
+    'm.relates_to': { rel_type: RelationType.Replace, event_id: target },
+  });
+const originalRoot = () => sdkMessage('$root', 100, { body: 'Check the seed tray' });
+
 const rawRedaction = (target: string): IEvent => ({
   event_id: `$delete-${target}`,
   room_id: roomId,
@@ -68,12 +78,19 @@ const flushScheduledWork = async () => {
   });
 };
 
-const startRedactionIndex = async () => {
+const startRedactionIndex = async (initialEvents: MatrixEvent[] = []) => {
   const mx = createClient({ baseUrl: 'https://example.org', userId });
   vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
   const room = new Room(roomId, mx, userId, { timelineSupport: true });
   room.updateMyMembership('join');
+  const mapEvent = mx.getEventMapper();
+  onTestFinished(keepThreadReplyCounts(mx));
+  // Both initial and saved sync insert a new room's events before storing the room.
+  const initial = initialEvents.map((event) => mapEvent(event.event));
+  await room.addLiveEvents(initial, { addToState: false });
   mx.store.storeRoom(room);
+  mx.emit(ClientEvent.Room, room);
+  initial.forEach((event) => mx.emit(ClientEvent.Event, event));
   mx.reEmitter.reEmit(room.currentState, [RoomStateEvent.Events]);
   vi.mocked(useMatrixClient).mockReturnValue(mx);
   const store = createStore();
@@ -89,7 +106,6 @@ const startRedactionIndex = async () => {
   await flushScheduledWork();
   const entry = (id: string) =>
     store.get(crossRoomThreadIndexAtom).entries.get(getCrossRoomThreadIndexKey(roomId, id));
-  const mapEvent = mx.getEventMapper();
   const add = async (...events: MatrixEvent[]) => {
     await act(async () =>
       room.addLiveEvents(
@@ -112,14 +128,7 @@ const startRedactionIndex = async () => {
     act(() => room.currentState.setStateEvents([event]));
     await flushScheduledWork();
   };
-  const edit = (id: string, target: string, body: string, ts = 300) =>
-    sdkMessage(id, ts, {
-      body: `* ${body}`,
-      'm.new_content': { msgtype: 'm.text', body },
-      'm.relates_to': { rel_type: RelationType.Replace, event_id: target },
-    });
-  const root = sdkMessage('$root', 100, { body: 'Check the seed tray' });
-  return { add, edit, entry, redaction, room, root, tag };
+  return { add, entry, redaction, room, root: originalRoot(), tag };
 };
 
 describe('useCrossRoomThreadIndex redactions', () => {
@@ -137,48 +146,62 @@ describe('useCrossRoomThreadIndex redactions', () => {
     expect(entry('$root')).toBeUndefined();
   });
 
-  it('drops an indexed standalone root when hydration learns its tombstone in place', async () => {
-    const { entry, room, root, tag } = await startRedactionIndex();
-    const held = room.addKnownEvent(room.client.getEventMapper()(root.event));
-    await tag();
-    expect(room.getThread('$root')).toBeNull();
-    expect(entry('$root')?.rootPreviewText).toBe('Check the seed tray');
+  it.each(['off-timeline', 'from initial sync'])(
+    'drops an indexed standalone root %s when hydration learns its tombstone in place',
+    async (source) => {
+      const { entry, room, root, tag } = await startRedactionIndex(
+        source === 'from initial sync' ? [originalRoot()] : []
+      );
+      const held =
+        room.findEventById('$root') ?? room.addKnownEvent(room.client.getEventMapper()(root.event));
+      await tag();
+      expect(room.getThread('$root')).toBeNull();
+      expect(entry('$root')?.rootPreviewText).toBe('Check the seed tray');
 
-    const onRedaction = vi.fn();
-    room.on(RoomEvent.Redaction, onRedaction);
-    const hydrate = createPreferLiveHydrator(room);
-    await act(async () => {
-      const tombstone = await hydrate({
-        ...root.event,
-        content: {},
-        unsigned: { redacted_because: rawRedaction('$root') },
+      const onRedaction = vi.fn();
+      room.on(RoomEvent.Redaction, onRedaction);
+      const hydrate = createPreferLiveHydrator(room);
+      await act(async () => {
+        const tombstone = await hydrate({
+          ...root.event,
+          content: {},
+          unsigned: { redacted_because: rawRedaction('$root') },
+        });
+        expect(tombstone).toBe(held);
       });
-      expect(tombstone).toBe(held);
-    });
-    await flushScheduledWork();
+      await flushScheduledWork();
 
-    expect(held.isRedacted()).toBe(true);
-    expect(onRedaction).not.toHaveBeenCalled();
-    expect(entry('$root')).toBeUndefined();
-  });
+      expect(held.isRedacted()).toBe(true);
+      expect(onRedaction).not.toHaveBeenCalled();
+      expect(entry('$root')).toBeUndefined();
+    }
+  );
 
-  it('shows the older edit and then the original as edits to a tagged root are deleted', async () => {
-    const { add, edit, entry, redaction, room, root, tag } = await startRedactionIndex();
-    await add(root);
-    await tag();
-    await add(edit('$first-edit', '$root', 'Check the seedlings'));
-    await add(edit('$edit', '$root', 'Check the greenhouse', 400));
-    expect(entry('$root')?.rootPreviewText).toBe('Check the greenhouse');
+  it.each(['live sync', 'initial sync'])(
+    'restores older and original text as edits from %s are deleted',
+    async (source) => {
+      const events = [
+        originalRoot(),
+        edit('$first-edit', '$root', 'Check the seedlings'),
+        edit('$edit', '$root', 'Check the greenhouse', 400),
+      ];
+      const { add, entry, redaction, room, tag } = await startRedactionIndex(
+        source === 'initial sync' ? events : []
+      );
+      if (source === 'live sync') await add(...events);
+      await tag();
+      expect(entry('$root')?.rootPreviewText).toBe('Check the greenhouse');
 
-    await add(redaction('$edit'));
-    expect(entry('$root')?.rootPreviewText).toBe('Check the seedlings');
-    await add(redaction('$first-edit'));
-    expect(room.findEventById('$root')?.getContent().body).toBe('Check the seed tray');
-    expect(entry('$root')?.rootPreviewText).toBe('Check the seed tray');
-  });
+      await add(redaction('$edit'));
+      expect.soft(entry('$root')?.rootPreviewText).toBe('Check the seedlings');
+      await add(redaction('$first-edit'));
+      expect(room.findEventById('$root')?.getContent().body).toBe('Check the seed tray');
+      expect(entry('$root')?.rootPreviewText).toBe('Check the seed tray');
+    }
+  );
 
   it('restores the original text of a tagged main-timeline reply to an unloaded message', async () => {
-    const { add, edit, entry, redaction, room, tag } = await startRedactionIndex();
+    const { add, entry, redaction, room, tag } = await startRedactionIndex();
     await add(
       sdkMessage('$root', 100, {
         body: 'Water the seed tray',
@@ -196,7 +219,7 @@ describe('useCrossRoomThreadIndex redactions', () => {
   });
 
   it('restores the original text after a bundled-only edit is deleted', async () => {
-    const { add, edit, entry, redaction, room, root, tag } = await startRedactionIndex();
+    const { add, entry, redaction, room, root, tag } = await startRedactionIndex();
     const bundled = edit('$edit', '$root', 'Check the greenhouse');
     root.setUnsigned({ 'm.relations': { [RelationType.Replace]: bundled.event } });
     await add(root);
@@ -210,7 +233,7 @@ describe('useCrossRoomThreadIndex redactions', () => {
   });
 
   it('keeps the replies when their root is deleted and drops text when a reply edit is deleted', async () => {
-    const { add, edit, entry, redaction, root } = await startRedactionIndex();
+    const { add, entry, redaction, root } = await startRedactionIndex();
     await add(
       root,
       sdkMessage('$reply', 200, {
