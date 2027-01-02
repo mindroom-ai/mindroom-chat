@@ -1,6 +1,6 @@
 import { FormEvent, useState } from 'react';
 import { Box, Spinner, Text } from 'folds';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { PasswordInput } from '../../../ui/PasswordInput';
 import { KitButton } from '../../../ui/kit/Button';
@@ -12,12 +12,11 @@ import { DESKTOP_ACCOUNT_LOGIN_PARAM } from '../../../lib/desktopBridge';
 import { isAddAccountSearch, withAddAccountSearchIf } from '../../../navigation/addAccount';
 import { FieldError } from '../FiledError';
 import {
-  CustomLoginResponse,
   LoginError,
   LoginFailure,
   login,
   resolveMatrixIdHomeserver,
-  useLoginComplete,
+  loginAndStore,
 } from './loginUtil';
 import { isServerChoiceAllowed } from '../authRouteUtils';
 import { useClientConfig } from '../../../config/useClientConfig';
@@ -49,10 +48,10 @@ type PasswordLoginFormProps = {
 /** Username (or email) and password login at the chosen homeserver. */
 export function PasswordLoginForm({ baseUrl, server, ssoProviderNames }: PasswordLoginFormProps) {
   const { t } = useTranslation();
-  const [result, setResult] = useState<CustomLoginResponse>();
+  const [storeFailed, setStoreFailed] = useState(false);
+  const navigate = useNavigate();
   const [error, setError] = useState<LoginError>();
   const [busy, setBusy] = useState(false);
-  const storeFailed = useLoginComplete(result);
   const clientConfig = useClientConfig();
   const [searchParams] = useSearchParams();
   const resetLink = withAddAccountSearchIf(
@@ -72,20 +71,22 @@ export function PasswordLoginForm({ baseUrl, server, ssoProviderNames }: Passwor
     setBusy(true);
     setError(undefined);
     try {
-      // A full Matrix ID may name another homeserver than the one picked above.
-      const loginBaseUrl = await resolveMatrixIdHomeserver(user, baseUrl, (name) =>
-        isServerChoiceAllowed(clientConfig, name)
-      );
-      setResult(
-        await login(loginBaseUrl, {
-          type: 'm.login.password',
-          identifier:
-            user.includes('@') && !user.startsWith('@')
-              ? { type: 'm.id.thirdparty', medium: 'email', address: user }
-              : { type: 'm.id.user', user },
-          password,
-          initial_device_display_name: getDeviceDisplayName(),
-        })
+      setStoreFailed(
+        await loginAndStore(async () => {
+          // A full Matrix ID may name another homeserver than the one picked above.
+          const loginBaseUrl = await resolveMatrixIdHomeserver(user, baseUrl, (name) =>
+            isServerChoiceAllowed(clientConfig, name)
+          );
+          return login(loginBaseUrl, {
+            type: 'm.login.password',
+            identifier:
+              user.includes('@') && !user.startsWith('@')
+                ? { type: 'm.id.thirdparty', medium: 'email', address: user }
+                : { type: 'm.id.user', user },
+            password,
+            initial_device_display_name: getDeviceDisplayName(),
+          });
+        }, navigate)
       );
     } catch (loginError) {
       setError(loginError instanceof LoginFailure ? loginError.code : LoginError.Unknown);

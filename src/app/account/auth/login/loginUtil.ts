@@ -9,7 +9,9 @@ import {
   createMatrixFetchFn,
 } from '../../../matrix/client/matrixClientFactory';
 import { trimTrailingSlash } from '../../../lib/common';
-import { CompletedAuth, useCompleteSession } from '../completeSession';
+import type { NavigateFunction } from 'react-router-dom';
+import { trackAccountOperation } from '../../lifecycle/accountOperation';
+import { CompletedAuth, storeCompletedSession, useCompleteSession } from '../completeSession';
 
 /** A finished login: the credentials and the homeserver URL to keep using. */
 export type CustomLoginResponse = CompletedAuth<LoginResponse>;
@@ -93,6 +95,12 @@ export const login = async (baseUrl: string, data: LoginRequest): Promise<Custom
     response,
   };
 };
+
+/** Keeps a tab busy through the request and the synchronous session write. */
+export const loginAndStore = trackAccountOperation(
+  async (request: () => Promise<CustomLoginResponse>, navigate: NavigateFunction) =>
+    storeCompletedSession(await request(), navigate)
+);
 
 /** Finishes a login: stores the session and leaves the login page. */
 export const useLoginComplete = (data?: CustomLoginResponse): boolean => useCompleteSession(data);

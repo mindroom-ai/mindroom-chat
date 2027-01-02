@@ -1,3 +1,5 @@
+import { accountOperationInFlight } from '../../lifecycle/accountOperation';
+import { storeCompletedSession } from '../completeSession';
 import { describe, expect, it, vi } from 'vitest';
 import { createMatrixClient } from '../../../matrix/client/matrixClientFactory';
 import {
@@ -5,6 +7,7 @@ import {
   LoginFailure,
   getMatrixIdServer,
   login,
+  loginAndStore,
   resolveMatrixIdHomeserver,
 } from './loginUtil';
 
@@ -12,6 +15,25 @@ vi.mock('../../../matrix/client/matrixClientFactory', () => ({
   createMatrixClient: vi.fn(),
   createMatrixFetchFn: (request: typeof fetch) => request,
 }));
+
+vi.mock('../completeSession', () => ({ storeCompletedSession: vi.fn(() => false) }));
+
+it('is busy throughout a sign-in request and while storing the result', async () => {
+  const response = Promise.withResolvers<Awaited<ReturnType<typeof login>>>();
+  vi.mocked(storeCompletedSession).mockImplementationOnce(() => {
+    expect(accountOperationInFlight()).toBe(true);
+    return false;
+  });
+  const done = loginAndStore(() => response.promise, vi.fn());
+  expect(accountOperationInFlight()).toBe(true);
+  response.resolve({
+    baseUrl: 'https://example.org',
+    response: { access_token: 'access', device_id: 'DEVICE', user_id: '@alice:example.org' },
+  });
+  await expect(done).resolves.toBe(false);
+  expect(storeCompletedSession).toHaveBeenCalledOnce();
+  expect(accountOperationInFlight()).toBe(false);
+});
 
 const PASSWORD_LOGIN = {
   type: 'm.login.password',

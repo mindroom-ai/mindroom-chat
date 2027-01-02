@@ -75,6 +75,37 @@ export const finishSignIn = (navigate: NavigateFunction): void => {
  * device out. Replacing it would leave the old device on the account, where other people keep
  * encrypting to it, and its key database in the browser.
  */
+export const storeCompletedSession = (
+  { baseUrl, response }: CompletedAuth<SessionCredentials>,
+  navigate: NavigateFunction
+): boolean => {
+  const { access_token: accessToken, device_id: deviceId, user_id: userId } = response;
+  if (!accessToken || !deviceId) return false;
+
+  try {
+    const stored = storedOnOtherDevice(baseUrl, userId, deviceId);
+    if (stored) {
+      discardLogin(baseUrl, userId, deviceId, accessToken);
+      setActiveSession(stored.sessionId);
+    } else {
+      migrateLegacyComputerServicePreference();
+      putSession({
+        baseUrl,
+        userId,
+        deviceId,
+        accessToken,
+        refreshToken: response.refresh_token,
+        expiresInMs: response.expires_in_ms,
+      });
+    }
+  } catch {
+    return true;
+  }
+
+  finishSignIn(navigate);
+  return false;
+};
+
 export const useCompleteSession = <T extends SessionCredentials>(
   data: CompletedAuth<T> | undefined
 ): boolean => {
@@ -88,31 +119,7 @@ export const useCompleteSession = <T extends SessionCredentials>(
   useEffect(() => {
     if (!baseUrl || !response || handledResponse.current === response) return;
     handledResponse.current = response;
-    const { access_token: accessToken, device_id: deviceId, user_id: userId } = response;
-    if (!accessToken || !deviceId) return;
-
-    try {
-      const stored = storedOnOtherDevice(baseUrl, userId, deviceId);
-      if (stored) {
-        discardLogin(baseUrl, userId, deviceId, accessToken);
-        setActiveSession(stored.sessionId);
-      } else {
-        migrateLegacyComputerServicePreference();
-        putSession({
-          baseUrl,
-          userId,
-          deviceId,
-          accessToken,
-          refreshToken: response.refresh_token,
-          expiresInMs: response.expires_in_ms,
-        });
-      }
-    } catch {
-      setStoreFailed(true);
-      return;
-    }
-
-    finishSignIn(navigate);
+    setStoreFailed(storeCompletedSession({ baseUrl, response }, navigate));
   }, [baseUrl, response, navigate]);
 
   return storeFailed;

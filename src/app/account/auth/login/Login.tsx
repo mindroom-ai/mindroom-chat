@@ -1,12 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Box, Text } from 'folds';
-import { Link, useOutletContext, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useOutletContext, useSearchParams } from 'react-router-dom';
 import { Trans, useTranslation } from 'react-i18next';
 import { SSOAction, type IIdentityProvider, type ILoginFlowsResponse } from 'matrix-js-sdk';
 import { AuthFlowsLoader } from '../AuthFlowsLoader';
 import { useAutoDiscoveryInfo } from '../../../matrix/hooks/useAutoDiscoveryInfo';
 import { useClientConfig } from '../../../config/useClientConfig';
-import { getAuthSsoRedirectUrl } from '../authUi';
+import { getAuthSsoRedirectUrl, getDeviceDisplayName } from '../authUi';
 import { shouldDisablePasswordLogin, shouldRequireAppleProvider } from '../authPolicy';
 import { getLoginPath, getOriginBaseUrl, getRegisterPath } from '../../../routes/pathUtils';
 import { isAddAccountSearch, withAddAccountSearchIf } from '../../../navigation/addAccount';
@@ -16,7 +16,7 @@ import { getSsoProviderNames, hasAppleIdentityProvider } from '../ssoProviders';
 import { claimSsoLogin, SSO_NONCE_PARAM } from '../ssoReturn';
 import { PasswordLoginForm } from './PasswordLoginForm';
 import { TokenLogin, TokenLoginError } from './TokenLogin';
-import type { LoginError } from './loginUtil';
+import { login, loginAndStore, LoginError, LoginFailure } from './loginUtil';
 
 type ParsedLoginFlows = {
   password: boolean;
@@ -102,9 +102,6 @@ function LoginMethods({ server, baseUrl, flows, ssoRedirectUrl }: LoginMethodsPr
 const NOT_STARTED_HERE = 'notStartedHere';
 type TokenProblem = LoginError | typeof NOT_STARTED_HERE;
 
-/** The token from an SSO return and the homeserver this tab sent that sign-in to. */
-type TokenExchange = { token: string; baseUrl: string };
-
 /** Sign in with a password, single sign-on, or a login token from an SSO redirect. */
 export function Login() {
   const { t } = useTranslation();
@@ -115,7 +112,8 @@ export function Login() {
   const loginToken = searchParams.get('loginToken');
   const returnNonce = searchParams.get(SSO_NONCE_PARAM);
   const addAccount = isAddAccountSearch(searchParams);
-  const [exchange, setExchange] = useState<TokenExchange>();
+  const [exchange, setExchange] = useState<'busy' | 'storeFailed'>();
+  const navigate = useNavigate();
   const [tokenProblem, setTokenProblem] = useState<TokenProblem>();
   const handledToken = useRef<string>(undefined);
 
@@ -138,18 +136,29 @@ export function Login() {
     );
     if (homeserver) {
       setTokenProblem(undefined);
-      setExchange({ token: loginToken, baseUrl: homeserver });
+      setExchange('busy');
+      // Start in the same task that consumes the token, not in a child's next effect.
+      loginAndStore(
+        () =>
+          login(homeserver, {
+            type: 'm.login.token',
+            token: loginToken,
+            initial_device_display_name: getDeviceDisplayName(),
+          }),
+        navigate
+      )
+        .then((failed) => {
+          if (failed) setExchange('storeFailed');
+        })
+        .catch((error: unknown) => {
+          setExchange(undefined);
+          setTokenProblem(error instanceof LoginFailure ? error.code : LoginError.Unknown);
+        });
     } else {
       setExchange(undefined);
       setTokenProblem(NOT_STARTED_HERE);
     }
-  }, [loginToken, returnNonce, setSearchParams]);
-
-  // A rejected token brings the sign-in methods back under the explanation.
-  const handleTokenFailure = useCallback((error: LoginError) => {
-    setExchange(undefined);
-    setTokenProblem(error);
-  }, []);
+  }, [loginToken, returnNonce, setSearchParams, navigate]);
 
   // The homeserver sends the browser (or, in the native app, the app link) back here.
   const ssoRedirectUrl = useMemo(
@@ -171,13 +180,7 @@ export function Login() {
       {!exchange && tokenProblem && tokenProblem !== NOT_STARTED_HERE && (
         <TokenLoginError error={tokenProblem} />
       )}
-      {exchange && (
-        <TokenLogin
-          baseUrl={exchange.baseUrl}
-          token={exchange.token}
-          onFailure={handleTokenFailure}
-        />
-      )}
+      {exchange && <TokenLogin storeFailed={exchange === 'storeFailed'} />}
       {!exchange && !loginToken && (
         <AuthFlowsLoader>
           {({ loginFlows }) => (
