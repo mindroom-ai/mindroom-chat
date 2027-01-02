@@ -5380,15 +5380,22 @@ it.each([7, 14, null, undefined])(
   }
 );
 
-it.each(['empty cache', 'disabled cache'])('loads unknown threads with %s', async (cache) => {
-  const { room, kept, pages, open } = olderIOS();
-  if (cache === 'disabled cache') vi.stubGlobal('indexedDB', undefined);
-  pages([kept]);
-  const view = open('all');
-  await waitFor(() => expect(view.result.current.isSettled).toBe(true));
-  expect(roomThreadListIsListed(room)).toBe(true);
-  expect(room.getThread(kept.event_id)?.serverThreadSummary?.count).toBe(2);
-});
+it.each(['empty cache', 'disabled cache', 'standalones only'])(
+  'loads unknown threads with %s',
+  async (cache) => {
+    const { room, kept, pages, open } = olderIOS();
+    if (cache === 'disabled cache') vi.stubGlobal('indexedDB', undefined);
+    else if (cache === 'standalones only')
+      await seedFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
+        fact('$standalone', 'Just a note'),
+      ]);
+    pages([kept]);
+    const view = open('all');
+    await waitFor(() => expect(view.result.current.isSettled).toBe(true));
+    expect(roomThreadListIsListed(room)).toBe(true);
+    expect(room.getThread(kept.event_id)?.serverThreadSummary?.count).toBe(2);
+  }
+);
 
 it.each(['all', 'space'] as const)(
   'keeps a card in %s read after its cached reply leaves the viewport',

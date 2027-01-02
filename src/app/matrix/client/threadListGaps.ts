@@ -45,6 +45,8 @@ import { pendingThreadReplyCount } from './threadReplyCounts';
 
 /** Roots per thread list page. */
 const PAGE_SIZE = 30;
+
+export const skippedThreadRoots = new WeakMap<Room, Map<string, boolean>>();
 const MAX_TIMER_DELAY_MS = 2 ** 31 - 1; // Browsers store timeout delays as signed 32-bit integers.
 
 const isRateLimited = (error: unknown): boolean =>
@@ -313,6 +315,7 @@ const relistSince = async (
     // Let the server decide whether a redaction counts: read the same page again.
     if (page.chunk.some((raw) => showsRedacted(raw, redacted))) continue;
     // The mapper can update an existing root's unsigned bundle. Compare all wire evidence first.
+    const skippedRoots = skippedThreadRoots.get(room);
     const entries = page.chunk.map((raw) => {
       const bundle = getWireBundle(raw);
       if (from === null) {
@@ -325,6 +328,8 @@ const relistSince = async (
       }
       const ts = wireActivityTs(raw, bundle);
       const thread = raw.event_id ? room.getThread(raw.event_id) : undefined;
+      if (!thread && raw.event_id && skippedRoots?.get(raw.event_id))
+        return { raw, ts, stale: false, skipped: true };
       // A missing root can share the watermark, with more ties on the next page.
       if (!thread) return { raw, ts, stale: Boolean(raw.event_id) && since > 0 && ts === since };
       const previous: ThreadBundle | undefined = thread.serverThreadSummary;
@@ -348,7 +353,9 @@ const relistSince = async (
       const stale = catchUp || summaryChanged(previousBundle, bundle);
       return { raw, ts, stale, existing: { thread, previous, catchUp, bundle } };
     });
-    const news = entries.filter(({ ts, stale }) => since === 0 || ts > since || stale);
+    const news = entries.filter(
+      ({ ts, stale, skipped }) => since === 0 || ts > since || stale || skipped
+    );
     const wire = news.map(({ raw }) => raw);
     const roots = wire.map((raw) => mapper({ ...raw, room_id: room.roomId }));
     if (roots.length) room.processListedThreadRoots(roots, false, wire);

@@ -172,7 +172,7 @@ export function useAllThreadsCheckpoint({
       if (
         rows?.room !== room ||
         room.hasEncryptionStateEvent() ||
-        ![...rows.read().keys()].some((id) => !room.getThread(id))
+        [...rows.read().values()].every(({ fact }) => !fact.indexed || room.getThread(fact.id))
       )
         return loadRoomThreads(room, refreshWindow, signal, { resume: true, cutoff });
       const recent = Date.now() - IOS_LOADED_THREAD_DAYS * DAY_MS;

@@ -19,6 +19,7 @@ import {
   type ThreadReceiptState,
 } from '../../matrix/receiptReadTs';
 import { getBundledEditActivityTs } from '../../matrix/editEvent';
+import { skippedThreadRoots } from '../../matrix/client/threadListGaps';
 import { findReply } from '../../matrix/client/unopenedThreadEdits';
 import { getSyncedEdit, isStreamedReply } from '../../matrix/client/syncedEdits';
 import { isThreadSummaryContent, isThreadSummaryEvent } from '../../matrix/protocol/threadSummary';
@@ -566,6 +567,7 @@ export const readOlderThreads = async (
   if (state?.scope !== scope) {
     state = { scope, next, activity: committedPageActivity(room), skipped: new Map() };
     olderThreadLists.set(room, state);
+    skippedThreadRoots.set(room, state.skipped);
   }
   state.onLoaded = onLoaded;
   const current = () =>
