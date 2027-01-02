@@ -158,11 +158,27 @@ describe('keepIOSScrollWrites', () => {
       expect(dropped).toEqual([]);
     });
 
-    it('stays quiet when the touch goes on from the newest write', () => {
+    it.each([true, false])(
+      'stays quiet when scrolling speeds up from the newest write (touch: %s)',
+      (touch) => {
+        const { element, moveNative } = createScroller(IPHONE);
+        element.scrollTop = 1_000;
+        element.scrollTop = 1_120;
+        const dropped = touch ? land(element) : listen(element);
+        for (const top of [1_120, 1_112, 1_090, 1_025, 900, 700])
+          scrollNative(element, moveNative, top);
+        expect(dropped).toEqual([]);
+      }
+    );
+
+    it('stays quiet when a smooth scroll follows a write', () => {
       const { element, moveNative } = createScroller(IPHONE);
+      const dropped = listen(element);
       element.scrollTop = 1_000;
-      const dropped = land(element);
-      for (let top = 980; top > 0; top -= 20) scrollNative(element, moveNative, top);
+      element.scrollTop = 1_120;
+      // A smooth scroll reads back where it starts.
+      element.scrollTo({ top: 1_120, behavior: 'smooth' });
+      scrollNative(element, moveNative, 1_040);
       expect(dropped).toEqual([]);
     });
 

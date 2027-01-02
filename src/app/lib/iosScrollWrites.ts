@@ -40,13 +40,11 @@ export const keepIOSScrollWrites = (element: HTMLElement): void => {
   // The positions before writes that iOS may not have applied yet: it has once a second frame runs.
   const unapplied = new Set<{ top: number }>();
   let written = 0;
-  // Where iOS may go on from until `watchedUntil`, relative to the last position seen.
+  // Where iOS may go on from until `watchedUntil`, relative to the newest write.
   let resumable: number[] = [];
-  let seen = 0;
   let watchedUntil = 0;
   const watch = (until: number): void => {
     resumable = [...unapplied].map(({ top }) => top - written);
-    seen = written;
     watchedUntil = until;
   };
   const read = (): number => {
@@ -55,6 +53,7 @@ export const keepIOSScrollWrites = (element: HTMLElement): void => {
   };
   const track = (run: () => void): void => {
     const before = read();
+    resumable = [];
     run();
     written = readNative();
     if (written !== before) {
@@ -68,20 +67,22 @@ export const keepIOSScrollWrites = (element: HTMLElement): void => {
     replaced.delete(written);
   };
   const onTouchStart = (): void => watch(Infinity);
-  const onScroll = (): void => {
-    if (!resumable.length || performance.now() > watchedUntil) return;
+  const onScroll = (event: Event): void => {
+    if (!resumable.length || event.target !== element) return;
     const top = read();
-    const step = top - seen;
-    seen = top;
-    // At the end, a list that became shorter moved it.
-    if (top + element.clientHeight >= element.scrollHeight - 1) return;
-    // A finger moves the list little between two events, so the nearest explanation is the right one.
+    const step = top - written;
+    if (Math.abs(step) < 1) return;
+    // The first movement after a write decides: it goes on from the write or from before it. A
+    // finger moves the list little until then, so the nearest of these positions is the right one.
     const moved = resumable.reduce(
       (best, from) => (Math.abs(step - from) < Math.abs(step - best) ? from : best),
       0
     );
-    if (!moved) return;
+    const late = performance.now() > watchedUntil;
     resumable = [];
+    // At the end, a list that became shorter moved it.
+    const atEnd = top + element.clientHeight >= element.scrollHeight - 1;
+    if (!moved || late || atEnd) return;
     element.dispatchEvent(new CustomEvent(IOS_SCROLL_WRITE_DROPPED_EVENT, { detail: -moved }));
   };
 
