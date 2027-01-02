@@ -59,6 +59,10 @@ const oneLiveTab = async (context: BrowserContext, first: Page, engine: string) 
         configurable: true,
         value: location.pathname === pathname ? 'hidden' : 'visible',
       });
+      // WebKit fires visibilitychange after pagehide. The outgoing document is not foreground.
+      window.addEventListener('pagehide', () => {
+        Object.defineProperty(document, 'visibilityState', { value: 'hidden' });
+      });
     }, new URL(path, first.url()).pathname);
     await tab.goto(path);
     await expect(paused(tab)).toBeVisible();
