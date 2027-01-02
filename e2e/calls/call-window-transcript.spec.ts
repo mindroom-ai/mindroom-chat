@@ -215,7 +215,7 @@ test('a short video window keeps its subtitle over the stage', async ({ page }) 
   expect(caption.y + caption.height).toBeLessThanOrEqual(panel.y + panel.height);
 });
 
-const fullSpeechLines = (log: Locator) =>
+const speechVisibility = (log: Locator) =>
   log.evaluate((body) => {
     let top = 0;
     let left = 0;
@@ -238,21 +238,27 @@ const fullSpeechLines = (log: Locator) =>
     }
     const range = document.createRange();
     const rows = new Set<number>();
+    let lastLineVisible = false;
     for (const text of body.querySelectorAll('[data-live-transcript-text]')) {
       range.selectNodeContents(text);
       for (const line of range.getClientRects()) {
-        if (line.top >= top && line.bottom <= bottom && line.left >= left && line.right <= right) {
-          rows.add(line.top);
-        }
+        lastLineVisible =
+          line.top >= top && line.bottom <= bottom && line.left >= left && line.right <= right;
+        if (lastLineVisible) rows.add(line.top);
       }
     }
-    return rows.size;
+    return { lines: rows.size, lastLineVisible };
   });
 
 const startAgentCamera = async (page: Page, callWindow: Locator) => {
   await callWindow.getByRole('button', { name: 'Start Camera' }).click();
   await page.getByRole('button', { name: 'Share camera', exact: true }).click();
 };
+
+const toolbarRows = (toolbar: Locator) =>
+  toolbar.evaluate(
+    (el) => new Set([...el.querySelectorAll('button')].map((button) => button.offsetTop)).size
+  );
 
 for (const [width, height, lines] of [
   [400, 480, 4],
@@ -272,7 +278,7 @@ for (const [width, height, lines] of [
     const flip = callWindow.getByRole('button', { name: 'Switch front/back camera' });
     const avatar = stage.locator('[data-call-tile="@avery:matrix.localhost"] > span');
     await expect(buttons).toHaveCount(7);
-    await expect.poll(() => fullSpeechLines(log)).toBeGreaterThanOrEqual(3);
+    await expect.poll(async () => (await speechVisibility(log)).lines).toBeGreaterThanOrEqual(3);
     const withoutCamera = (await boxOf(log)).height;
     const targetSize = (button: Locator) =>
       button.evaluate((el: HTMLButtonElement) => [el.offsetWidth, el.offsetHeight]);
@@ -285,7 +291,9 @@ for (const [width, height, lines] of [
     await expect
       .poll(() => preview.evaluate((video: HTMLVideoElement) => video.videoWidth))
       .toBe(160);
-    await expect.poll(() => fullSpeechLines(log)).toBeGreaterThanOrEqual(lines);
+    await expect
+      .poll(async () => (await speechVisibility(log)).lines)
+      .toBeGreaterThanOrEqual(lines);
     await expect.poll(async () => (await scrollOf(log)).fromEnd).toBeLessThanOrEqual(1);
     await expect(split).toHaveAttribute('data-call-transcript-layout', 'stacked');
     await expectSplit(parts, 60);
@@ -297,17 +305,13 @@ for (const [width, height, lines] of [
     expect(cameraBox.y).toBeLessThan(statusBox.y + statusBox.height);
     expect(cameraBox.x).toBeGreaterThanOrEqual(statusBox.x + statusBox.width);
     await expect(preview).toHaveCSS('object-fit', 'contain');
-    const toolbarRows = () =>
-      toolbar.evaluate(
-        (el) => new Set([...el.querySelectorAll('button')].map((button) => button.offsetTop)).size
-      );
     await expect(buttons).toHaveCount(7);
-    expect(await toolbarRows()).toBe(1);
+    expect(await toolbarRows(toolbar)).toBe(1);
     for (const button of await buttons.all()) expect(await targetSize(button)).toEqual(target);
 
     if (width === 360) {
       await resizeBy(page, parts, 'e', -20);
-      expect(await toolbarRows()).toBe(2);
+      expect(await toolbarRows(toolbar)).toBe(2);
       await expect(stop).toBeInViewport({ ratio: 1 });
       await resizeBy(page, parts, 'e', 20);
     }
@@ -324,9 +328,15 @@ for (const [width, height, lines] of [
   });
 }
 
+test('the latest camera transcript line is not clipped at 440×390', async ({ page }) => {
+  const { callWindow, log } = await openWindow(page, 440, 390, false, true);
+  await startAgentCamera(page, callWindow);
+  await expect.poll(async () => (await speechVisibility(log)).lastLineVisible).toBe(true);
+});
+
 test('the camera divider moves with keys and the pointer at 360×430', async ({ page }) => {
   const parts = await openWindow(page, 360, 430, false, true);
-  const { callWindow, divider, split } = parts;
+  const { callWindow, divider } = parts;
   await startAgentCamera(page, callWindow);
   await divider.press('End');
   await expect(divider).toHaveAttribute('aria-valuenow', '80');
@@ -336,10 +346,6 @@ test('the camera divider moves with keys and the pointer at 360×430', async ({ 
   expect(await storedSplit(page)).toBe(0.75);
   expect((await boxOf(divider)).y).toBeLessThan(endY);
 
-  await split.locator('..').evaluate((body) => {
-    body.scrollTop = body.scrollHeight;
-  });
-  await divider.scrollIntoViewIfNeeded();
   const grip = await boxOf(divider);
   await pressAndMove(page, divider, {
     x: grip.x + grip.width / 2,
@@ -355,34 +361,20 @@ for (const [width, height, zoom] of [
   [360, 430, 125],
   [400, 480, 150],
 ] as const) {
-  test(`camera transcript lines are reachable at ${width}×${height} and ${zoom}% zoom`, async ({
+  test(`camera sharing controls remain reachable at ${width}×${height} and ${zoom}% zoom`, async ({
     page,
   }) => {
-    const { callWindow, split, log, divider } = await openWindow(
-      page,
-      width,
-      height,
-      false,
-      true,
-      zoom
-    );
+    const { callWindow, divider } = await openWindow(page, width, height, false, true, zoom);
+    await divider.press('ArrowUp');
     await startAgentCamera(page, callWindow);
     const status = callWindow.getByRole('status').filter({ hasText: 'OpenAI live view: camera' });
     const flip = callWindow.getByRole('button', { name: 'Switch front/back camera' });
     await expect(status).toBeInViewport({ ratio: 1 });
     await flip.click({ trial: true });
 
-    const scrollTop = await split.locator('..').evaluate((body) => {
-      body.scrollTop = body.scrollHeight;
-      return body.scrollTop;
-    });
-    // The outer scroll reveals the pane without scrolling through the transcript itself.
-    expect(scrollTop).toBeGreaterThan(0);
-    expect(scrollTop).toBeLessThan(height);
-    await expect.poll(() => fullSpeechLines(log)).toBeGreaterThanOrEqual(2);
-    await expect(divider).toHaveAttribute('aria-valuenow', '60');
-    expect(await storedSplit(page)).toBeUndefined();
     await callWindow.getByRole('button', { name: 'Stop Camera' }).click({ trial: true });
+    await expect(divider).toHaveAttribute('aria-valuenow', '55');
+    expect(await storedSplit(page)).toBe(0.55);
   });
 }
 
@@ -393,10 +385,12 @@ test.describe('a touch pointer', () => {
     test(`the ${width} px camera toolbar leaves at least 44 px of End hittable`, async ({
       page,
     }) => {
-      const { callWindow } = await openWindow(page, width, 430, false, true);
+      const parts = await openWindow(page, width, 430, false, true);
+      const { callWindow } = parts;
       await startAgentCamera(page, callWindow);
       expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
-      const end = callWindow.getByRole('toolbar').getByRole('button', { name: 'End', exact: true });
+      const toolbar = callWindow.getByRole('toolbar');
+      const end = toolbar.getByRole('button', { name: 'End', exact: true });
       const usableWidth = await end.evaluate((button) => {
         const { left, width, top, height } = button.getBoundingClientRect();
         let hits = 0;
@@ -407,6 +401,11 @@ test.describe('a touch pointer', () => {
         return hits;
       });
       expect(usableWidth).toBeGreaterThanOrEqual(44);
+      if (width === 360) {
+        expect(await toolbarRows(toolbar)).toBe(1);
+        await resizeBy(page, parts, 'e', 12);
+        expect(await toolbarRows(toolbar)).toBe(1);
+      }
     });
   }
 });

@@ -398,11 +398,13 @@ export const FloatingCameraControlBar = style([
 ]);
 globalStyle(`${FloatingCameraControlBar} > ${Controls}`, {
   '@container': {
-    [COMPACT_CALL]: { columnGap: space.S100 },
-    [`${COMPACT_CALL} and (width < ${toRem(368)})`]: {
-      columnGap: toRem(2),
-      // Keep the outer buttons clear of more of the touch resize grips.
+    [COMPACT_CALL]: {
+      columnGap: space.S100,
+      // A wider touch window must not wrap a toolbar that already fit.
       '@media': { '(pointer: coarse)': { columnGap: toRem(1) } },
+    },
+    [`${COMPACT_CALL} and (width < ${toRem(368)})`]: {
+      '@media': { 'not (pointer: coarse)': { columnGap: toRem(2) } },
     },
   },
 });

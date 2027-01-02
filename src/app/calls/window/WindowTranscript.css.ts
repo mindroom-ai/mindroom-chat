@@ -1,8 +1,7 @@
 import { globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
-import { callBody, FloatingCameraShare } from '../CallPanel.css';
+import { callBody } from '../CallPanel.css';
 import { Stage, STAGE_MIN_HEIGHT, stageBlockPadding, stageEndRoom } from '../CallStage.css';
-import { MIN_TRANSCRIPT_SPLIT } from './transcriptLayout';
 
 const { space, radii, borderWidth, lineHeight } = config;
 
@@ -61,12 +60,6 @@ export const Split = style({
       marginBlock: space.S300,
     },
   },
-});
-
-// Keep room for the smallest stage at 25% and two speech lines at the default split.
-// A fixed floor lets the body scroll without changing its scroll range as the divider moves.
-globalStyle(`${FloatingCameraShare} ~ ${Split}[data-call-transcript-layout="stacked"]`, {
-  minBlockSize: `calc(${STAGE_MIN_HEIGHT} / ${MIN_TRANSCRIPT_SPLIT} + ${DIVIDER_TOUCH_GRIP})`,
 });
 
 // Its share of the split is set on it; its minimum height is the stage's own.
