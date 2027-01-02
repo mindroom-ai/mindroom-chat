@@ -18,7 +18,7 @@ const pauses = new Set<symbol>();
 /** For each open client: starts what the screen waits for. */
 const visibleStarts = new Set<() => void>();
 
-/** Decrypt this event now: a row on screen waits for it. */
+/** Decrypt this event next: a row on screen waits for it. */
 export const prioritizeDecryption = (event: MatrixEvent): void => {
   if (onScreen.has(event)) return;
   onScreen.add(event);
@@ -44,7 +44,7 @@ type Request = {
 const oldestFirst = ({ event: a }: Request, { event: b }: Request) => a.getTs() - b.getTs();
 
 /**
- * Decrypts what is on screen at once, and the rest in batches, newest first. Opening a room asks
+ * Decrypts what is on screen first, and the rest in batches, newest first. Opening a room asks
  * for thousands of decryptions, and crypto works through them in order: a batch starts only after
  * the last one, so what the screen asks for later waits for one at most, and the page paints in
  * between. Within a batch the oldest goes first: a room's newest notification must come last.
@@ -72,7 +72,22 @@ export const queueDecryption = (
       })
     );
 
+  const startVisible = () => {
+    clearTimeout(visibleTimer);
+    visibleTimer = undefined;
+    const visible = queued.filter(({ event }) => onScreen.has(event));
+    if (!visible.length) return;
+    queued = queued.filter(({ event }) => !onScreen.has(event));
+    visible.sort(oldestFirst);
+    const newsStart = Date.now() - NEWS_MS;
+    const isNews = ({ event }: Request) => event.getTs() >= newsStart;
+    const older = visible.filter((request) => !isNews(request));
+    void start([...visible.filter(isNews), ...older.reverse()]);
+  };
+
   const pump = () => {
+    // A batch must not take along what the screen just asked for.
+    if (!isPageHidden()) startVisible();
     if (queued.length > 0 && pauses.size > 0 && !isPageHidden()) {
       timer = setTimeout(pump, PAUSE_CHECK_MS);
       return;
@@ -91,16 +106,6 @@ export const queueDecryption = (
     });
   };
 
-  const startVisible = () => {
-    visibleTimer = undefined;
-    const visible = queued.filter(({ event }) => onScreen.has(event));
-    if (!visible.length) return;
-    queued = queued.filter(({ event }) => !onScreen.has(event));
-    visible.sort(oldestFirst);
-    const newsStart = Date.now() - NEWS_MS;
-    const news = visible.filter(({ event }) => event.getTs() >= newsStart);
-    void start([...news, ...visible.slice(0, visible.length - news.length).reverse()]);
-  };
   // A commit asks for one row after another: start them together.
   const visibleSoon = () => {
     visibleTimer ??= setTimeout(startVisible, 0);

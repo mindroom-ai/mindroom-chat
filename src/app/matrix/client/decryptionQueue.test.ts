@@ -105,6 +105,18 @@ describe('queued decryption', () => {
     expect(original.mock.calls.map(([event]) => event.getTs())).toEqual([now - 1000, now, 3, 2, 1]);
   });
 
+  it('starts retries on screen before the batch that was asked for first', async () => {
+    const { backend, original } = setup(() => Promise.resolve(clear));
+    const shown = [message(8), message(9)];
+    shown.forEach(prioritizeDecryption);
+    await vi.runAllTimersAsync();
+    // A key arrives: the SDK retries everything that waited for it in one go.
+    const retries = [message(1), message(2), ...shown].map((event) => backend.decryptEvent(event));
+    await vi.runAllTimersAsync();
+    await Promise.all(retries);
+    expect(original.mock.calls.map(([event]) => event.getTs())).toEqual([9, 8, 1, 2]);
+  });
+
   it('decrypts only what the screen waits for while the rest is paused', async () => {
     const { backend, original } = setup(() => Promise.resolve(clear));
     const resume = pauseBackgroundDecryption();
