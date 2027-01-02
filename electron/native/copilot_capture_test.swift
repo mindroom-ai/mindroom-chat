@@ -113,6 +113,14 @@ private enum CopilotCaptureTests {
             precondition(gate.press(down) && !gate.release(stale))
         }
         precondition(gate.press(down) && gate.release(up) && !gate.release(up))
+        for number in [-32768, -1] as [Int64] {
+            var signedDown = down, signedUp = up
+            signedDown.number = number
+            signedUp.number = number
+            precondition(gate.press(signedDown), "negative mouse event number \(number) must be accepted")
+            precondition(gate.release(signedUp) && !gate.release(signedUp))
+            precondition(gate.press(signedDown) && !gate.release(up) && !gate.release(signedUp))
+        }
     }
 
     static func testPrivacy() {

@@ -6,7 +6,7 @@ import 'folds/dist/style.css';
 import '@fontsource-variable/inter';
 import '../../src/index.css';
 import '../../src/app/i18n/i18n';
-import { LightTheme } from '../../src/app/theme/useTheme';
+import { DarkTheme, LightTheme } from '../../src/app/theme/useTheme';
 import { usePageZoom } from '../../src/app/theme/usePageZoom';
 import { getSettings, setSettings } from '../../src/app/preferences/settings';
 import { applyThemeToDom } from '../../src/app/theme/themeBootstrap';
@@ -39,10 +39,12 @@ import { callWindowStorageKey } from '../../src/app/calls/window/callWindowState
 // `group=true` adds callers, and `crowded=true` adds more to that group.
 // `notices=true` stacks call notices, and `video=true` shows a stand-in video tile.
 // `subtitle=two` gives the last line a short caption, and `subtitle=empty` starts before speech.
+// `agent=true` makes Avery the agent and enables a synthetic camera through the consent sheet.
+// `theme=dark` switches to the dark theme.
 // `zoom` sets Page zoom in percent.
 
 const params = new URLSearchParams(window.location.search);
-applyThemeToDom(LightTheme);
+applyThemeToDom(params.get('theme') === 'dark' ? DarkTheme : LightTheme);
 if (params.has('zoom')) setSettings({ ...getSettings(), pageZoom: Number(params.get('zoom')) });
 
 function FixturePageZoom() {
@@ -53,6 +55,7 @@ function FixturePageZoom() {
 const ROOM_ID = '!standup-call:matrix.localhost';
 const ME = '@robin:matrix.localhost';
 const MEMBER = '@avery:matrix.localhost';
+const agent = params.get('agent') === 'true';
 const group = params.get('group') === 'true';
 const notices = params.get('notices') === 'true';
 const NAMES: Record<string, string> = {
@@ -132,6 +135,7 @@ let state: CallState = {
   microphone: true,
   camera: false,
   screenShare: false,
+  agentCameraAvailable: agent,
   sound: true,
   audioBlocked: notices,
   microphoneStopped: notices,
@@ -142,6 +146,36 @@ let state: CallState = {
 
 const ignore = async () => undefined;
 const listeners = new Set<() => void>();
+const update = (next: Partial<CallState>) => {
+  state = { ...state, ...next };
+  listeners.forEach((listener) => listener());
+};
+
+// An invented widescreen test card inside the app's own preview, without a device or permission.
+const syntheticCamera = () => {
+  const canvas = document.createElement('canvas');
+  canvas.width = 160;
+  canvas.height = 90;
+  const context = canvas.getContext('2d');
+  if (!context) throw new Error('Missing fixture canvas');
+  const stream = canvas.captureStream();
+  context.fillStyle = '#304d62';
+  context.fillRect(0, 0, 160, 90);
+  context.fillStyle = '#ffca80';
+  context.beginPath();
+  context.arc(121, 24, 12, 0, Math.PI * 2);
+  context.fill();
+  context.fillStyle = '#7a9fac';
+  context.beginPath();
+  context.moveTo(0, 90);
+  context.lineTo(60, 36);
+  context.lineTo(98, 75);
+  context.lineTo(119, 52);
+  context.lineTo(160, 90);
+  context.fill();
+  return stream;
+};
+
 const call = {
   room,
   subscribe(listener: () => void) {
@@ -152,10 +186,36 @@ const call = {
   },
   dismissStoppedInput(kind: Parameters<RoomCall['dismissStoppedInput']>[0]) {
     const flag = kind === 'microphone' ? 'microphoneStopped' : 'cameraStopped';
-    state = { ...state, [flag]: false };
-    listeners.forEach((listener) => listener());
+    update({ [flag]: false });
   },
   getState: () => state,
+  async startAgentCamera() {
+    update({
+      visualSource: 'camera',
+      visualMode: 'openai_live_video',
+      cameraPreview: syntheticCamera(),
+      cameraFacing: 'user',
+      copilotShare: {
+        agentUserId: MEMBER,
+        agentDeviceId: 'DEVICE',
+        shareId: 'fixture-camera',
+        trackSid: 'fixture-track',
+      },
+    });
+  },
+  async flipAgentCamera() {
+    update({ cameraFacing: state.cameraFacing === 'user' ? 'environment' : 'user' });
+  },
+  stopAgentVisualShare() {
+    state.cameraPreview?.getTracks().forEach((track) => track.stop());
+    update({
+      visualSource: undefined,
+      visualMode: undefined,
+      cameraPreview: undefined,
+      cameraFacing: undefined,
+      copilotShare: undefined,
+    });
+  },
   setMicrophone: ignore,
   setCamera: ignore,
   setScreenShare: ignore,
@@ -194,7 +254,10 @@ const lines: TranscriptLine[] = Array.from({ length: LINE_COUNT }, (_, index) =>
 }));
 
 const store = createStore();
-store.set(activeCallAtom, { call, kind: 'room' });
+store.set(
+  activeCallAtom,
+  agent ? { call, kind: 'agent', agentUserId: MEMBER } : { call, kind: 'room' }
+);
 store.set(callTranscriptionAtom, { roomId: ROOM_ID, status: 'transcribing' });
 store.set(liveTranscriptAtom, {
   roomId: ROOM_ID,
