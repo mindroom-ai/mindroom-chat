@@ -1,10 +1,6 @@
 import { EventStatus, MatrixEvent, RoomEvent } from 'matrix-js-sdk';
 import { expect, it, vi } from 'vitest';
-import {
-  createCheckpointRoomReader,
-  createThreadDiscoveryReader,
-  savedThreadMatchesListing,
-} from './allThreadsCheckpointModel';
+import { createCheckpointRoomReader } from './allThreadsCheckpointModel';
 import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { trackPendingThreadEvent } from '../../event-store/cache/pendingThreadEvents';
 import { matchesThreadPeopleFilter } from '../../event-store/threads/threadPeopleFilter';
@@ -36,30 +32,6 @@ const setWriterName = (room: ReturnType<typeof setup>, displayname: string) =>
       content: { membership: 'join', displayname },
     }),
   ]);
-
-it('matches detached listing evidence, but not missing text, waiting or unread rows', () => {
-  const room = setup();
-  const event = root();
-  const answer = reply('$answer', 200, 'Use compost');
-  event.setUnsigned({
-    'm.relations': { 'm.thread': { count: 1, latest_event: answer.event } },
-  });
-  const discover = createThreadDiscoveryReader(room);
-  const listed = discover(event, null, true);
-  expect(listed).toMatchObject({ indexed: true, presentation: { preview: 'Use compost' } });
-  const prior = { ...listed!, unread: false };
-  expect(savedThreadMatchesListing(prior, listed)).toBe(true);
-  expect(savedThreadMatchesListing(prior, undefined)).toBe(false);
-  for (const change of [
-    { presentation: { ...prior.presentation!, preview: undefined } },
-    { waitingIds: ['$approval'] },
-    { presentation: { ...prior.presentation!, people: [] } },
-    { unread: true },
-    { unreadReply: { eventId: '$answer', ts: 200 } },
-  ])
-    expect(savedThreadMatchesListing({ ...prior, ...change }, listed)).toBe(false);
-  expect(room.getThreads()).toEqual([]);
-});
 
 it('keeps an indexed fact through absent or weaker live evidence without claiming history coverage', () => {
   const room = setup();

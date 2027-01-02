@@ -60,7 +60,7 @@ const roomInputs = (snapshot: RoomSnapshot, userId: string) => {
 // The probe is reused during the pass. Only cache misses keep a copy.
 const createThreadInputsReader = (room: RoomSnapshot['room'], userId: string) => {
   const probe: unknown[] = [];
-  const readOlder = !hasCompleteServerThreadList(room);
+  const partlyListed = !hasCompleteServerThreadList(room);
   // This pass is synchronous; an earlier event cannot acquire an already indexed ID mid-pass.
   let timelines: WeakMap<MatrixEvent[], Map<string, number>> | undefined;
   const indexedListedRoot = (id: string) => {
@@ -93,7 +93,7 @@ const createThreadInputsReader = (room: RoomSnapshot['room'], userId: string) =>
     probe[8] = thread?.length;
     probe[9] = thread?.events.length;
     probe[10] = isSeenThreadRoot(userId, room.roomId, id);
-    if (readOlder) probe[11] = isListedThread(room, id);
+    if (partlyListed) probe[11] = isListedThread(room, id);
     return probe;
   };
 };

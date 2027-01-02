@@ -29,6 +29,7 @@ import {
   getThreadUnread,
   loadRoomThreads,
   readOlderThreads,
+  loadSkippedThread,
 } from '../event-store/threads/roomThreadList';
 import { buildThreadRecord } from '../event-store/threads/threadRecord';
 import { registerNavigationMotion } from '../navigation/motionState';
@@ -72,7 +73,8 @@ const fixture = (
   createNodeMock: () => unknown = () => ({}),
   warm?: 'plain' | 'encrypted',
   cardId = rootId,
-  skip?: 'saved' | 'fail' | 'no bundle'
+  skip?: 'saved' | 'fail' | 'no bundle',
+  fetchRoot?: (signal?: AbortSignal | null) => Promise<Response>
 ) => {
   const summaryId = '$summary-notice';
   const clear = message(summaryId, 310, bob, rootId);
@@ -102,7 +104,7 @@ const fixture = (
     userId: me,
     accessToken: 'token',
     timelineSupport: true,
-    fetchFn: async (input) => {
+    fetchFn: async (input, options) => {
       const path = decodeURIComponent(new URL(String(input)).pathname);
       requests.push(path);
       if (path.endsWith('/threads'))
@@ -118,6 +120,7 @@ const fixture = (
               }
         );
       if (path.includes('/event/')) {
+        if (fetchRoot) return fetchRoot(options?.signal);
         if (fail) {
           fail = false;
           return new Response(JSON.stringify({ errcode: 'M_UNKNOWN' }), { status: 502 });
@@ -301,6 +304,40 @@ describe('useInitializeShownThread', () => {
       }
     }
   );
+
+  it('aborts skipped root fetches when the client stops', async () => {
+    const list = Thread.hasServerSideListSupport;
+    Thread.hasServerSideListSupport = FeatureSupport.Stable;
+    const rootResponse = deferred<Response>();
+    let transportSignal: AbortSignal | null | undefined;
+    const f = fixture(undefined, undefined, rootId, 'saved', (signal) => {
+      transportSignal = signal;
+      signal?.addEventListener('abort', () => rootResponse.reject(signal.reason), { once: true });
+      return rootResponse.promise;
+    });
+    const signal = new AbortController().signal;
+    try {
+      await loadRoomThreads(f.room, undefined, signal, { resume: true, cutoff: Infinity });
+      const older = readOlderThreads(f.room, { scope: {}, signal, isSaved: () => true });
+      await vi.advanceTimersByTimeAsync(5);
+      await older;
+      const request = loadSkippedThread(f.room, rootId);
+      const outcome = request?.catch(() => undefined);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(transportSignal?.aborted).toBe(false);
+      f.mx.stopClient();
+      expect(transportSignal?.aborted).toBe(true);
+      await outcome;
+      expect(f.room.getThread(rootId)).toBeNull();
+    } finally {
+      rootResponse.resolve(
+        new Response(JSON.stringify(listedRoot(2)), {
+          headers: { 'Content-Type': 'application/json' },
+        })
+      );
+      Thread.hasServerSideListSupport = list;
+    }
+  });
 
   it.each(['plain', 'encrypted'] as const)(
     'warms replies and %s summaries without a second relations request',

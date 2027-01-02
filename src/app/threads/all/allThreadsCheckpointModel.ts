@@ -382,42 +382,6 @@ export const createThreadDiscoveryReader = (room: Room) => {
   };
 };
 
-const listingFields = (fact: AllThreadsFact, p: NonNullable<AllThreadsFact['presentation']>) => [
-  fact.senderId,
-  fact.rootTs,
-  fact.rootEdit,
-  fact.replyCount,
-  fact.titleId,
-  fact.titleTs,
-  fact.titleEditId,
-  fact.replyId,
-  fact.replyTs,
-  fact.replyEdit,
-  p.root,
-  p.preview,
-  p.title,
-  p.latestSender,
-  p.mentionsViewer,
-  p.originalSenderIsViewer,
-];
-
-export const savedThreadMatchesListing = (saved?: AllThreadsFact, listed?: AllThreadsFact) => {
-  const a = saved?.presentation;
-  const b = listed?.presentation;
-  return !!(
-    saved?.indexed &&
-    listed?.indexed &&
-    a &&
-    b &&
-    !saved.waitingIds?.length &&
-    !saved.unread &&
-    !saved.unreadReply &&
-    saved.activity >= listed.activity &&
-    b.people.every((id) => a.people.includes(id)) &&
-    arePlainValuesEqual(listingFields(saved, a), listingFields(listed, b))
-  );
-};
-
 /** Add missing evidence to the ordinary cross-room record, before filtering or grouping. */
 export const createCheckpointRoomReader = (
   room: Room,

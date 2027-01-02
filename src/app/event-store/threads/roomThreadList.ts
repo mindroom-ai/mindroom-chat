@@ -529,10 +529,11 @@ type OlderList = {
   scope: object;
   next: string | null;
   activity: number;
-  skipped: Map<string, boolean>;
+  skipped: Map<string, 'saved' | 'no replies'>;
   onLoaded?: () => void;
 };
 const olderThreadLists = new WeakMap<Room, OlderList>();
+const requestedRoots = new WeakMap<Room, Set<string>>();
 
 const processListedRoots = (room: Room, roots: Partial<IEvent>[]) => {
   const mapper = room.client.getEventMapper();
@@ -543,6 +544,7 @@ const processListedRoots = (room: Room, roots: Partial<IEvent>[]) => {
   );
 };
 
+// Keep a separate cursor so a room view can still load every thread through the SDK.
 export const readOlderThreads = async (
   room: Room,
   {
@@ -603,8 +605,9 @@ export const readOlderThreads = async (
       const roots = page.chunk.filter((raw) => {
         const id = raw.event_id;
         if (!id) return false;
-        if (room.getThread(id) || !isSaved(raw)) return true;
-        state.skipped.set(id, true);
+        const requested = requestedRoots.get(room)?.delete(id);
+        if (requested || room.getThread(id) || !isSaved(raw)) return true;
+        state.skipped.set(id, 'saved');
         return false;
       });
       state.next = page.end ?? null;
@@ -621,26 +624,35 @@ export const readOlderThreads = async (
 export const hasReadWholeThreadList = (room: Room): boolean =>
   hasCompleteServerThreadList(room) || olderThreadLists.get(room)?.next === null;
 
+// Undefined means the listing has not proved whether the thread is present.
 export const isListedThread = (room: Room, id: string): boolean | undefined => {
   if (hasCompleteServerThreadList(room)) return !!getThreadListRoot(room, id);
   const older = olderThreadLists.get(room);
   if (!older) return;
   const skipped = older.skipped.get(id);
-  return older.next === null || skipped === false
-    ? skipped === true || !!room.getThread(id) || !!getThreadListRoot(room, id)
+  return older.next === null || skipped === 'no replies'
+    ? skipped === 'saved' || !!room.getThread(id) || !!getThreadListRoot(room, id)
     : undefined;
 };
 
 export const loadSkippedThread = (room: Room, id: string): Promise<void> | undefined => {
+  const signal = room.client.getBackgroundAbortSignal();
+  if (signal.aborted || room.getThread(id)) return;
   const state = olderThreadLists.get(room);
-  if (!state?.skipped.get(id) || room.getThread(id)) return;
-  return room.client.fetchRoomEvent(room.roomId, id).then((root) => {
-    if (olderThreadLists.get(room) !== state) return;
+  const status = state?.skipped.get(id);
+  if (!status) {
+    const requested = requestedRoots.get(room) ?? new Set<string>();
+    requested.add(id);
+    requestedRoots.set(room, requested);
+  }
+  if (!state || status !== 'saved') return;
+  return room.client.fetchRoomEvent(room.roomId, id, { abortSignal: signal }).then((root) => {
+    if (signal.aborted || olderThreadLists.get(room) !== state) return;
     if (room.getThread(id)) return state.onLoaded?.();
     const bundle = root.unsigned?.['m.relations']?.[THREAD_RELATION_TYPE.name] as
       IThreadBundledRelationship | undefined;
     if (bundle?.latest_event && bundle.count > 0) processListedRoots(room, [root]);
-    else state.skipped.set(id, false);
+    else state.skipped.set(id, 'no replies');
     state.onLoaded?.();
   });
 };

@@ -166,7 +166,7 @@ import * as checkpointModel from './allThreadsCheckpointModel';
 import * as checkpointProjections from './allThreadsProjection';
 import * as allThreadsModel from './allThreadsModel';
 import { useJoinedRoomThreadLists } from '../page/useJoinedRoomThreadLists';
-import { useInitializeShownThread } from '../useInitializeShownThread';
+import { SHOWN_THREAD_DWELL_MS, useInitializeShownThread } from '../useInitializeShownThread';
 import { useAllThreadsCheckpoint } from './useAllThreadsCheckpoint';
 import { createAllThreadsRoomSnapshot } from './allThreadsRoomSnapshot';
 import { filterAndSortMultiRoomThreads } from './allThreadsModel';
@@ -5077,6 +5077,14 @@ it('loads an already mounted card and matching rows from the last seven days', a
   const { room, raw, recent, kept, pages, saveRows, wrapper } = olderIOS();
   stubResizeObserver();
   stubCompactLayout({ viewAttr: 'data-space-threads-list' });
+  room.currentState.setStateEvents([
+    new MatrixEvent({
+      ...root().event,
+      type: StateEvent.RoomPowerLevels,
+      state_key: '',
+      content: { users: { [ME]: 0 }, state_default: 50 },
+    }),
+  ]);
   const mounted = raw('$mounted', recent - 20);
   const newRow = raw('$new-row', Date.now() - 6 * DAY_MS);
   await saveRows(kept, mounted, newRow);
@@ -5094,6 +5102,10 @@ it('loads an already mounted card and matching rows from the last seven days', a
     expect(view.container.querySelector('[data-thread-root-id="$mounted"]')).not.toBeNull()
   );
   expect(room.getThread(mounted.event_id)).toBeNull();
+  act(() => {
+    room.client.emit(ClientEvent.Sync, SyncState.Syncing, null, {});
+  });
+  await act(() => new Promise((resolve) => setTimeout(resolve, SHOWN_THREAD_DWELL_MS + 25)));
   await act(async () => older.resolve());
   await waitFor(() => expect(room.getThread(mounted.event_id)?.id).toBe(mounted.event_id));
   expect(room.getThread(newRow.event_id)?.id).toBe(newRow.event_id);
@@ -5380,22 +5392,33 @@ it.each([7, 14, null, undefined])(
   }
 );
 
-it.each(['empty cache', 'disabled cache', 'standalones only'])(
-  'loads unknown threads with %s',
-  async (cache) => {
-    const { room, kept, pages, open } = olderIOS();
-    if (cache === 'disabled cache') vi.stubGlobal('indexedDB', undefined);
-    else if (cache === 'standalones only')
-      await seedFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
-        fact('$standalone', 'Just a note'),
-      ]);
+it.each(['all', 'space'] as const)(
+  'reuses a finished %s list after every thread was loaded',
+  async (scope) => {
+    const { room, kept, tokens, pages, saveRows, open } = olderIOS();
+    await saveRows(kept);
+    kept.unsigned['m.relations']['m.thread'].count = 3;
     pages([kept]);
-    const view = open('all');
+    const view = open(scope);
     await waitFor(() => expect(view.result.current.isSettled).toBe(true));
-    expect(roomThreadListIsListed(room)).toBe(true);
-    expect(room.getThread(kept.event_id)?.serverThreadSummary?.count).toBe(2);
+    expect(room.getThread(kept.event_id)?.serverThreadSummary?.count).toBe(3);
+    await waitFor(async () => expect(await savedIds(ORCHARD)).toContain(kept.event_id));
+    view.unmount();
+    const back = open(scope);
+    await waitFor(() => expect(back.result.current.isSettled).toBe(true));
+    expect(tokens).toEqual([null, 'older']);
+    expect(roomThreadListIsListed(room)).toBe(false);
   }
 );
+
+it('loads unknown threads with a disabled cache', async () => {
+  const { room, kept, pages, open } = olderIOS();
+  vi.stubGlobal('indexedDB', undefined);
+  pages([kept]);
+  const view = open('all');
+  await waitFor(() => expect(view.result.current.isSettled).toBe(true));
+  expect(room.getThread(kept.event_id)?.serverThreadSummary?.count).toBe(2);
+});
 
 it.each(['all', 'space'] as const)(
   'keeps a card in %s read after its cached reply leaves the viewport',

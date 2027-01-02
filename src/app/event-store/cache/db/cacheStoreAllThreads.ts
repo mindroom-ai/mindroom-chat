@@ -348,7 +348,7 @@ export const saveAllThreadsLocation = async (
   }
 };
 
-export const THREAD_RESTORE_LIMIT = 20_000;
+export const THREAD_RESTORE_LIMIT = 100_000;
 
 export type ThreadFactCursor = { roomId: string; activity: number; id: string };
 type Query = {

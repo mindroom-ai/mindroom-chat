@@ -46,7 +46,8 @@ import { pendingThreadReplyCount } from './threadReplyCounts';
 /** Roots per thread list page. */
 const PAGE_SIZE = 30;
 
-export const skippedThreadRoots = new WeakMap<Room, Map<string, boolean>>();
+// The gap reader shares the saved roots and no-reply results without depending on the event store.
+export const skippedThreadRoots = new WeakMap<Room, Map<string, 'saved' | 'no replies'>>();
 const MAX_TIMER_DELAY_MS = 2 ** 31 - 1; // Browsers store timeout delays as signed 32-bit integers.
 
 const isRateLimited = (error: unknown): boolean =>
@@ -328,7 +329,7 @@ const relistSince = async (
       }
       const ts = wireActivityTs(raw, bundle);
       const thread = raw.event_id ? room.getThread(raw.event_id) : undefined;
-      if (!thread && raw.event_id && skippedRoots?.get(raw.event_id))
+      if (!thread && raw.event_id && skippedRoots?.get(raw.event_id) === 'saved')
         return { raw, ts, stale: false, skipped: true };
       // A missing root can share the watermark, with more ties on the next page.
       if (!thread) return { raw, ts, stale: Boolean(raw.event_id) && since > 0 && ts === since };
