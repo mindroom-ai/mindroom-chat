@@ -319,7 +319,7 @@ test('full-screen stepping waits for an inline media edit to be cancelled or sav
     const content: unknown = (await saved).request().postDataJSON();
     expect(content).toMatchObject({
       'm.relates_to': { rel_type: 'm.replace', event_id: id },
-      'm.new_content': { body: 'Keep this orchard caption' },
+      'm.new_content': { body: 'Keep this orchard caption', filename: 'orchard-replacement.png' },
     });
   } finally {
     release();

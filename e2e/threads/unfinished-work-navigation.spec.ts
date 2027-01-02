@@ -135,6 +135,7 @@ test('unfinished kept-thread work survives main-thread changes and blocks replac
   const draft = composer(side(page));
   const expectPinned = async () => {
     await expect(side(page)).toHaveCount(1);
+    await expect(side(page).getByRole('region', { name: QUESTION })).toBeVisible();
     await expect(draft).toHaveText(DRAFT);
   };
   const expectKept = async (value: string) => {
@@ -160,9 +161,11 @@ test('unfinished kept-thread work survives main-thread changes and blocks replac
 
   await nav.getByRole('link', { name: 'All threads', exact: true }).click();
   await expect(page).toHaveURL((url) => url.pathname === '/threads/');
+  await expect(page.locator('[data-space-threads-list]')).toBeVisible();
   await expectPinned();
   await page.goBack();
   await expect(page).toHaveURL((url) => decodeURIComponent(url.pathname).includes(garden));
+  await expect(card(page, other)).toBeVisible();
   await expectPinned();
 
   await field.fill(ANSWER);

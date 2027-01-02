@@ -124,16 +124,16 @@ All and Space restore up to 5,000 distinct roots across their eligible rooms, sa
 
 ### Unfinished conversation work when navigating
 
-Full-thread Previous and Next preserve a recoverable composer draft but wait for a media edit to be cancelled or saved.
-An open workflow question with a nonblank unsent answer holds stepping.
-Closing the question or clearing the answer lifts that hold.
-Unsent workflow answers are local to the mounted editor and are not restored as composer drafts after it unmounts.
+Full-thread Previous and Next preserve a recoverable composer draft but wait for an open message edit, including a media edit, to be cancelled or saved.
+An unsent workflow answer holds stepping only while the question is open and the answer is nonblank.
+A recoverable composer draft can be restored after unmount, but an unsent workflow answer is local to its mounted editor.
 An in-flight attachment preparation can still hold stepping, and stepping is unavailable while a side thread is kept.
 Back and a committed phone swipe explicitly leave the thread; returning restores the composer draft.
 A cancelled swipe leaves both editors in place.
 Changing the main thread or switching between rooms in the same view can leave the side editor mounted and does not make its answer a reason to block the main navigation.
 Moving between a room and an All threads overview restores the kept thread's composer draft and pin.
-Replacing the kept thread waits for unfinished work in that panel; explicitly closing it removes the pin without a navigation hold.
+Transient work in the kept thread, such as an unsent workflow answer or an open message edit, blocks replacement; a recoverable draft alone does not.
+Explicitly closing the kept thread removes the pin without a navigation hold.
 
 ### Searching downloaded history
 
