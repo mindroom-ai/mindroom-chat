@@ -65,9 +65,7 @@ const isCredentialFreeWebUrl = (url: string): boolean => {
 };
 
 const addTextUrls = (text: string, urls: Set<string>): void => {
-  // Linkify can swallow a Markdown closing parenthesis followed by a possessive.
-  const separated = text.replace(/(\]\((?:https?:\/\/|www\.)[^\s<>]*?\))(?=['’])/gi, '$1 ');
-  for (const link of findLinks(separated, { defaultProtocol: 'https' })) {
+  for (const link of findLinks(text, { defaultProtocol: 'https' })) {
     if (
       link.isLink &&
       link.type === 'url' &&

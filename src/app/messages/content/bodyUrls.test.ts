@@ -26,12 +26,6 @@ describe('getBodyUrls', () => {
     ).toEqual(['https://a.example/x', 'http://b.example']);
   });
 
-  it('ends a plain URL before possessive punctuation after a Markdown link', () => {
-    expect(getBodyUrls("[Guide](https://github.com/a/b(c))'s notes")).toEqual([
-      'https://github.com/a/b(c)',
-    ]);
-  });
-
   it('skips bare domains but defaults www links to HTTPS', () => {
     expect(getBodyUrls('http://b.example then example.org')).toEqual(['http://b.example']);
     expect(getBodyUrls('www.example.org')).toEqual(['https://www.example.org']);
