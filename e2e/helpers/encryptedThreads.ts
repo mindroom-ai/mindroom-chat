@@ -9,7 +9,12 @@ export const replyRow = (page: Page, id: string) =>
   page.locator(`[data-message-item][data-message-id="${id}"]`);
 
 // Compact sends a root and opens its thread. Use only server-confirmed IDs and the app's keys.
-export const seedEncryptedThreads = async (page: Page, reader: DisposableUser, query: string) => {
+export const seedEncryptedThreads = async (
+  page: Page,
+  reader: DisposableUser,
+  query: string,
+  rowCount = 48
+) => {
   const roomId = await createRoom(HOMESERVER, reader.accessToken, {
     name: 'Seed exchange',
     encrypted: true,
@@ -43,9 +48,9 @@ export const seedEncryptedThreads = async (page: Page, reader: DisposableUser, q
     return id;
   };
 
-  // More than the 40-event saved sync, with root-only hits, reply-only hits and misses.
+  // Root-only hits, reply-only hits and misses. The default exceeds saved sync coverage.
   const rows = [];
-  for (let index = 0; index < 48; index += 1) {
+  for (let index = 0; index < rowCount; index += 1) {
     const suffix = String(index).padStart(2, '0');
     const root = `LarkspurPod${suffix}${index % 3 === 0 ? ` ${query}` : ''}`;
     const reply = `CitrineBud${suffix}${index % 3 === 1 ? ` ${query}` : ''}`;
@@ -58,5 +63,6 @@ export const seedEncryptedThreads = async (page: Page, reader: DisposableUser, q
     await expect(roomViewSwitch(page)).toHaveAttribute('aria-pressed', 'true');
     rows.push({ id, root, replyId, reply });
   }
-  return { rows, roomId };
+  const hits = rows.filter(({ root, reply }) => root.includes(query) || reply.includes(query));
+  return { rows, roomId, hits: hits.reverse() };
 };
