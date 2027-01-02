@@ -225,13 +225,15 @@ function Fixture() {
                 entryByKey={entryByKey}
                 sections={isFlat ? undefined : sections}
                 needsYouActivityTs={isFlat ? undefined : needsYouActivityTs}
-                foldedSections={folded}
-                onReorderSections={() => undefined}
-                onToggleSectionFold={(id) =>
-                  setFolded((prev) =>
-                    prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
-                  )
-                }
+                sectionControls={{
+                  foldedSections: folded,
+                  laterSort: undefined,
+                  onReorder: () => undefined,
+                  onToggleFold: (id) =>
+                    setFolded((prev) =>
+                      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+                    ),
+                }}
                 roomsById={roomsById}
                 showRoomBadge
                 snoozeNow={NOW}

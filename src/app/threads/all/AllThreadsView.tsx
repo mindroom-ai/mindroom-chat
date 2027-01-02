@@ -20,8 +20,10 @@ import { Page } from '../../ui/page/Page';
 import { footerInset } from '../../ui/styles/RoomOverlay.css';
 import { ROOM_OVERVIEW_HEIGHT } from '../../ui/styles/threadHeaderInset';
 import { RoomThreadOverview } from '../overview/RoomThreadOverview';
-import type { CompactThreadLayout } from '../overview/compactRoomSections';
-import { isNeedsYouEmptyFiltered } from '../overview/compactThreadSections';
+import {
+  isNeedsYouEmptyFiltered,
+  shouldExpandCompactDone,
+} from '../overview/compactThreadSections';
 import { useCompactColumnsAvailable } from '../overview/useCompactColumnsAvailable';
 import { AllThreadsComposer } from './AllThreadsComposer';
 import { AllThreadsHeader } from './AllThreadsHeader';
@@ -62,6 +64,8 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
       ? scope.space.roomId
       : undefined;
   const outsideView = needsYouOutside !== undefined;
+  const pageRef = useRef<HTMLDivElement>(null);
+  const columnsAvailable = useCompactColumnsAvailable(pageRef);
   const {
     threadMembers,
     scopeKey,
@@ -77,7 +81,8 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
     displayKeys,
     matchedRoomIds,
     roomLatestActivityTs,
-    compactSections,
+    layout,
+    sectionControls,
     pinnedKeys,
     sectionsEnabled,
     snoozeNow,
@@ -93,7 +98,7 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
     sortControlSignature,
     setThreadSortFreezeState,
     updateFilter,
-    updateCompactSections,
+    onSelectLayout,
     resetFilters,
     applyView,
     getCurrentViewState,
@@ -105,8 +110,7 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
     sessionMemory,
     scrollMemory,
     checkpoint,
-  } = useAllThreadsController(scope, needsYouOutside);
-  const pageRef = useRef<HTMLDivElement>(null);
+  } = useAllThreadsController(scope, needsYouOutside, columnsAvailable);
   const onViewport = useAllThreadsCardReturn({
     hostRef: pageRef,
     ids: displayKeys,
@@ -174,18 +178,11 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
     scopeKey,
     flushSearch,
   });
-  const columnsAvailable = useCompactColumnsAvailable(pageRef);
   const columnsOffered = hasMindroomAgents && columnsAvailable;
-  const columnsEnabled = sectionsEnabled && columnsOffered && compactSections.columns;
   const { memberLookupRooms, hydratePeopleRooms, loadedMembersVersion, onRoomMounted } =
     threadMembers;
   const { effectiveFilterState } = result;
-  const { scope: scopeRules, resolved, sortBy, sortDirection, statusMode } = effectiveFilterState;
-  const layout: CompactThreadLayout = columnsEnabled
-    ? 'columns'
-    : sectionsEnabled
-      ? 'group'
-      : 'list';
+  const { scope: scopeRules, sortBy, sortDirection } = effectiveFilterState;
   const labelOf = (id: ScopeRuleId) =>
     getScopeRuleLabel(id, scopeGroups.options, (group) => t(SCOPE_GROUP_LABELS[group]));
   const roomsFacet =
@@ -285,12 +282,7 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
               searchResetKey={searchResetKey}
               layout={layout}
               showColumns={columnsOffered}
-              onSelectLayout={
-                hasMindroomAgents
-                  ? (nextLayout) =>
-                      updateCompactSections({ type: 'SET_LAYOUT', layout: nextLayout })
-                  : undefined
-              }
+              onSelectLayout={hasMindroomAgents ? onSelectLayout : undefined}
             />
             {/* Keep the reset below the controls, within the measured inset. */}
             {allIgnored && (
@@ -316,10 +308,9 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
           sections={sectionsEnabled ? result.sections : undefined}
           emptyNeedsYouFiltered={isNeedsYouEmptyFiltered(effectiveFilterState)}
           needsYouActivityTs={sectionsEnabled ? result.needsYouActivityTs : undefined}
-          foldedSections={compactSections.folded}
-          sectionOrder={compactSections.order}
-          columns={columnsEnabled}
-          expandDone={resolved === 'include' && statusMode !== 'or'}
+          sectionControls={sectionControls}
+          columns={layout === 'columns'}
+          expandDone={shouldExpandCompactDone(effectiveFilterState)}
           timeBands={
             sortBy === 'lastReply' && sortDirection === 'desc' && !effectiveSortFreezeState
           }
@@ -327,8 +318,6 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
           countPending={countPending}
           filterScopeKey={sortControlSignature}
           ignoredFilter={effectiveFilterState.ignored}
-          onToggleSectionFold={(id) => updateCompactSections({ type: 'TOGGLE_FOLD', id })}
-          onReorderSections={(order) => updateCompactSections({ type: 'REORDER_SECTIONS', order })}
           roomsById={roomsById}
           pinnedKeys={pinnedKeys}
           showRoomBadge={outsideView || scope.kind === 'all' || activeRoomIds.length > 1}

@@ -27,7 +27,7 @@ const warmSectionsByRoom = new WeakMap<
     threadRootIds: string[];
     sectionOrder: readonly CompactThreadSectionId[] | undefined;
     keepEmptyNeedsYou: boolean;
-    laterSort: CompactLaterSort | undefined;
+    laterSort: CompactLaterSort;
     result: SectionSnapshot;
   }
 >();
@@ -62,7 +62,7 @@ export const useCompactThreadSections = ({
   pinnedRootIds: readonly string[];
   sectionOrder?: readonly CompactThreadSectionId[];
   keepEmptyNeedsYou?: boolean;
-  laterSort?: CompactLaterSort;
+  laterSort: CompactLaterSort;
 }): SectionSnapshot | undefined => {
   const enabled = now !== undefined;
   const paused = usePanePaused();

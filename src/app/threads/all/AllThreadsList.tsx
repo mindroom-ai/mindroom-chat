@@ -17,10 +17,8 @@ import { StateEvent } from '../../matrix/types/room';
 import type { ThreadListOrder } from '../../navigation/threadListOrder';
 import type { CrossRoomThreadIndexEntry } from '../../threads/cross-room/crossRoomThreadIndex';
 import { getCrossRoomThreadIndexKey } from '../../threads/cross-room/crossRoomThreadIndexKey';
-import type {
-  CompactThreadSection,
-  CompactThreadSectionId,
-} from '../../threads/overview/compactThreadSections';
+import type { CompactThreadSection } from '../overview/compactThreadSections';
+import type { CompactSectionControls } from '../overview/useCompactSectionControls';
 import * as compactCss from '../../threads/overview/CompactRoomView.css';
 import { navigationIn } from '../overview/compactCardKeys';
 import { CompactThreadListShell } from '../overview/CompactThreadListShell';
@@ -80,12 +78,9 @@ export type AllThreadsListProps = {
   emptyNeedsYouFiltered?: boolean;
   needsYouActivityTs?: ReadonlyMap<string, number>;
   timeBands?: boolean;
-  foldedSections: readonly CompactThreadSectionId[];
+  sectionControls: CompactSectionControls;
   expandDone?: boolean;
-  sectionOrder?: readonly CompactThreadSectionId[];
   columns?: boolean;
-  onToggleSectionFold: (id: CompactThreadSectionId) => void;
-  onReorderSections: (order: CompactThreadSectionId[]) => void;
   roomsById: ReadonlyMap<string, SpaceRoomItem & Partial<Pick<ThreadRoomItem, 'badgeLabel'>>>;
   pinnedKeys?: readonly string[];
   showRoomBadge: boolean;
@@ -118,12 +113,9 @@ export function AllThreadsList({
   emptyNeedsYouFiltered,
   needsYouActivityTs,
   timeBands = false,
-  foldedSections,
+  sectionControls,
   expandDone = false,
-  sectionOrder,
   columns = false,
-  onToggleSectionFold,
-  onReorderSections,
   roomsById,
   pinnedKeys,
   showRoomBadge,
@@ -280,8 +272,8 @@ export function AllThreadsList({
       sections={sections}
       emptyNeedsYouFiltered={emptyNeedsYouFiltered}
       needsYouActivityTs={needsYouActivityTs}
-      sectionOrder={sectionOrder}
-      foldedSections={foldedSections}
+      sectionControls={sectionControls}
+      sectionsNow={snoozeNow}
       expandDone={expandDone}
       columnsMode={columns}
       suppressColumns={showLoading || !!emptyKey}
@@ -299,8 +291,6 @@ export function AllThreadsList({
       passive={passive}
       notice={notice}
       noticeWhenAllFolded={countPending ? loadingNotice : undefined}
-      onToggleFold={onToggleSectionFold}
-      onReorder={onReorderSections}
       prepareResolve={(key) => {
         const entry = entryByKey.get(key);
         const room = entry && roomsByIdRef.current.get(entry.roomId)?.room;
