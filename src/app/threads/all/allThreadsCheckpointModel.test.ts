@@ -41,21 +41,11 @@ it('matches detached listing evidence, but not missing text, waiting or unread r
   const room = setup();
   const event = root();
   const answer = reply('$answer', 200, 'Use compost');
-  const summary = {
-    count: 1,
-    latest_event: {
-      ...answer.event,
-      event_id: '$answer',
-      sender: WRITER,
-      type: 'm.room.message',
-      origin_server_ts: 200,
-      content: answer.getContent(),
-      unsigned: {},
-    },
-    current_user_participated: false,
-  };
+  event.setUnsigned({
+    'm.relations': { 'm.thread': { count: 1, latest_event: answer.event } },
+  });
   const discover = createThreadDiscoveryReader(room);
-  const listed = discover(event, null, summary);
+  const listed = discover(event, null, true);
   expect(listed).toMatchObject({ indexed: true, presentation: { preview: 'Use compost' } });
   const prior = { ...listed!, unread: false };
   expect(savedThreadMatchesListing(prior, listed)).toBe(true);
@@ -63,6 +53,7 @@ it('matches detached listing evidence, but not missing text, waiting or unread r
   for (const change of [
     { presentation: { ...prior.presentation!, preview: undefined } },
     { waitingIds: ['$approval'] },
+    { presentation: { ...prior.presentation!, people: [] } },
     { unread: true },
     { unreadReply: { eventId: '$answer', ts: 200 } },
   ])

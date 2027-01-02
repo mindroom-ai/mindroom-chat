@@ -30,7 +30,6 @@ type LoadSkipped = () => ReturnType<typeof loadSkippedThread>;
 type ShownInit = {
   thread?: Thread | null;
   load?: LoadSkipped;
-  loading?: boolean;
   syncCount: number;
   engine?: SyncEngine;
   travel?: ListTravel | undefined;
@@ -101,32 +100,19 @@ const startShownInits = () => {
     }
     shownInits.delete(attempt);
     const { engine, thread } = attempt;
-    let persist: (() => void) | undefined;
-    const initialize = (target: Thread) => {
-      const roomPersist = engine?.persist.forRoom(target.room);
-      if (engine && roomPersist)
-        persist = () => {
-          if (roomPersist.isCurrent() && hasLoadedFirstThreadPage(target))
-            void persistShownThreadPage(engine, target, roomPersist).catch(() => undefined);
-        };
-      return target.initialize();
-    };
-    const load = thread ? undefined : attempt.load?.();
-    attempt.loading = !!load;
-    const pending = thread
-      ? initialize(thread)
-      : load?.then((target) => target && initialize(target));
+    const roomPersist = thread && engine?.persist.forRoom(thread.room);
+    const pending = thread ? thread.initialize() : attempt.load?.();
     if (!pending) continue;
     activeInits += 1;
     const release = () => {
-      attempt.loading = false;
       activeInits -= 1;
       startShownInits();
     };
     // A failed initialization can be tried again on reconnect; it must release its lane.
     void pending.then(() => {
       release();
-      persist?.();
+      if (thread && engine && roomPersist?.isCurrent() && hasLoadedFirstThreadPage(thread))
+        void persistShownThreadPage(engine, thread, roomPersist).catch(() => undefined);
     }, release);
   }
   if (retryAfter < Infinity) retryInits = setTimeout(startShownInits, retryAfter);
@@ -384,7 +370,6 @@ export const useInitializeShownThread = (
     const onNewThread = (created: Thread) => {
       if (created.id !== threadRootId) return;
       card.thread = created;
-      if (card.armed?.loading) card.armed.thread = created;
       syncDwell(card);
     };
     const waiting = !thread && room && threadRootId;

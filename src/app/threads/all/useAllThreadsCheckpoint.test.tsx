@@ -5034,6 +5034,92 @@ const olderIOS = () => {
   return { ...visit, raw, recent, kept, omitted, tokens, pages, saveRows, open };
 };
 
+it('skips a saved thread after its complete SDK history was projected', async () => {
+  const { room, raw, recent, pages, open } = olderIOS();
+  const wire = raw('$complete', recent - 100);
+  const bundle = wire.unsigned['m.relations']['m.thread'];
+  bundle.count = 1;
+  const priorRoom = setup().roomById.get(ORCHARD)!;
+  const mapper = priorRoom.client.getEventMapper();
+  priorRoom.processListedThreadRoots([mapper(structuredClone(wire))], true, [wire]);
+  vi.mocked(priorRoom.client.http.authedRequest).mockImplementation((_method, path) =>
+    Promise.resolve(path.includes('/event/') ? wire : { chunk: [bundle.latest_event] })
+  );
+  const thread = priorRoom.getThread(wire.event_id)!;
+  await thread.initialize();
+  expect(hasLoadedEveryThreadReply(thread)).toBe(true);
+  const saved = captureLive(priorRoom, liveEntry(priorRoom, thread.rootEvent));
+  expect(saved.confirmedCount).toMatchObject({ viewerParticipated: undefined });
+  await seedFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [saved]);
+  pages([wire]);
+  const all = open('all');
+  await waitFor(() => expect(all.result.current.isSettled).toBe(true));
+  expect(room.getThread(wire.event_id)).toBeNull();
+  expect(all.result.current.displayKeys).toContain(
+    getCrossRoomThreadIndexKey(ORCHARD, wire.event_id)
+  );
+});
+
+it.each(['edit', 'reply', 'last reply', 'last reply before end'])(
+  'refreshes a skipped row after a live deletion of its %s',
+  async (kind) => {
+    const { room, raw, recent, pages, saveRows, open, wrapper } = olderIOS();
+    const id = '$repair';
+    const prior = raw(id, recent - 100);
+    const latest = prior.unsigned['m.relations']['m.thread'].latest_event;
+    const editId = '$answer-edit';
+    const survivor = raw(id, recent - 100, reply('$survivor', recent - 100, 'Surviving answer'));
+    survivor.unsigned['m.relations']['m.thread'].count = 1;
+    if (kind === 'edit')
+      latest.unsigned = {
+        'm.relations': {
+          'm.replace': {
+            ...latest,
+            event_id: editId,
+            origin_server_ts: recent - 90,
+            content: {
+              msgtype: 'm.text',
+              body: '* Edited answer',
+              'm.new_content': { msgtype: 'm.text', body: 'Edited answer' },
+              'm.relates_to': { rel_type: 'm.replace', event_id: latest.event_id },
+            },
+          },
+        },
+      };
+    await saveRows(prior);
+    const http = pages([prior], kind === 'last reply before end' ? 'older' : undefined);
+    const list = http.getMockImplementation()!;
+    http.mockImplementation((...args) =>
+      decodeURIComponent(args[1]).endsWith(`/event/${id}`)
+        ? Promise.resolve(
+            kind.startsWith('last reply')
+              ? { ...prior, unsigned: {} }
+              : kind === 'edit'
+                ? raw(id, recent - 100)
+                : survivor
+          )
+        : list(...args)
+    );
+    renderHook(useCrossRoomThreadIndex, { wrapper });
+    const view = open('all');
+    const key = getCrossRoomThreadIndexKey(ORCHARD, id);
+    await waitFor(() => expect(view.result.current.isSettled).toBe(true));
+    expect(view.result.current.displayKeys).toContain(key);
+    expect(room.getThread(id)).toBeNull();
+    await act(() =>
+      deleteRoomEventsFromCache(SESSION, ORCHARD, [kind === 'edit' ? editId : latest.event_id!])
+    );
+    await waitFor(() => {
+      if (kind.startsWith('last reply')) expect(view.result.current.displayKeys).not.toContain(key);
+      else
+        expect(
+          view.result.current.result.entryByKey.get(key)?.threadRecord.presentation
+            .latestReplyPreviewText
+        ).toBe(kind === 'edit' ? 'Answer $repair' : 'Surviving answer');
+    });
+  }
+);
+
 it('keeps matching rows in order, drops an omitted row, and shares the completed read with Space', async () => {
   const { room, kept, omitted, tokens, pages, saveRows, open } = olderIOS();
   await saveRows(kept, omitted);
@@ -5067,7 +5153,7 @@ it('keeps matching rows in order, drops an omitted row, and shares the completed
 });
 
 it('loads new replies, reply edits, removed edits, titles, root edits and fewer replies', async () => {
-  const { room, raw, recent, pages, saveRows, open } = olderIOS();
+  const { room, raw, recent, pages, saveRows, open, wrapper } = olderIOS();
   const ts = recent - 100;
   const changeEdit = <T extends MatrixEvent['event']>(event: T, body: string) => ({
     ...event,
@@ -5115,6 +5201,7 @@ it('loads new replies, reply edits, removed edits, titles, root edits and fewer 
     raw('$fewer', ts),
   ];
   await saveRows(...before);
+  await deleteRoomEventsFromCache(SESSION, ORCHARD, ['$undo-edit-reply-edit']);
   const after = [
     raw('$new', ts, reply('$newest', ts + 2, 'A new reply')),
     raw('$edit', ts, new MatrixEvent(revisedAnswer('$edit', 'Edited reply'))),
@@ -5133,6 +5220,7 @@ it('loads new replies, reply edits, removed edits, titles, root edits and fewer 
   ];
   after[5]!.unsigned['m.relations']['m.thread'].count = 1;
   pages(after);
+  renderHook(useCrossRoomThreadIndex, { wrapper });
   const view = open('all');
   const card = (id: string) =>
     view.result.current.result.entryByKey.get(getCrossRoomThreadIndexKey(ORCHARD, id));
@@ -5152,27 +5240,15 @@ it('loads new replies, reply edits, removed edits, titles, root edits and fewer 
   expect(after.every(({ event_id }) => room.getThread(event_id)?.serverThreadSummary)).toBe(true);
 });
 
-it('loads old sidebar pins, active runs and snoozes, but not quiet rows', async () => {
+it('loads old sidebar pins and snoozes, but not quiet rows', async () => {
   const { room, store, raw, recent, kept, pages, saveRows, open } = olderIOS();
-  const [pin, run, snooze, woke] = ['$pin', '$run', '$snooze', '$woke'].map((id) =>
-    raw(id, recent - 100)
-  );
+  const [pin, snooze, woke] = ['$pin', '$snooze', '$woke'].map((id) => raw(id, recent - 100));
   store.set(makeThreadSidebarPreferencesAtom(ME), {
     type: 'TOGGLE_PIN',
     threadKey: getCrossRoomThreadIndexKey(ORCHARD, '$pin'),
   });
   const now = Date.now();
-  const agent = sectionAgentMember(room).getStateKey()!;
   room.currentState.setStateEvents([
-    new MatrixEvent({
-      ...root().event,
-      event_id: '$active',
-      type: MINDROOM_ACTIVE_RUNS_EVENT,
-      sender: agent,
-      state_key: agent,
-      origin_server_ts: now,
-      content: { version: 1, updated_at: now, threads: [{ thread_id: '$run' }] },
-    }),
     ...['$snooze', '$woke'].map(
       (id, i) =>
         new MatrixEvent({
@@ -5189,14 +5265,13 @@ it('loads old sidebar pins, active runs and snoozes, but not quiet rows', async 
         })
     ),
   ]);
-  const rows = [pin!, run!, snooze!, woke!, kept];
+  const rows = [pin!, snooze!, woke!, kept];
   await saveRows(...rows);
   pages(rows);
   const all = open('all');
   await waitFor(() => expect(all.result.current.isSettled).toBe(true));
   expect(rows.map(({ event_id }) => room.getThread(event_id)?.id)).toEqual([
     '$pin',
-    '$run',
     '$snooze',
     '$woke',
     undefined,

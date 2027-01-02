@@ -68,7 +68,11 @@ import { useAllThreadsRooms } from './useAllThreadsRooms';
 import { collectSectionHighlights, useSectionHighlightUpdates } from './useSectionHighlights';
 import { useVisibleThreadMembers } from './useVisibleThreadMembers';
 import { useAllThreadsCheckpoint } from './useAllThreadsCheckpoint';
-import { IOS_RECENT_THREAD_DAYS, useJoinedRoomThreadLists } from '../page/useJoinedRoomThreadLists';
+import {
+  IOS_DEFAULT_THREAD_DAYS,
+  IOS_SDK_THREAD_DAYS,
+  useJoinedRoomThreadLists,
+} from '../page/useJoinedRoomThreadLists';
 import { isNativeIOS } from '../../native/nativeSso';
 import { useRoomSignalsVersion } from '../cross-room/useWaitingSignals';
 import { useWorkflowDeadline } from '../cross-room/useWorkflowDeadline';
@@ -150,7 +154,7 @@ export function useAllThreadsController(
     () => ({
       ...createDefaultThreadFilterState(),
       ...(nativeIOS && !outsideView
-        ? { time: { kind: 'within' as const, days: IOS_RECENT_THREAD_DAYS } }
+        ? { time: { kind: 'within' as const, days: IOS_DEFAULT_THREAD_DAYS } }
         : {}),
     }),
     [nativeIOS, outsideView]
@@ -293,7 +297,9 @@ export function useAllThreadsController(
     checkpoint.priority,
     checkpoint.onListed,
     checkpoint.refresh,
-    withinDays,
+    checkpoint.olderRestorePending
+      ? Math.min(withinDays ?? Infinity, IOS_SDK_THREAD_DAYS)
+      : withinDays,
     checkpoint.readOlder
   );
   const mergedEntries = useMemo(

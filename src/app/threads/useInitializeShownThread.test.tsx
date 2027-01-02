@@ -286,9 +286,12 @@ describe('useInitializeShownThread', () => {
           expect(f.room.getThread(rootId)).toBeNull();
         } else {
           expect(f.room.getThread(rootId)?.rootEvent?.getId()).toBe(rootId);
+          expect(f.room.getThread(rootId)?.initialEventsFetched).toBe(false);
+          expect(f.requests.filter((path) => path.includes('/relations/'))).toHaveLength(0);
+          await f.settle();
           expect(f.room.getThread(rootId)?.initialEventsFetched).toBe(true);
           expect(f.requests.filter((path) => path.includes('/event/'))).toHaveLength(
-            mode === 'fail' ? 2 : 1
+            mode === 'fail' ? 3 : 2
           );
           expect(f.requests.filter((path) => path.includes('/relations/'))).toHaveLength(1);
         }

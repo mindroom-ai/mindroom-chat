@@ -9,13 +9,7 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
-import {
-  MatrixEvent,
-  THREAD_RELATION_TYPE,
-  type IThreadBundledRelationship,
-  type MatrixClient,
-  type Room,
-} from 'matrix-js-sdk';
+import { MatrixEvent, type MatrixClient, type Room } from 'matrix-js-sdk';
 import { startDeepTracePhase } from '../../diagnostics/deepTrace';
 import {
   ALL_THREADS_LOCATION_ROOM,
@@ -37,14 +31,8 @@ import {
 } from '../../navigation/interactionIdle';
 import { useOptionalSyncEngine } from '../../event-store/engine/engineContext';
 import { useLatestRef } from '../../lib/hooks/useLatestRef';
-import { waitForScheduledWork } from '../../lib/waitForScheduledWork';
 import { onSyncedEdit } from '../../matrix/client/syncedEdits';
-import {
-  isReplayingActiveRuns,
-  onActiveRunsLive,
-  roomActiveRuns,
-} from '../../matrix/protocol/activeRunsContract';
-import { roomThreadBackgroundJobs } from '../../matrix/protocol/threadBackgroundJobs';
+import { isReplayingActiveRuns, onActiveRunsLive } from '../../matrix/protocol/activeRunsContract';
 import { parseThreadSnooze } from '../../event-store/threads/threadSnooze';
 import { SNOOZED_TAG } from '../../event-store/threads/threadTags';
 import { QUIET_AFTER_MS } from '../../event-store/threads/threadWorkflow';
@@ -91,7 +79,6 @@ import type { StandaloneRoomEntries } from './standaloneThreadEntries';
 
 import { listedThreadRoots } from '../../event-store/threads/compactThreadRootData';
 import {
-  cameFromOlderThreadList,
   loadRoomThreads,
   readOlderThreads,
   roomThreadListHasFirstPage,
@@ -155,17 +142,11 @@ export function useAllThreadsCheckpoint({
   const opened = useMemo(() => {
     void scopeKey; // Changing scope starts a new mounted visit.
     const { roomById, searchRoomIds } = latest.current;
-    let finishRestore = () => {};
-    const firstRestore = new Promise<void>((resolve) => {
-      finishRestore = resolve;
-    });
     return {
       visit: openCheckpointVisit(mx, engine, global, space, roomById, searchRoomIds),
       reads: new WeakMap<Room, Map<string, string[]>>(),
       wake: undefined as (() => void) | undefined,
       loading: false,
-      firstRestore,
-      finishRestore,
     };
   }, [engine, global, latest, mx, scopeKey, space]);
   const { visit } = opened;
@@ -173,77 +154,49 @@ export function useAllThreadsCheckpoint({
     if (sessionId && global) retainGlobalVisit(mx, visit);
   }, [global, mx, sessionId, visit]);
   const [windowVersion, refreshWindow] = useReducer((n: number) => n + 1, 0);
+  const refreshSkipped = skipSavedThreads ? refreshWindow : undefined;
   const [olderVersion, retryOlder] = useReducer((n: number) => n + 1, 0);
   // The first read belongs to this opening, not to the retained catalogue.
   const [firstRead, finishFirstRead] = useState<typeof opened>();
   const readOlder = useCallback(
-    async (room: Room, signal: AbortSignal, cutoff?: number) => {
+    (room: Room, signal: AbortSignal, cutoff?: number) => {
       void olderVersion;
-      if (signal.aborted) return;
-      if (sessionId && !visit.placement) {
-        const restored = await waitForScheduledWork(signal, (run) => {
-          void opened.firstRestore.then(run);
-          return () => {};
-        });
-        if (!restored || signal.aborted) return;
-      }
       const held = visit.rooms.get(room.roomId);
       if (
         !visit.placement ||
         held?.room !== room ||
-        !held.current() ||
         room.hasEncryptionStateEvent() ||
-        !held.read().size
-      ) {
-        await loadRoomThreads(room, refreshWindow, signal, { resume: true, cutoff });
-        return;
-      }
+        !held.hasRestoredRows()
+      )
+        return loadRoomThreads(room, refreshWindow, signal, { resume: true, cutoff });
       const discover = createThreadDiscoveryReader(room);
       const sidebar = makeThreadSidebarPreferencesAtom(room.myUserId);
-      // Live threads and Activity read the SDK index, not the saved rows.
+      // The sidebar reads the SDK index, not the saved rows.
       const needsLiveIndex = (id: string) => {
-        const snooze = parseThreadSnooze(
-          getRoomThreadTagSnapshotMap(room).get(id)?.content.tags?.[SNOOZED_TAG]
-        );
+        const tag = getRoomThreadTagSnapshotMap(room).get(id)?.content.tags?.[SNOOZED_TAG];
+        const { pinnedThreadKeys } = store.get(sidebar);
         return (
-          store
-            .get(sidebar)
-            .pinnedThreadKeys.includes(getCrossRoomThreadIndexKey(room.roomId, id)) ||
-          roomActiveRuns(room).threads.has(id) ||
-          roomThreadBackgroundJobs(room).has(id) ||
-          (snooze && snooze.untilTs > Date.now() - QUIET_AFTER_MS)
+          pinnedThreadKeys.includes(getCrossRoomThreadIndexKey(room.roomId, id)) ||
+          (parseThreadSnooze(tag)?.untilTs ?? 0) > Date.now() - QUIET_AFTER_MS
         );
       };
-      try {
-        await readOlderThreads(room, {
-          scope: held.fence,
-          signal,
-          cutoff,
-          onLoaded: refreshWindow,
-          isSaved: (raw) => {
-            const id = raw.event_id;
-            if (!id) return false;
-            const saved = held.read().get(id)?.fact;
-            if (
-              !saved ||
-              needsLiveIndex(id) ||
-              visit.viewport?.anchors.some(
-                ({ roomId, rootId }) => roomId === room.roomId && rootId === id
-              )
-            )
-              return false;
-            const event = new MatrixEvent({ ...raw, room_id: room.roomId });
-            const summary = event.getServerAggregatedRelation<IThreadBundledRelationship>(
-              THREAD_RELATION_TYPE.name
-            );
-            return savedThreadMatchesListing(saved, discover(event, null, summary));
-          },
-        });
-      } finally {
+      return readOlderThreads(room, {
+        scope: held.fence,
+        signal,
+        cutoff,
+        onLoaded: refreshWindow,
+        isSaved: (raw) => {
+          const id = raw.event_id;
+          const saved = id ? held.read().get(id)?.fact : undefined;
+          if (!saved || needsLiveIndex(saved.id)) return false;
+          const event = new MatrixEvent({ ...raw, room_id: room.roomId });
+          return savedThreadMatchesListing(saved, discover(event, null, true));
+        },
+      }).finally(() => {
         if (!signal.aborted) refreshWindow();
-      }
+      });
     },
-    [olderVersion, opened, sessionId, store, visit]
+    [olderVersion, store, visit]
   );
   const ready =
     !!visit.placement ||
@@ -466,7 +419,8 @@ export function useAllThreadsCheckpoint({
               lease,
               visit.dirty,
               valid ? facts : undefined,
-              global
+              global,
+              refreshSkipped
             )
           );
         }
@@ -509,10 +463,7 @@ export function useAllThreadsCheckpoint({
       more.current = undefined;
       opened.loading = true;
       return restore(after).finally(() => {
-        if (!after && !work.signal.aborted) {
-          if (space) finishFirstRead(opened);
-          opened.finishRestore();
-        }
+        if (!after && (space || skipSavedThreads) && !work.signal.aborted) finishFirstRead(opened);
         if (!current()) return;
         opened.loading = false;
         opened.wake?.();
@@ -536,6 +487,7 @@ export function useAllThreadsCheckpoint({
     visit,
     global,
     space,
+    refreshSkipped,
     skipSavedThreads,
   ]);
 
@@ -674,10 +626,7 @@ export function useAllThreadsCheckpoint({
         if (entry) entries.set(key, entry);
         else entries.delete(key);
         if (hydrated) roots.set(key, hydrated);
-        if (
-          (next && (global || !listed || !cameFromOlderThreadList(room.getThread(id)))) ||
-          (removed && global && !listed)
-        )
+        if (next || (removed && global && !listed))
           catalogue.push({ snapshot, id, row: removed ? undefined : next });
       });
     });
@@ -774,7 +723,7 @@ export function useAllThreadsCheckpoint({
     else if (visit.dirty.size) visit.timer ??= setTimeout(flush, CHECKPOINT_INTERVAL_MS);
     visit.rooms.forEach((held, id) => {
       if (!held.current()) {
-        if (skipSavedThreads) retryOlder();
+        if (refreshSkipped) retryOlder();
         visit.rooms.set(
           id,
           createAllThreadsRoomSnapshot(
@@ -782,24 +731,13 @@ export function useAllThreadsCheckpoint({
             captureAllThreadsWriteLease(sessionId, id),
             visit.dirty,
             undefined,
-            global
+            global,
+            refreshSkipped
           )
         );
       }
     });
-  }, [
-    flush,
-    global,
-    merged,
-    mx,
-    paused,
-    ready,
-    roomById,
-    sessionId,
-    space,
-    visit,
-    skipSavedThreads,
-  ]);
+  }, [flush, global, merged, mx, paused, ready, roomById, sessionId, space, visit, refreshSkipped]);
   useLayoutEffect(() => {
     if (clearSearchWindow(visit, scrollMemory.get(scopeKey), searchRoomIds)) refreshWindow();
     onSearch.current?.();
@@ -833,6 +771,8 @@ export function useAllThreadsCheckpoint({
     onListed: sessionId ? invalidateRoom : undefined,
     refresh: sessionId ? refreshWindow : undefined,
     readOlder: skipSavedThreads ? readOlder : undefined,
+    olderRestorePending:
+      skipSavedThreads && !!sessionId && !visit.placement && firstRead !== opened,
     onViewport: sessionId && visit.placement ? onViewport : undefined,
   };
 }

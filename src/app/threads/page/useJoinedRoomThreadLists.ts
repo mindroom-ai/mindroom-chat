@@ -19,7 +19,8 @@ import { isNavigationMotionActive, waitForInteractionIdle } from '../../navigati
 /** Rooms whose lists load at the same time; the rest wait their turn. */
 const PARALLEL_ROOMS = 3;
 const BACKGROUND_ROOM_GAP_MS = 500;
-export const IOS_RECENT_THREAD_DAYS = 14;
+export const IOS_DEFAULT_THREAD_DAYS = 14;
+export const IOS_SDK_THREAD_DAYS = 14;
 
 type ReadOlder = (room: Room, signal: AbortSignal, cutoff?: number) => Promise<void>;
 
@@ -60,7 +61,7 @@ export const useJoinedRoomThreadLists = (
   const roomIdsKey = (roomIds ?? joinedRoomIds).join('\0');
   const targetRoomIds = useMemo(() => (roomIdsKey ? roomIdsKey.split('\0') : []), [roomIdsKey]);
   const older =
-    allPages && (withinDays === null || (withinDays ?? 0) > IOS_RECENT_THREAD_DAYS)
+    allPages && (withinDays === null || (withinDays ?? 0) > IOS_SDK_THREAD_DAYS)
       ? readOlder
       : undefined;
   const attemptsRef = useRef<{
@@ -104,7 +105,7 @@ export const useJoinedRoomThreadLists = (
     const resume = breadthFirst || withinDays !== undefined;
     const now = Date.now();
     const cutoff = typeof withinDays === 'number' ? now - withinDays * DAY_MS : undefined;
-    const sdkCutoff = older ? now - IOS_RECENT_THREAD_DAYS * DAY_MS : cutoff;
+    const sdkCutoff = older ? now - IOS_SDK_THREAD_DAYS * DAY_MS : cutoff;
     const needsList = (room: Room) =>
       !attempted.has(room.roomId) && (!background || !roomThreadListHasFirstPage(room));
     const waiting = targetRooms.filter(needsList);

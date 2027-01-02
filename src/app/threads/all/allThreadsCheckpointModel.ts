@@ -3,11 +3,11 @@ import {
   RelationType,
   type IThreadBundledRelationship,
   type MatrixEvent,
+  THREAD_RELATION_TYPE,
   type Room,
   type Thread,
 } from 'matrix-js-sdk';
 import { compareReplacementRevision, isKnownRedactedEventId } from '../../matrix/eventRevision';
-import { getSerializedReplacementEventId } from '../../matrix/editEvent';
 import { isUnreadableYet } from '../../matrix/decryptionWaits';
 import { getSummaryLatestEvent } from '../../event-store/cache/cachedThreadSummary';
 import { arePlainValuesEqual } from '../../lib/arePlainValuesEqual';
@@ -76,7 +76,6 @@ import {
   getUnreadThreadReply,
   getThreadListRoot,
   isListedThread,
-  cameFromOlderThreadList,
 } from '../../event-store/threads/roomThreadList';
 import {
   buildCrossRoomThreadIndexEntry,
@@ -272,11 +271,14 @@ export const createThreadDiscoveryReader = (room: Room) => {
   return (
     event: MatrixEvent | undefined,
     thread: Thread | null,
-    summary: IThreadBundledRelationship | undefined = thread?.serverThreadSummary
+    fromListing = false
   ): AllThreadsFact | undefined => {
     if (!event) return undefined;
     const id = event.getId();
     // Opening a standalone can create an empty SDK thread without discovering any replies.
+    const summary = fromListing
+      ? event.getServerAggregatedRelation<IThreadBundledRelationship>(THREAD_RELATION_TYPE.name)
+      : thread?.serverThreadSummary;
     const wire = summary?.count === 0 ? undefined : summary;
     if (
       !id?.startsWith('$') ||
@@ -380,27 +382,24 @@ export const createThreadDiscoveryReader = (room: Room) => {
   };
 };
 
-const LISTING_FACT_KEYS = [
-  'senderId',
-  'rootTs',
-  'rootEdit',
-  'replyCount',
-  'confirmedCount',
-  'titleId',
-  'titleTs',
-  'titleEditId',
-  'replyId',
-  'replyTs',
-  'replyEdit',
-] as const;
-const LISTING_PRESENTATION_KEYS = [
-  'root',
-  'preview',
-  'title',
-  'latestSender',
-  'mentionsViewer',
-  'originalSenderIsViewer',
-] as const;
+const listingFields = (fact: AllThreadsFact, p: NonNullable<AllThreadsFact['presentation']>) => [
+  fact.senderId,
+  fact.rootTs,
+  fact.rootEdit,
+  fact.replyCount,
+  fact.titleId,
+  fact.titleTs,
+  fact.titleEditId,
+  fact.replyId,
+  fact.replyTs,
+  fact.replyEdit,
+  p.root,
+  p.preview,
+  p.title,
+  p.latestSender,
+  p.mentionsViewer,
+  p.originalSenderIsViewer,
+];
 
 export const savedThreadMatchesListing = (saved?: AllThreadsFact, listed?: AllThreadsFact) => {
   const a = saved?.presentation;
@@ -414,8 +413,8 @@ export const savedThreadMatchesListing = (saved?: AllThreadsFact, listed?: AllTh
     !saved.unread &&
     !saved.unreadReply &&
     saved.activity >= listed.activity &&
-    LISTING_FACT_KEYS.every((key) => arePlainValuesEqual(saved[key], listed[key])) &&
-    LISTING_PRESENTATION_KEYS.every((key) => arePlainValuesEqual(a[key], b[key]))
+    b.people.every((id) => a.people.includes(id)) &&
+    arePlainValuesEqual(listingFields(saved, a), listingFields(listed, b))
   );
 };
 
@@ -436,43 +435,13 @@ export const createCheckpointRoomReader = (
     detachedEvents?: AllThreadsLocalEvents,
     previous?: ThreadReplyObservation
   ): CheckpointProjection => {
-    const id = retainedFact?.id ?? live?.threadRootId;
-    const thread = id ? room.getThread(id) : null;
-    if (id && thread && !live && cameFromOlderThreadList(thread))
-      live = buildCrossRoomThreadIndexEntry({
-        room,
-        threadRootId: id,
-        currentUserId: userId,
-        ...snapshot(id),
-      });
     const record = live?.threadRecord;
-    let missingRootEdit: string | undefined;
-    let missingReplyEdit: string | undefined;
-    // A wire listing can omit a saved edit whose redaction never arrived in sync.
-    if (thread && retainedFact && cameFromOlderThreadList(thread)) {
-      const root = thread.rootEvent;
-      if (retainedFact.rootEdit && root && !getSerializedReplacementEventId(root))
-        missingRootEdit = retainedFact.rootEdit.eventId;
-      if (retainedFact.replyEdit) {
-        const reply = getBundledThreadPreviews(room, root, {
-          bundle: thread.serverThreadSummary,
-        }).reply;
-        if (
-          reply &&
-          reply.getId() === retainedFact.replyId &&
-          !getSerializedReplacementEventId(reply)
-        )
-          missingReplyEdit = retainedFact.replyEdit.eventId;
-      }
-    }
-    const stale =
-      missingRootEdit || missingReplyEdit
-        ? (id: string) => gone(id) || id === missingRootEdit || id === missingReplyEdit
-        : gone;
-    const fact = retainedFact && scrubAllThreadsFact(retainedFact, stale);
+    const id = retainedFact?.id ?? live?.threadRootId;
+    const fact = retainedFact && scrubAllThreadsFact(retainedFact, gone);
     if (!id || (retainedFact ? !fact : gone(id)) || detachedEvents?.root?.isRedacted())
       return { removed: true };
-    const restored = scrubAllThreadsLocalEvents(detachedEvents, stale);
+    const restored = scrubAllThreadsLocalEvents(detachedEvents, gone);
+    const thread = room.getThread(id);
     const visible = getPreferredVisibleThreadReplyEvents(thread);
     const indexed = live ? hasCheckpointThreadEvidence(room, id, fact) : !!fact?.indexed;
     const omissionProvesZero = !!fact?.indexed && !indexed;
