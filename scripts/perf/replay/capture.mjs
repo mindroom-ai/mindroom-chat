@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Read-only (GET-only) Matrix CS-API capture CLI for MindRoom Chat replay performance benchmarks.
 //
-// IMPORTANT — DEVICE SAFETY:
+// IMPORTANT: DEVICE SAFETY:
 // Calling GET /_matrix/client/v3/sync?since=... advances the homeserver's sync cursor (and
 // to-device delivery position) for the access token's device. Operators MUST use a fresh,
 // dedicated capture device/login and NEVER reuse an active MindRoom Chat session token.
@@ -11,15 +11,23 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const EPHEMERAL_TYPES = ['m.typing', 'm.receipt', 'io.mindroom.live', 'io.mindroom.subagents'];
+// The same events as SYNC_EPHEMERAL_TYPES in clientSyncPolicy.ts.
+const EPHEMERAL_TYPES = [
+  'm.typing',
+  'm.receipt',
+  'io.mindroom.live',
+  'io.mindroom.subagents',
+  'io.mindroom.workflow',
+];
 const DEFAULT_MAX_BLOB_BYTES = 2 * 1024 * 1024;
-const isRecord = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+export const isRecord = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const trimSlash = (url) => url.replace(/\/+$/, '');
 
 /** Inline JSON filter passed via GET /_matrix/client/v3/sync?filter=... (strictly GET-only). */
-export function buildCaptureSyncFilter(timelineLimit = 50) {
+export function buildCaptureSyncFilter(timelineLimit = 50, roomId) {
   return {
     room: {
+      ...(roomId && { rooms: [roomId] }),
       timeline: { limit: timelineLimit },
       state: { lazy_load_members: false },
       ephemeral: { types: [...EPHEMERAL_TYPES] },
@@ -28,7 +36,45 @@ export function buildCaptureSyncFilter(timelineLimit = 50) {
   };
 }
 
-/** Parse `mxc://server/mediaId` into `{ mxcUri, server, mediaId }`, or null when invalid. */
+// Also enforce the filter locally for homeservers that ignore it, including incremental sync.
+function selectSyncRoom(sync, roomId) {
+  const {
+    rooms,
+    account_data,
+    next_batch,
+    device_one_time_keys_count,
+    device_unused_fallback_key_types,
+  } = sync;
+  const join = rooms?.join?.[roomId];
+  const events = account_data?.events?.map((event) => {
+    if (event.type === 'm.direct' && isRecord(event.content)) {
+      const content = Object.fromEntries(
+        Object.entries(event.content)
+          .filter(([, ids]) => Array.isArray(ids) && ids.includes(roomId))
+          .map(([user]) => [user, [roomId]])
+      );
+      return { ...event, content };
+    }
+    if (event.type === 'io.mindroom.pinned_canvases' && Array.isArray(event.content?.canvases))
+      return {
+        ...event,
+        content: {
+          ...event.content,
+          canvases: event.content.canvases.filter((pin) => pin?.room_id === roomId),
+        },
+      };
+    return event;
+  });
+  return {
+    rooms: { join: join ? { [roomId]: join } : {} },
+    next_batch,
+    ...(events && { account_data: { events } }),
+    device_one_time_keys_count,
+    device_unused_fallback_key_types,
+  };
+}
+
+/** Parse `mxc://server/mediaId` into `{ mxcUri, key, server, mediaId }`, or null when invalid. */
 export function parseMxcUri(uri) {
   if (typeof uri !== 'string' || !uri.startsWith('mxc://')) return null;
   const rest = uri.slice(6);
@@ -36,65 +82,89 @@ export function parseMxcUri(uri) {
   if (slash <= 0 || slash === rest.length - 1) return null;
   const server = rest.slice(0, slash);
   const mediaId = rest.slice(slash + 1).split(/[/?#]/)[0];
-  return server && mediaId ? { mxcUri: `mxc://${server}/${mediaId}`, server, mediaId } : null;
+  const key = `${server}/${mediaId}`;
+  return server && mediaId ? { mxcUri: `mxc://${key}`, key, server, mediaId } : null;
+}
+
+export function visitRecords(value, visit, context, key) {
+  if (isRecord(value)) {
+    context = visit(value, context, key);
+    for (const [name, child] of Object.entries(value)) visitRecords(child, visit, context, name);
+  } else if (Array.isArray(value)) {
+    for (const child of value) visitRecords(child, visit, context);
+  }
+}
+
+export function messageTime(event, times, fallback, bundled) {
+  const relation = event.content?.['m.relates_to'];
+  if (relation?.rel_type === 'm.replace' && times.has(relation.event_id))
+    return times.get(relation.event_id);
+  if (bundled && fallback !== undefined) return fallback;
+  return Number.isFinite(event.origin_server_ts) ? event.origin_server_ts : fallback;
+}
+
+export function messageTimes(value) {
+  const times = new Map();
+  visitRecords(value, (event) => {
+    if (
+      typeof event.type === 'string' &&
+      typeof event.event_id === 'string' &&
+      Number.isFinite(event.origin_server_ts)
+    )
+      times.set(event.event_id, event.origin_server_ts);
+  });
+  return times;
 }
 
 /** Collect deduplicated `mxc://` refs, prioritizing `io.mindroom.long_text` sidecars over media. */
-export function extractMxcReferences(snapshot, liveEntries = []) {
+export function extractMxcReferences(
+  snapshot,
+  liveEntries = [],
+  { times = new Map(), hydrated } = {}
+) {
   const byKey = new Map();
-  const add = (uri, priority) => {
+  const add = (uri, priority, longTextTs, encryptedFile) => {
     const parsed = parseMxcUri(uri);
     if (!parsed) return;
-    const key = `${parsed.server}/${parsed.mediaId}`;
-    const prev = byKey.get(key);
-    if (!prev || priority < prev.priority) byKey.set(key, { ...parsed, key, priority });
+    const ref = byKey.get(parsed.key) ?? { ...parsed, priority, longTextTimes: new Set() };
+    ref.priority = Math.min(ref.priority, priority);
+    if (longTextTs !== undefined) ref.longTextTimes.add(longTextTs);
+    if (encryptedFile?.key) ref.encryptedFile = encryptedFile;
+    byKey.set(parsed.key, ref);
   };
-  const visitContent = (c) => {
+  const visitContent = (c, ts) => {
     if (!isRecord(c)) return;
-    const p = isRecord(c['io.mindroom.long_text']) ? 1 : 2;
-    add(c.url, p);
-    add(c.file?.url, p);
+    const longText = isRecord(c['io.mindroom.long_text']);
+    const p = longText ? 1 : 2;
+    for (const tag of c.formatted_body?.match?.(/<img\b(?:[^'"<>]|"[^"]*"|'[^']*')*>/gi) ?? []) {
+      const src = /\ssrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(tag);
+      if (src) add(decodeUrlEntities(src[1] ?? src[2] ?? src[3]), 2);
+    }
+    for (const uri of Object.keys(c['io.mindroom.inline_media'] ?? {})) add(uri, 2);
+    const longTextTs = longText ? (ts ?? 0) : undefined;
+    add(c.url, p, longTextTs);
+    add(c.file?.url, p, longTextTs, c.file);
     add(c.avatar_url, 2);
     add(c.info?.thumbnail_url, 2);
     add(c.info?.thumbnail_file?.url, 2);
     add(c.full_arguments_url, 1);
     add(c.full_arguments_file?.url, 1);
     const doc = c['io.mindroom.ui_action']?.canvas?.document;
-    if (isRecord(doc)) {
-      add(doc.mxc_url, 1);
-      add(doc.mxcUrl, 1);
-    }
-    if (isRecord(c['m.new_content'])) visitContent(c['m.new_content']);
+    add(doc?.url, 1);
+    add(doc?.file?.url, 1, undefined, doc?.file);
+    visitContent(c['m.new_content'], ts);
   };
-  const visitEvent = (ev) => {
-    if (!isRecord(ev)) return;
-    visitContent(ev.content);
-    const rels = ev.unsigned?.['m.relations'];
-    if (!isRecord(rels)) return;
-    visitEvent(rels['m.replace']);
-    const th = rels['m.thread'];
-    if (isRecord(th)) {
-      visitEvent(th.latest_event);
-      visitEvent(th['io.mindroom.latest_reply']);
-      visitEvent(th['io.mindroom.title']);
-    }
-  };
-  const visitSection = (r) => {
-    for (const ev of r?.state?.events ?? []) visitEvent(ev);
-    for (const ev of r?.timeline?.events ?? []) visitEvent(ev);
-  };
-  for (const r of Object.values(snapshot?.initialSync?.rooms?.join ?? {})) visitSection(r);
-  for (const r of Object.values(snapshot?.rooms ?? {})) {
-    for (const ev of [...(r?.threads ?? []), ...(r?.messagesTail ?? []), ...(r?.members ?? [])]) {
-      visitEvent(ev);
-    }
-    for (const list of Object.values(r?.threadRelations ?? {})) {
-      for (const ev of list ?? []) visitEvent(ev);
-    }
-  }
-  for (const e of liveEntries) {
-    for (const r of Object.values(e?.response?.rooms?.join ?? {})) visitSection(r);
-  }
+  const sections = [snapshot?.initialSync, ...liveEntries.map((row) => row?.response)].flatMap(
+    (sync) => Object.values(sync?.rooms?.join ?? {})
+  );
+  const events = sections.map((room) => [room?.state?.events, room?.timeline?.events]);
+  visitRecords([events, snapshot?.rooms], (event, inherited, key) => {
+    const ts = messageTime(event, times, inherited, key === 'm.replace');
+    if (typeof event.type === 'string' || typeof event.event_id === 'string')
+      visitContent(event.content, ts);
+    return ts;
+  });
+  visitRecords(hydrated, (value) => visitContent(value));
   return [...byKey.values()].sort((a, b) => a.priority - b.priority || a.key.localeCompare(b.key));
 }
 
@@ -113,20 +183,31 @@ export async function matrixGet(
   homeserver,
   token,
   pathAndQuery,
-  { binary = false, maxBytes = Infinity, fetchFn = fetch } = {}
+  { binary = false, maxBytes = Infinity, redirect = 'follow', fetchFn = fetch } = {}
 ) {
   const controller = new AbortController();
+  const endpoint =
+    /^\/_matrix\/(?:client|media)\/v\d+\/(?:rooms\/[^/]+\/|media\/|account\/)?(whoami|sync|threads|event|context|relations|messages|members|download|preview_url)(?=[/?]|$)/.exec(
+      pathAndQuery
+    )?.[1] ?? 'Matrix endpoint';
+  const label = `GET ${endpoint}`;
   const res = await fetchFn(`${trimSlash(homeserver)}${pathAndQuery}`, {
     method: 'GET',
+    redirect,
     headers: { Authorization: `Bearer ${token}` },
     signal: controller.signal,
+  }).catch(() => {
+    throw new Error(`${label} failed (network error)`);
   });
   if (!res.ok) {
-    const err = new Error(`GET ${pathAndQuery} failed with HTTP ${res.status}`);
+    const err = new Error(`${label} failed with HTTP ${res.status}`);
     err.status = res.status;
     throw err;
   }
-  if (!binary) return res.json();
+  if (!binary)
+    return res.json().catch(() => {
+      throw new Error(`${label} returned invalid JSON (HTTP ${res.status})`);
+    });
 
   const contentType = res.headers?.get?.('content-type') || 'application/octet-stream';
   const rawLen = res.headers?.get?.('content-length');
@@ -136,7 +217,7 @@ export async function matrixGet(
     await res.body?.cancel?.().catch(() => {});
     controller.abort();
     throw makeBlobTooLargeError(
-      `GET ${pathAndQuery} Content-Length ${contentLength} exceeds maxBytes ${maxBytes}`
+      `${label} Content-Length ${contentLength} exceeds maxBytes ${maxBytes}`
     );
   }
 
@@ -154,7 +235,7 @@ export async function matrixGet(
         if (total > maxBytes) {
           await reader.cancel().catch(() => {});
           controller.abort();
-          throw makeBlobTooLargeError(`GET ${pathAndQuery} stream exceeded maxBytes ${maxBytes}`);
+          throw makeBlobTooLargeError(`${label} stream exceeded maxBytes ${maxBytes}`);
         }
         chunks.push(buf);
       }
@@ -166,36 +247,271 @@ export async function matrixGet(
 
   const buffer = Buffer.from(await res.arrayBuffer());
   if (buffer.length > maxBytes) {
-    throw makeBlobTooLargeError(
-      `GET ${pathAndQuery} body ${buffer.length} exceeds maxBytes ${maxBytes}`
-    );
+    throw makeBlobTooLargeError(`${label} body ${buffer.length} exceeds maxBytes ${maxBytes}`);
   }
   return { buffer, contentType };
 }
 
 async function paginateGet(
-  homeserver,
-  token,
+  get,
   buildPath,
-  { maxPages, maxItems, tokenField, fetchFn }
+  {
+    maxPages = Infinity,
+    maxItems = Infinity,
+    tokenField = 'next_batch',
+    complete = false,
+    onPage,
+  } = {}
 ) {
   const items = [];
   let cursor = '';
+  const tokens = new Set();
   for (let i = 0; i < maxPages && items.length < maxItems; i += 1) {
     let page;
     try {
       const limit = Math.min(100, maxItems - items.length);
-      page = await matrixGet(homeserver, token, buildPath(cursor, limit), { fetchFn });
-    } catch (_err) {
+      page = await get(buildPath(cursor, limit));
+    } catch (err) {
+      if (complete) throw err;
       break;
     }
+    onPage?.(page);
+    if (complete && !Array.isArray(page.chunk)) throw new Error('Invalid thread relation page');
     const chunk = Array.isArray(page.chunk) ? page.chunk : [];
     items.push(...chunk);
     const next = page[tokenField];
-    if (!next || next === cursor || chunk.length === 0) break;
+    if (!next) break;
+    if (tokens.has(next)) {
+      if (complete) throw new Error('Thread relation pagination repeated a cursor');
+      break;
+    }
+    if (!complete && chunk.length === 0) break;
+    tokens.add(next);
     cursor = next;
   }
   return items.slice(0, maxItems);
+}
+
+/** The thread's root event, with the aggregations that `/event` may omit. */
+async function captureRoot(get, roomPath, rootId) {
+  const id = encodeURIComponent(rootId);
+  const root = await get(`${roomPath}/event/${id}`);
+  if (root.event_id !== rootId)
+    throw new Error('Homeserver did not return the --thread root event');
+  const context = await get(`${roomPath}/context/${id}?limit=0`).catch(() => undefined);
+  const relations = {
+    ...context?.event?.unsigned?.['m.relations'],
+    ...root.unsigned?.['m.relations'],
+  };
+  return Object.keys(relations).length
+    ? { ...root, unsigned: { ...root.unsigned, 'm.relations': relations } }
+    : root;
+}
+
+async function captureThreadRelations(get, roomPath, root) {
+  const read = (id, recurse, onPage) =>
+    paginateGet(
+      get,
+      (from, limit) =>
+        `${roomPath}/relations/${encodeURIComponent(id)}?dir=b&limit=${limit}` +
+        (recurse ? '&recurse=true' : '') +
+        (from ? `&from=${encodeURIComponent(from)}` : ''),
+      { complete: true, onPage }
+    );
+  let recursive = true;
+  // Depth 1 is only the root's own relations: edits and reactions on replies are at depth 2.
+  const first = await read(root, true, (page) => {
+    recursive &&= page.recursion_depth >= 2;
+  });
+  if (recursive) return first;
+  const seen = new Set([root]);
+  const rows = [];
+  const add = (events) => {
+    for (const event of events) {
+      if (typeof event?.event_id !== 'string' || !event.event_id)
+        throw new Error('Invalid event in thread relations');
+      if (!seen.has(event.event_id)) {
+        seen.add(event.event_id);
+        rows.push(event);
+      }
+    }
+  };
+  add(first);
+  for (const event of rows) {
+    try {
+      add(await read(event.event_id, false));
+    } catch (error) {
+      throw new Error(
+        `Homeserver returned only direct relations; could not read child relations: ${error.message}`,
+        { cause: error }
+      );
+    }
+  }
+  return rows;
+}
+
+/** Decrypt an attachment. MindRoom encrypts long-text files even in unencrypted rooms. */
+export function decryptAttachment(data, file) {
+  if (!file?.key) return data;
+  const decipher = crypto.createDecipheriv(
+    'aes-256-ctr',
+    Buffer.from(file.key.k, 'base64url'),
+    Buffer.from(file.iv, 'base64')
+  );
+  return Buffer.concat([decipher.update(data), decipher.final()]);
+}
+
+const decodeUrlEntities = (value) =>
+  value.replace(/&(?:amp|quot|apos|lt|gt|#(x[\da-f]+|\d+));/gi, (raw, n) => {
+    if (!n)
+      return { amp: '&', quot: '"', apos: "'", lt: '<', gt: '>' }[raw.slice(1, -1).toLowerCase()];
+    const cp = /^x/i.test(n) ? parseInt(n.slice(1), 16) : Number(n);
+    return cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : raw;
+  });
+
+// Match urlPreviewCache.ts and MatrixClient.getUrlPreview. Favicon requests omit ts.
+export function previewKey(value, ts) {
+  const url = URL.parse(value);
+  if (!url || !['https:', 'http:'].includes(url.protocol) || url.username || url.password) return;
+  url.hash = '';
+  return ts === undefined ? url.href : `${Math.floor(ts / 60_000) * 60_000}_${url.href}`;
+}
+
+export function lookupPreviewKey(previews, url, ts) {
+  const key = previewKey(url);
+  if (!key) return;
+  if (Number.isFinite(ts)) {
+    const timed = previewKey(url, ts);
+    if (Object.hasOwn(previews, timed)) return timed;
+  }
+  if (Object.hasOwn(previews, key)) return key;
+}
+
+export function trimMessageLink(raw) {
+  let depth = 0;
+  for (const paren of raw.matchAll(/[()]/g)) {
+    depth += paren[0] === '(' ? 1 : -1;
+    if (depth < 0) {
+      raw = raw.slice(0, paren.index);
+      break;
+    }
+  }
+  return raw.replace(/[.,!?:;\]}]+$/, '');
+}
+
+export function messageLinks(value, html) {
+  const body = decodeUrlEntities(html ? value.replace(/<[^>]*>/g, ' ') : value);
+  const links = [];
+  if (html) {
+    for (const [, quoted, single, unquoted] of value.matchAll(
+      /\b(?:href|src)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi
+    ))
+      links.push(decodeUrlEntities(quoted ?? single ?? unquoted).trim());
+  }
+  for (const [raw] of body.matchAll(/\b(?:https?:\/\/|www\.)[^\s<>"`]+/gi))
+    links.push(trimMessageLink(raw));
+  return links.map((url) => (/^www\./i.test(url) ? `https://${url}` : url));
+}
+
+const hiddenTags = /^(?:code|pre|mx-reply|style|script|textarea|option|noscript|iframe|template)$/;
+const inlineTags = /^(?:a|b|i|u|s|em|strong|sup|sub|span|font|del|ins|mark)$/;
+/**
+ * The links the app shows a preview for (messages/content/bodyUrls.ts). Asking for another one
+ * would make the homeserver open a link that its sender hid in a spoiler, a quote or closed details.
+ */
+export function previewLinks({ body, format, formatted_body: html }) {
+  if (format !== 'org.matrix.custom.html' || typeof html !== 'string' || !html)
+    return typeof body === 'string' ? messageLinks(body.replace(/^(?:>.*\n)+\n?/, ''), false) : [];
+  const open = [{}];
+  let shown = '';
+  for (const [raw, close, tag, attributes] of html.matchAll(
+    /<!--[^]*?-->|<(\/?)([a-z][\w-]*)((?:[^'"<>]|"[^"]*"|'[^']*')*)>|[^<]+|</gi
+  )) {
+    const parent = open.at(-1);
+    const name = tag?.toLowerCase();
+    if (!name) {
+      // A label is not where its link goes, even if it looks like another link.
+      if (!raw.startsWith('<!--') && !parent.hidden && parent.link === undefined) shown += raw;
+    } else if (close) {
+      const at = open.findLastIndex((element) => element.name === name);
+      if (at > 0) open.length = at;
+      if (!inlineTags.test(name)) shown += ' ';
+    } else {
+      const spoiler = /\sdata-mx-spoiler\b/i.test(attributes);
+      if (spoiler && !parent.hidden && parent.link !== undefined)
+        shown = shown.slice(0, parent.link);
+      const hidden =
+        (parent.closed && name === 'summary' ? parent.around : parent.hidden) ||
+        spoiler ||
+        hiddenTags.test(name) ||
+        /\sdata-mx-maths\b/i.test(attributes);
+      const closed = name === 'details' && !/\sopen\b/i.test(attributes);
+      const link = name === 'a' && /\shref\s*=/i.test(attributes) ? shown.length : parent.link;
+      if (!hidden && (name === 'img' || link !== parent.link)) shown += raw;
+      if (!/^(?:br|hr|img|input)$/.test(name) && !attributes.endsWith('/'))
+        open.push({ name, hidden: hidden || closed, closed, around: hidden, link });
+      if (hidden || !inlineTags.test(name)) shown += ' ';
+    }
+  }
+  return messageLinks(shown, true);
+}
+
+function collectPreviewUrls(value, urls, times, timestamp) {
+  visitRecords(
+    value,
+    (record, inherited, field) => {
+      const ts = messageTime(record, times, inherited, field === 'm.replace');
+      const minute = Math.floor((ts ?? 0) / 60_000) * 60_000;
+      for (const raw of previewLinks(record)) {
+        const url = previewKey(raw);
+        if (url) urls.set(previewKey(url, minute), { url, ts: minute });
+      }
+      return ts;
+    },
+    timestamp
+  );
+}
+
+export function faviconUrl(page) {
+  const { hostname = '', port } = URL.parse(page) ?? {};
+  const host = hostname.replace(/\.$/, '');
+  // Message links only ask for icons at the HTTPS origin of public-looking DNS names.
+  if (
+    port ||
+    !/^[a-z0-9.-]+\.[a-z][a-z0-9-]*$/i.test(host) ||
+    /(?:^matrix\.to$|\.(?:localhost|local|internal|lan|home|arpa|test|invalid|example|onion)$)/i.test(
+      host
+    )
+  )
+    return null;
+  return `https://${host}/favicon.ico`;
+}
+
+/** Load the snapshot, live deltas and optional previews from a capture directory. */
+export function loadCaptureDir(captureDir) {
+  const read = (name, parse, missing) => {
+    const file = path.join(captureDir, name);
+    if (missing !== undefined && !fs.existsSync(file)) return missing;
+    const text = fs.readFileSync(file, 'utf8');
+    try {
+      return parse(text);
+    } catch {
+      // The parser's own message would quote the private file.
+      throw new Error(`${name} is not valid JSON`);
+    }
+  };
+  const lines = (text) =>
+    text
+      .split('\n')
+      .filter((line) => line.trim())
+      .map((line) => JSON.parse(line));
+  return {
+    manifest: read('manifest.json', JSON.parse),
+    snapshot: read('snapshot.json', JSON.parse),
+    liveEntries: read('live.jsonl', lines, []),
+    previews: read('previews.json', JSON.parse, {}),
+    blobsDir: path.join(captureDir, 'blobs'),
+  };
 }
 
 /** Return true if `targetPath` lies inside a git repository or worktree. */
@@ -229,6 +545,8 @@ export function parseCaptureArgs(argv) {
     deviceId: '',
     out: '',
     rooms: [],
+    thread: '',
+    previews: false,
     duration: 60,
     maxThreads: 600,
     heavyThreads: 25,
@@ -237,6 +555,10 @@ export function parseCaptureArgs(argv) {
   };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
+    if (arg === '--previews') {
+      opts.previews = true;
+      continue;
+    }
     const next = argv[++i] ?? '';
     if (arg === '--homeserver') opts.homeserver = next;
     else if (arg === '--token-file') opts.tokenFile = next;
@@ -247,12 +569,15 @@ export function parseCaptureArgs(argv) {
         .split(',')
         .map((s) => s.trim())
         .filter(Boolean);
+    } else if (arg === '--thread') {
+      if (!next.startsWith('$')) throw new Error('--thread requires a root event id');
+      opts.thread = next;
     } else if (arg === '--duration') opts.duration = Number(next);
     else if (arg === '--max-threads') opts.maxThreads = Number(next);
     else if (arg === '--heavy-threads') opts.heavyThreads = Number(next);
     else if (arg === '--max-blobs') opts.maxBlobs = Number(next);
     else if (arg === '--max-blob-bytes') opts.maxBlobBytes = Number(next);
-    else throw new Error(`Unknown argument: ${arg}`);
+    else throw new Error('Unknown capture argument');
   }
   return opts;
 }
@@ -266,6 +591,8 @@ export async function runCapture(options) {
     out,
     allowInRepo = false,
     rooms: requestedRooms = [],
+    thread = '',
+    previews: capturePreviews = false,
     duration = 60,
     maxThreads = 600,
     heavyThreads = 25,
@@ -276,9 +603,11 @@ export async function runCapture(options) {
   if (!homeserver) throw new Error('Missing --homeserver');
   if (!token) throw new Error('Missing token (--token-file or MINDROOM_CAPTURE_TOKEN)');
   if (!out) throw new Error('Missing --out');
+  if (thread && requestedRooms.length !== 1)
+    throw new Error('--thread requires exactly one --rooms value');
   if (!allowInRepo && isInsideGitRepo(out)) {
     throw new Error(
-      `Refusing to write private capture inside a git repository (${path.resolve(out)}). ` +
+      'Refusing to write private capture inside a git repository. ' +
         'Choose an --out directory outside any git worktree (e.g. /tmp or ~/.cache).'
     );
   }
@@ -292,9 +621,9 @@ export async function runCapture(options) {
     );
   }
 
-  const whoami = await matrixGet(homeserver, token, '/_matrix/client/v3/account/whoami', {
-    fetchFn,
-  });
+  const get = (pathAndQuery, extra) =>
+    matrixGet(homeserver, token, pathAndQuery, { fetchFn, ...extra });
+  const whoami = await get('/_matrix/client/v3/account/whoami');
   if (durationMs > 0) {
     const actualDeviceId = typeof whoami.device_id === 'string' ? whoami.device_id : '';
     if (!actualDeviceId || actualDeviceId !== deviceId) {
@@ -313,12 +642,11 @@ export async function runCapture(options) {
 
   const userId = whoami.user_id;
   const viewerDomain = userId.includes(':') ? userId.slice(userId.indexOf(':') + 1) : 'localhost';
-  const filterParam = encodeURIComponent(JSON.stringify(buildCaptureSyncFilter(50)));
-  const initialSync = await matrixGet(
-    homeserver,
-    token,
-    `/_matrix/client/v3/sync?filter=${filterParam}&set_presence=offline&timeout=0`,
-    { fetchFn }
+  const roomFilter = thread ? requestedRooms[0] : undefined;
+  const limitSync = (sync) => (roomFilter ? selectSyncRoom(sync, roomFilter) : sync);
+  const filterParam = encodeURIComponent(JSON.stringify(buildCaptureSyncFilter(50, roomFilter)));
+  const initialSync = limitSync(
+    await get(`/_matrix/client/v3/sync?filter=${filterParam}&set_presence=offline&timeout=0`)
   );
   const joined = initialSync.rooms?.join ?? {};
   const allRoomIds = Object.keys(joined);
@@ -330,54 +658,57 @@ export async function runCapture(options) {
     ? requestedRooms.filter((id) => id in joined)
     : allRoomIds.filter((id) => !isSpace(id));
 
+  if (thread && !focusedRoomIds.length) throw new Error('The --thread room is not joined');
+
   const roomsCapture = {};
   for (const roomId of focusedRoomIds) {
     const encR = encodeURIComponent(roomId);
-    const threads = await paginateGet(
-      homeserver,
-      token,
-      (from, lim) =>
-        `/_matrix/client/v1/rooms/${encR}/threads?limit=${lim}` +
-        (from ? `&from=${encodeURIComponent(from)}` : ''),
-      { maxPages: 50, maxItems: maxThreads, tokenField: 'next_batch', fetchFn }
-    );
-    const score = (e) => e?.unsigned?.['m.relations']?.['m.thread']?.count ?? 0;
-    const latestTs = (e) =>
-      e?.unsigned?.['m.relations']?.['m.thread']?.latest_event?.origin_server_ts ??
-      e?.origin_server_ts ??
-      0;
+    const roomPath = `/_matrix/client/v3/rooms/${encR}`;
+    const relationsPath = `/_matrix/client/v1/rooms/${encR}`;
+    let threads;
     const threadRelations = {};
-    for (const root of [...threads]
-      .sort((a, b) => score(b) - score(a) || latestTs(b) - latestTs(a))
-      .slice(0, heavyThreads)) {
-      if (!root?.event_id) continue;
-      const encEv = encodeURIComponent(root.event_id);
-      const rels = await paginateGet(
-        homeserver,
-        token,
+    if (thread) {
+      threads = [await captureRoot(get, roomPath, thread)];
+      threadRelations[thread] = await captureThreadRelations(get, relationsPath, thread);
+    } else {
+      threads = await paginateGet(
+        get,
         (from, lim) =>
-          `/_matrix/client/v1/rooms/${encR}/relations/${encEv}/m.thread?dir=b&limit=${lim}` +
+          `${relationsPath}/threads?limit=${lim}` +
           (from ? `&from=${encodeURIComponent(from)}` : ''),
-        { maxPages: 10, maxItems: 1000, tokenField: 'next_batch', fetchFn }
+        { maxPages: 50, maxItems: maxThreads }
       );
-      threadRelations[root.event_id] = rels;
+      const score = (e) => e?.unsigned?.['m.relations']?.['m.thread']?.count ?? 0;
+      const latestTs = (e) =>
+        e?.unsigned?.['m.relations']?.['m.thread']?.latest_event?.origin_server_ts ??
+        e?.origin_server_ts ??
+        0;
+      for (const root of [...threads]
+        .sort((a, b) => score(b) - score(a) || latestTs(b) - latestTs(a))
+        .slice(0, heavyThreads)) {
+        if (!root?.event_id) continue;
+        const encEv = encodeURIComponent(root.event_id);
+        threadRelations[root.event_id] = await paginateGet(
+          get,
+          (from, lim) =>
+            `${relationsPath}/relations/${encEv}/m.thread?dir=b&limit=${lim}` +
+            (from ? `&from=${encodeURIComponent(from)}` : ''),
+          { maxPages: 10, maxItems: 1000 }
+        );
+      }
     }
     const prevBatch = joined[roomId]?.timeline?.prev_batch ?? '';
     const messagesTail = prevBatch
       ? await paginateGet(
-          homeserver,
-          token,
+          get,
           (from, lim) =>
-            `/_matrix/client/v3/rooms/${encR}/messages?dir=b` +
-            `&from=${encodeURIComponent(from || prevBatch)}&limit=${lim}`,
-          { maxPages: 5, maxItems: 500, tokenField: 'end', fetchFn }
+            `${roomPath}/messages?dir=b&from=${encodeURIComponent(from || prevBatch)}&limit=${lim}`,
+          { maxPages: 5, maxItems: 500, tokenField: 'end' }
         )
       : [];
     let members = [];
     try {
-      const mRes = await matrixGet(homeserver, token, `/_matrix/client/v3/rooms/${encR}/members`, {
-        fetchFn,
-      });
+      const mRes = await get(`${roomPath}/members`);
       if (Array.isArray(mRes.chunk)) members = mRes.chunk;
     } catch (_err) {
       // Initial sync state already holds member events.
@@ -392,12 +723,11 @@ export async function runCapture(options) {
     const endMs = startMs + durationMs;
     while (Date.now() < endMs) {
       const timeout = Math.max(100, Math.min(15_000, endMs - Date.now()));
-      const res = await matrixGet(
-        homeserver,
-        token,
-        `/_matrix/client/v3/sync?filter=${filterParam}&set_presence=offline` +
-          `&since=${encodeURIComponent(since)}&timeout=${timeout}`,
-        { fetchFn }
+      const res = limitSync(
+        await get(
+          `/_matrix/client/v3/sync?filter=${filterParam}&set_presence=offline` +
+            `&since=${encodeURIComponent(since)}&timeout=${timeout}`
+        )
       );
       const tauMs = Math.max(0, Date.now() - startMs);
       if (res.next_batch) since = res.next_batch;
@@ -409,34 +739,90 @@ export async function runCapture(options) {
 
   const snapshot = { initialSync, rooms: roomsCapture };
   const blobIndex = {};
-  for (const ref of extractMxcReferences(snapshot, liveEntries).slice(0, maxBlobs)) {
-    const encS = encodeURIComponent(ref.server);
-    const encM = encodeURIComponent(ref.mediaId);
+  const times = capturePreviews ? messageTimes([snapshot, liveEntries]) : new Map();
+  const refs = extractMxcReferences(snapshot, liveEntries, { times });
+  const hydratedRefs = [];
+  const attempted = new Set();
+  let blobsTooLarge = 0;
+  const download = async (ref) => {
+    if (attempted.has(ref.key)) return;
+    attempted.add(ref.key);
+    if (attempted.size > maxBlobs) return;
+    const mediaPath = `/download/${encodeURIComponent(ref.server)}/${encodeURIComponent(ref.mediaId)}`;
+    const options = { binary: true, maxBytes: maxBlobBytes };
     let dl;
     try {
-      dl = await matrixGet(homeserver, token, `/_matrix/client/v1/media/download/${encS}/${encM}`, {
-        binary: true,
-        maxBytes: maxBlobBytes,
-        fetchFn,
+      dl = await get(`/_matrix/client/v1/media${mediaPath}`, options).catch((err) => {
+        if (err.code === 'BLOB_TOO_LARGE') throw err;
+        return get(`/_matrix/media/v3${mediaPath}`, options);
       });
     } catch (err) {
-      if (err?.code === 'BLOB_TOO_LARGE') continue;
-      try {
-        dl = await matrixGet(homeserver, token, `/_matrix/media/v3/download/${encS}/${encM}`, {
-          binary: true,
-          maxBytes: maxBlobBytes,
-          fetchFn,
-        });
-      } catch (_fallbackErr) {
-        continue;
-      }
+      if (err.code === 'BLOB_TOO_LARGE') blobsTooLarge += 1;
+      return;
     }
-    if (!dl || dl.buffer.length > maxBlobBytes) continue;
     const sha = crypto.createHash('sha256').update(dl.buffer).digest('hex');
     const blobPath = path.join(blobsDir, sha);
     if (!fs.existsSync(blobPath)) fs.writeFileSync(blobPath, dl.buffer, { mode: 0o600 });
     blobIndex[ref.key] = { file: sha, contentType: dl.contentType, bytes: dl.buffer.length };
+    return dl.buffer;
+  };
+  const urls = new Map();
+  if (capturePreviews) collectPreviewUrls([snapshot, liveEntries], urls, times);
+  for (const ref of refs.filter((entry) => entry.priority === 1)) {
+    const buffer = await download(ref);
+    if (!buffer || !ref.longTextTimes.size) continue;
+    let text;
+    try {
+      text = decryptAttachment(buffer, ref.encryptedFile).toString('utf8');
+    } catch {
+      continue; // The sidecar exists but cannot be hydrated.
+    }
+    let body;
+    try {
+      body = JSON.parse(text);
+      hydratedRefs.push(...extractMxcReferences(undefined, [], { hydrated: body }));
+    } catch (_err) {
+      body = { body: text };
+    }
+    if (capturePreviews)
+      for (const ts of ref.longTextTimes) collectPreviewUrls(body, urls, times, ts);
   }
+  if (capturePreviews) {
+    const previews = {};
+    for (const { url } of [...urls.values()]) {
+      const icon = faviconUrl(url);
+      if (icon) urls.set(icon, { url: icon });
+    }
+    for (const [key, { url, ts }] of urls) {
+      const query = new URLSearchParams({ url });
+      if (ts !== undefined) query.set('ts', String(ts));
+      const result = await get(`/_matrix/client/v1/media/preview_url?${query}`, {
+        redirect: ts === undefined ? 'error' : 'follow',
+      })
+        .catch((err) => {
+          if (ts === undefined || (err.status !== 404 && err.status !== 400)) throw err;
+          return get(`/_matrix/media/v3/preview_url?${query}`);
+        })
+        .catch(() => undefined);
+      if (!isRecord(result)) continue;
+      previews[key] = result;
+      // Social posts name their avatars, pictures and posters in nested fields.
+      for (const [uri] of JSON.stringify(result).matchAll(/mxc:\/\/[^"\\]+/g)) {
+        const media = parseMxcUri(uri);
+        if (media) await download(media);
+      }
+    }
+    fs.writeFileSync(path.join(out, 'previews.json'), `${JSON.stringify(previews)}\n`, {
+      mode: 0o600,
+    });
+  }
+  for (const ref of [...refs, ...hydratedRefs]) await download(ref);
+  const blobs = Object.keys(blobIndex).length;
+  const blobsSkipped = attempted.size - blobs;
+  if (blobsSkipped)
+    console.warn(
+      `capture.mjs: skipped ${blobsSkipped} blob(s), ${blobsTooLarge} over --max-blob-bytes (${maxBlobBytes})`
+    );
 
   const primaryRoomId =
     focusedRoomIds
@@ -466,7 +852,9 @@ export async function runCapture(options) {
       rooms: allRoomIds.length,
       threads: Object.values(roomsCapture).reduce((n, r) => n + r.threads.length, 0),
       liveEntries: liveEntries.length,
-      blobs: Object.keys(blobIndex).length,
+      blobs,
+      blobsSkipped,
+      blobsTooLarge,
     },
     blobIndex,
   };
@@ -484,15 +872,20 @@ export async function runCapture(options) {
   return manifest;
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+async function main() {
   const args = parseCaptureArgs(process.argv.slice(2));
   const token = args.tokenFile
     ? fs.readFileSync(args.tokenFile, 'utf8').trim()
     : (process.env.MINDROOM_CAPTURE_TOKEN ?? '').trim();
-  runCapture({ ...args, token })
-    .then((manifest) => console.log(JSON.stringify(manifest.stats)))
-    .catch((err) => {
-      console.error(`capture.mjs: ${err.message}`);
-      process.exit(1);
-    });
+  const manifest = await runCapture({ ...args, token });
+  console.log(JSON.stringify(manifest.stats));
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch((err) => {
+    console.error(
+      `capture.mjs: ${err.code ? 'Could not read or write capture files' : err.message}`
+    );
+    process.exitCode = 1;
+  });
 }

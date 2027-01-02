@@ -4,21 +4,22 @@ Operational reference for the performance tools under `scripts/perf/` and the te
 
 ## Performance scripts (`scripts/perf/`)
 
-| Script / directory                                                                                                   | Purpose                                                                                                                   |
-| -------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `scripts/perf/bundle-report.mjs`                                                                                     | Measure and attribute JS and CSS sizes (raw/gzip/brotli) and check the [gzip budgets](#bundle-size-and-other-perf-tools). |
-| `scripts/perf/replay/` (`capture.mjs`, `multiplier.mjs`, `server.mjs`, `replay.test.mjs`, `sdk-integration.test.ts`) | Capture real Matrix/MindRoom activity read-only and replay it locally with `K`x threads, `R`x rooms, and `S`x speed       |
-| `scripts/perf/real-work/` (`driver.py`, `matrix.sh`, `compare.mjs`, `test_driver.py`, `compare.test.mjs`)            | Drive synthetic streaming agent workloads against `agent-stack`, orchestrate multi-slot remote runs, and compare commits  |
-| `scripts/perf/cpuprofile-summary.mjs`                                                                                | Summarize `.cpuprofile` self/total times and de-minify production frames using matching sourcemaps                        |
-| `scripts/perf/trace-summary.mjs`                                                                                     | Summarize renderer main-thread (`CrRendererMain`) self and total time from Chrome `.trace.json` files                     |
-| `scripts/perf/seed-large-room.py`                                                                                    | Seed a large threaded room on a disposable slot for `e2e/timeline/perf-large-room-streaming.live.spec.ts`                 |
-| `scripts/perf/webkit-insert-probe.mjs`                                                                               | Benchmark and bisect message-row insertion and style-invalidation cost in Chromium and WebKit without a homeserver        |
+| Script / directory                                                                                        | Purpose                                                                                                                                   |
+| --------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `scripts/perf/bundle-report.mjs`                                                                          | Measure and attribute JS and CSS sizes (raw/gzip/brotli) and check the [gzip budgets](#bundle-size-and-other-perf-tools).                 |
+| `scripts/perf/replay/` (`capture.mjs`, `anonymize.mjs`, `fidelity.mjs`, `multiplier.mjs`, `server.mjs`)   | Capture real Matrix/MindRoom activity read-only, replace its content, and replay it locally with `K`x threads, `R`x rooms, and `S`x speed |
+| `scripts/perf/real-work/` (`driver.py`, `matrix.sh`, `compare.mjs`, `test_driver.py`, `compare.test.mjs`) | Drive synthetic streaming agent workloads against `agent-stack`, orchestrate multi-slot remote runs, and compare commits                  |
+| `scripts/perf/cpuprofile-summary.mjs`                                                                     | Summarize `.cpuprofile` self/total times and de-minify production frames using matching sourcemaps                                        |
+| `scripts/perf/trace-summary.mjs`                                                                          | Summarize renderer main-thread (`CrRendererMain`) self and total time from Chrome `.trace.json` files                                     |
+| `scripts/perf/seed-large-room.py`                                                                         | Seed a large threaded room on a disposable slot for `e2e/timeline/perf-large-room-streaming.live.spec.ts`                                 |
+| `scripts/perf/webkit-insert-probe.mjs`                                                                    | Benchmark and bisect message-row insertion and style-invalidation cost in Chromium and WebKit without a homeserver                        |
 
 ### Real-activity replay harness (`scripts/perf/replay/`)
 
 #### Privacy and safety
 
-- **Local-only captures and raw replay outputs outside git:** pass a fresh private subdirectory outside any git repository or worktree (for example `/tmp/mindroom-replay-capture` or `~/.cache/mindroom-replay/<name>`, never a shared parent like `/tmp` or `~/.cache` itself). `capture.mjs` refuses paths inside a git repo, runs `chmod 0700` on `--out` (and creates `blobs/` with mode `0700`), and passes creation mode `0600` when writing files (`manifest.json`, `snapshot.json`, `live.jsonl`, `blobs/*`; pre-existing files are not re-permissioned). Never commit, upload, or share captures or raw replay outputs (`--print-ready` emits captured `userId` and `roomName`, plus a per-run replay `password` and `accessToken`; `PERF_TRACE=1` writes raw Chrome traces; failed scenarios can include error text in result JSON); keep raw outputs private outside git and share only reviewed aggregates.
+- **Local-only captures and raw replay outputs outside git:** pass a fresh private subdirectory outside any git repository or worktree (for example `/tmp/mindroom-replay-capture` or `~/.cache/mindroom-replay/<name>`, never a shared parent like `/tmp` or `~/.cache` itself). `capture.mjs` refuses paths inside a git repo, runs `chmod 0700` on `--out` (and creates `blobs/` with mode `0700`), and passes creation mode `0600` when writing files (`manifest.json`, `snapshot.json`, `live.jsonl`, `previews.json`, `blobs/*`; pre-existing files are not re-permissioned).
+  Never commit, upload, or share captures or raw replay outputs (`--print-ready` emits captured `userId` and `roomName`, plus a per-run replay `password` and `accessToken`; `PERF_TRACE=1` writes raw Chrome traces; failed scenarios can include error text in result JSON); keep raw outputs private outside git and share only reviewed aggregates.
 - **Dedicated temporary capture device:** live capture (`--duration > 0`) calls `GET /_matrix/client/v3/sync?since=...`, which advances the homeserver's sync cursor and acknowledges to-device messages on that device. Always create a fresh temporary login/device, pass `--device-id <id>` matching `/_matrix/client/v3/account/whoami`, never reuse an active MindRoom Chat session token, and log out or delete the capture device afterwards (or pass `--duration 0` for a snapshot-only capture).
 - **Personal machines only:** never capture real data or run real-data replay benchmarks on shared runners (`gce`) or work machines (`mw`).
 - **Read-only capture and loopback isolation:** `capture.mjs` issues `GET` requests only, passing `set_presence=offline` on `/v3/sync` requests (no filter creation, posts, receipts, or presence flips). `server.mjs` binds strictly to `127.0.0.1`, generates a per-run random password and bearer token, restricts CORS to loopback origins, and rejects non-loopback `Host` headers (`403`). Playwright external mode runs in Chromium only and blocks non-loopback HTTP, WebSockets, redirects (via a closed loopback proxy), and non-proxied WebRTC UDP.
@@ -41,13 +42,53 @@ MINDROOM_CAPTURE_TOKEN="<temp-device-token>" \
 | `--device-id <id>`     | required if `--duration > 0` | Must match `device_id` returned by `/_matrix/client/v3/account/whoami`                                                                                                                          |
 | `--out <dir>`          | required                     | Fresh private directory outside any git repo (`chmod 0700` on `--out`, creation mode `0700` for `blobs/` and `0600` for files)                                                                  |
 | `--rooms <id1,id2>`    | all joined non-space rooms   | Comma-separated room IDs limiting per-room backfill (`threads`, `threadRelations`, `messagesTail`, `members`); `/v3/sync` still captures state, timeline, and live data from other joined rooms |
+| `--thread <eventId>`   | none                         | With exactly one `--rooms` ID, fetch that root and all available relations, including replies, edits, and silent scheduled runs.                                                                |
+| `--previews`           | off                          | Fetch link-card and favicon metadata for the links the app previews in captured messages and long-text sidecars.                                                                                |
 | `--duration <sec>`     | `60`                         | Live `/v3/sync` long-poll duration in seconds (`0` for snapshot-only)                                                                                                                           |
 | `--max-threads <n>`    | `600`                        | Maximum thread roots paginated per focused room via `/v1/rooms/{r}/threads`                                                                                                                     |
 | `--heavy-threads <n>`  | `25`                         | Top threads per focused room backfilled via `/v1/rooms/{r}/relations/{root}/m.thread` (up to 1000 replies each)                                                                                 |
 | `--max-blobs <n>`      | `500`                        | Max referenced `mxc://` blobs downloaded (prioritizing `io.mindroom.long_text` sidecars)                                                                                                        |
 | `--max-blob-bytes <n>` | `2097152` (2 MiB)            | Per-blob size limit; aborts immediately on oversized `Content-Length`, or stops streaming once read bytes exceed the cap                                                                        |
 
-Bundle layout written to `--out`: `manifest.json` (metadata, viewer MXID, `primaryRoomId`, stats, `blobIndex`), `snapshot.json` (`initialSync` plus per-room `threads`, `threadRelations`, `messagesTail`, `members`), `live.jsonl` (`{ tauMs, response }` incremental sync entries), and `blobs/<sha256>`.
+Bundle layout written to `--out`: `manifest.json` (metadata, viewer MXID, `primaryRoomId`, stats, `blobIndex`), `snapshot.json` (`initialSync` plus per-room `threads`, `threadRelations`, `messagesTail`, `members`), `live.jsonl` (`{ tauMs, response }` incremental sync entries), `blobs/<sha256>`, and with `--previews` also `previews.json`.
+With `--thread`, both snapshot and incremental sync retain only the selected room and account data, and capture does not backfill other thread roots.
+If the homeserver does not return at least two levels of relations, capture walks each relation's descendants and fails if a child page cannot be read.
+`previews.json` keys link cards by minute and URL without the fragment, and keys favicon previews by URL alone.
+A replay without `--keep-timestamps` asks for other minutes, so the server then serves any captured card for the URL.
+Media referenced by previews, inline HTML images, and encrypted inline media entries all count toward `--max-blobs`.
+Failed preview requests are omitted.
+`manifest.stats.blobsSkipped` counts referenced blobs not saved, including count limits and failed downloads, and `manifest.stats.blobsTooLarge` counts those that exceeded `--max-blob-bytes`.
+Capture warns whenever it skips a blob.
+
+#### Clone one thread without its content
+
+Use a dedicated capture token file and new private directories outside Git on your own machine.
+Replace the example homeserver and placeholder IDs before running these commands.
+
+```bash
+node scripts/perf/replay/capture.mjs --homeserver https://matrix.example.test \
+  --token-file "$HOME/.cache/replay-device-token" --out "$HOME/.cache/replay-private" \
+  --duration 0 --rooms '!room:example.test' --thread '$root' --previews
+node scripts/perf/replay/anonymize.mjs --in "$HOME/.cache/replay-private" --out "$HOME/.cache/replay-clone"
+node scripts/perf/replay/fidelity.mjs --source "$HOME/.cache/replay-private" --clone "$HOME/.cache/replay-clone"
+node scripts/perf/replay/server.mjs --capture "$HOME/.cache/replay-clone" --keep-timestamps --print-ready
+```
+
+Use the printed URL and credentials to sign in to the loopback replay server.
+The fidelity command reports counts and JSON paths rather than printing thread content.
+Pass `--kept <private file>` to write the matched words and digit runs to a new private audit file.
+Identical short digit runs can occur by chance, so the audit is not proof of a leak or proof that a clone is safe to share.
+Clones replace content with stand-ins but retain typed metadata such as event timestamps, status values, media geometry, and counts.
+The surrogate text approximates Inter widths rather than reproducing line breaks exactly.
+Live capture that starts mid-publisher may lack the documents needed to recalculate splice offsets, which the anonymizer counts as `unmapped_live_splices`.
+Unsupported media, unavailable sidecars, and unknown protocol fields can lose fidelity or block cloning rather than silently revealing the original.
+Only fields that hold a fixed status or type keep their value, and only when the source in `src/app` mentions that word, so clone with the checkout you want to test.
+Names and values that a person, a model, or a page chose are always replaced, including form answers and tool arguments.
+A message field that neither the app nor the anonymizer knows stops the clone.
+An unknown field in account data or room state is scrubbed without blocking, because it does not draw the thread.
+Encrypted events cannot be cloned.
+Stand-ins for pictures, audio, and video need `ffmpeg` and `ffprobe` on the `PATH`; without them such files become random bytes of the same size.
+Do not publish the anonymized clone either: it still preserves timestamps, lengths, and word shapes.
 
 #### Running replay benchmarks (`e2e/perf/real-work.live.spec.ts`)
 
@@ -75,6 +116,9 @@ node scripts/perf/replay/server.mjs --capture /tmp/mindroom-replay-capture \
 ```
 
 - **CLI options:** `--capture <dir>` (required), `--port <n>` (default `0`, ephemeral on `127.0.0.1`), `--multiply-threads <K>` (default `1`), `--multiply-rooms <R>` (default `1`), `--speed <S>` (default `1`), `--stats-file <path>` (5s JSONL telemetry matching `driver.py`), `--target-room <roomId>` (primary room override), `--print-ready` (prints one JSON handshake line on stdout with `url`, `userId`, `username`, `password`, `accessToken`, `roomId`, `roomName`, `multiplyThreads`, `multiplyRooms`, `speed`, `statsFile`).
+- **Faithful timestamps:** `--keep-timestamps` keeps captured `origin_server_ts` values instead of shifting them to the time of replay and requires one room copy, one thread copy, and `--speed 1`.
+  Recorded live traffic plays once in this mode and does not loop.
+- **Delayed media:** `--preview-delay-ms <n>` and `--media-delay-ms <n>` (both default `0`) add fixed delays to URL previews and media downloads or thumbnails respectively, so layout changes on late arrival can be tested.
 - **Control routes** (require `Authorization: Bearer <accessToken>`): `GET /__replay/status` returns replay state and counters; `POST /__replay/reset` resets the replay timeline while keeping `syncSeq` monotonic.
 - **How `multiplier.mjs` works:**
   - Staggers `K` in-room thread copies deterministically across `durationMs` (`offsetMs = floor((k / K) * durationMs)`) in the primary/target room (and its `R` room copies), and clones non-space rooms `R`x (`!local__r{r}:domain`, duplicating `m.space.child` links in parent spaces), interleaving cloned timeline history in ascending `origin_server_ts` order.
@@ -86,7 +130,7 @@ node scripts/perf/replay/server.mjs --capture /tmp/mindroom-replay-capture \
 #### Replay tests
 
 ```bash
-node --test scripts/perf/replay/replay.test.mjs          # also run by `just script-tests`
+node --test scripts/perf/replay/{replay,anonymize,fidelity}.test.mjs  # also run by `just script-tests`
 npx vitest run scripts/perf/replay/sdk-integration.test.ts  # also run by `just test`
 ```
 

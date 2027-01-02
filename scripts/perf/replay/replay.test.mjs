@@ -12,9 +12,11 @@ import {
   buildCaptureSyncFilter,
   extractMxcReferences,
   isInsideGitRepo,
+  loadCaptureDir,
   matrixGet,
   parseCaptureArgs,
   parseMxcUri,
+  previewLinks,
   runCapture,
 } from './capture.mjs';
 import {
@@ -23,7 +25,7 @@ import {
   createReplayMultiplier,
   mapRoomId,
 } from './multiplier.mjs';
-import { startReplayServer } from './server.mjs';
+import { parseServerArgs, startReplayServer } from './server.mjs';
 
 const SID_RE = /^\d{13}-[0-9a-f]{8}$/;
 const VIEWER = '@viewer:example.test';
@@ -31,6 +33,25 @@ const AGENT = '@mindroom_helper:example.test';
 const ROOM_ID = '!main:example.test';
 const SPACE_ID = '!space:example.test';
 const BASE_TS = 1_760_000_000_000;
+
+const ROOM_PATH = `/rooms/${encodeURIComponent(ROOM_ID)}`;
+const apiOf =
+  (srv, prefix = '') =>
+  (route, method = 'GET') =>
+    fetch(`${srv.baseUrl}/_matrix/client/v3${prefix}${route}`, {
+      method,
+      headers: { Authorization: `Bearer ${srv.accessToken}` },
+    }).then((res) => res.json());
+const editOf = (root, event_id, offset) => ({
+  event_id,
+  type: root.type,
+  sender: root.sender,
+  origin_server_ts: BASE_TS + offset,
+  content: {
+    'm.relates_to': { rel_type: 'm.replace', event_id: root.event_id },
+    'm.new_content': { body: 'Edited' },
+  },
+});
 
 function makeFixtureBundle() {
   const heavyTrace = { version: 2, events: [{ id: 'tc1', tool: 'search', status: 'done' }] };
@@ -559,10 +580,12 @@ test('capture helpers: GET-only sync filter and prioritized mxc extraction', () 
     'm.receipt',
     'io.mindroom.live',
     'io.mindroom.subagents',
+    'io.mindroom.workflow',
   ]);
 
   assert.deepEqual(parseMxcUri('mxc://srv.test/abc123'), {
     mxcUri: 'mxc://srv.test/abc123',
+    key: 'srv.test/abc123',
     server: 'srv.test',
     mediaId: 'abc123',
   });
@@ -779,6 +802,318 @@ test('runCapture enforces GET-only, set_presence=offline, 0700 perms, and downlo
     await new Promise((r) => srv.close(r));
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('capture: one thread has uncapped relations and original content with the server-bundled edit', async (t) => {
+  const out = fs.mkdtempSync(path.join(os.tmpdir(), 'replay-target-thread-'));
+  t.after(() => fs.rmSync(out, { recursive: true, force: true }));
+  const id = '$selected';
+  const latest = { event_id: '$edit', content: { 'm.new_content': { body: 'Edited root' } } };
+  const root = { event_id: id, type: 'm.room.message', content: { body: 'Original root' } };
+  const events = Array.from({ length: 1031 }, (_, i) => ({
+    event_id: `$relation${i}`,
+    type: i === 0 ? 'io.mindroom.scheduled.run' : 'm.room.message',
+    content: { 'm.relates_to': { event_id: id, rel_type: i === 0 ? 'm.reference' : 'm.thread' } },
+  }));
+  const args = parseCaptureArgs([
+    '--rooms',
+    ROOM_ID,
+    '--thread',
+    id,
+    '--duration',
+    '0',
+    '--heavy-threads',
+    '0',
+  ]);
+  let repeatCursor = false;
+  let relationCalls = 0;
+  const fetchFn = async (url, init) => {
+    assert.equal(init.method, 'GET');
+    const u = new URL(url);
+    if (u.pathname.endsWith('/whoami')) return Response.json({ user_id: VIEWER });
+    if (u.pathname.endsWith('/sync'))
+      return Response.json({
+        rooms: {
+          join: {
+            [ROOM_ID]: {},
+            [SPACE_ID]: { timeline: { events: [{ type: 'm.room.encrypted', content: {} }] } },
+          },
+        },
+        account_data: { events: [{ type: 'm.direct', content: { [AGENT]: [SPACE_ID, ROOM_ID] } }] },
+      });
+    assert.equal(decodeURIComponent(u.pathname.split('/')[5]), ROOM_ID);
+    const endpoint = u.pathname.split('/').slice(6).map(decodeURIComponent).join('/');
+    if (endpoint === `event/${id}`) return Response.json(root);
+    if (endpoint === `context/${id}`) {
+      assert.equal(u.searchParams.get('limit'), '0');
+      return Response.json({
+        event: { ...root, unsigned: { 'm.relations': { 'm.replace': latest } } },
+      });
+    }
+    if (endpoint === 'members') return Response.json({ chunk: [] });
+    assert.equal(endpoint, `relations/${id}`);
+    assert.equal(u.searchParams.get('recurse'), 'true');
+    assert.equal(u.searchParams.get('dir'), 'b');
+    relationCalls++;
+    const from = u.searchParams.get('from');
+    if (from === 'empty' || !from)
+      return Response.json({ chunk: [], next_batch: from ? '0' : 'empty', recursion_depth: 3 });
+    const start = Number(from);
+    const end = start + Number(u.searchParams.get('limit'));
+    return Response.json({
+      chunk: events.slice(start, end),
+      recursion_depth: 3,
+      next_batch: repeatCursor ? from : end < events.length ? String(end) : undefined,
+    });
+  };
+  const opts = {
+    ...args,
+    homeserver: 'https://matrix.example.test',
+    token: 'fixture',
+    out,
+    fetchFn,
+  };
+  await assert.rejects(runCapture({ ...opts, rooms: [] }), /exactly one --rooms/);
+  await assert.rejects(runCapture({ ...opts, rooms: [ROOM_ID, SPACE_ID] }), /exactly one --rooms/);
+  await runCapture(opts);
+  assert.ok(relationCalls > 10);
+  const snapshot = JSON.parse(fs.readFileSync(path.join(out, 'snapshot.json'), 'utf8'));
+  assert.deepEqual(Object.keys(snapshot.rooms), [ROOM_ID]);
+  assert.deepEqual(Object.keys(snapshot.initialSync.rooms.join), [ROOM_ID]);
+  assert.deepEqual(snapshot.initialSync.account_data.events[0].content, { [AGENT]: [ROOM_ID] });
+  assert.deepEqual(snapshot.rooms[ROOM_ID].threads, [
+    { ...root, unsigned: { 'm.relations': { 'm.replace': latest } } },
+  ]);
+  assert.deepEqual(snapshot.rooms[ROOM_ID].threadRelations[id], events);
+  repeatCursor = true;
+  await assert.rejects(runCapture(opts), /repeated a cursor/);
+});
+
+test('capture: asks for previews of the links the app shows, never of hidden ones', () => {
+  const html = (formatted_body) =>
+    previewLinks({ body: 'https://plain.test', format: 'org.matrix.custom.html', formatted_body });
+  const cases = [
+    [
+      '<p>https://a.test/1 <a href="https://b.test/2">https://label.test</a></p>',
+      'a.test/1 b.test/2',
+    ],
+    ['<span data-mx-spoiler>https://hidden.test</span> https://a.test/1', 'a.test/1'],
+    [
+      '<a href="https://hidden.test"><span data-mx-spoiler="why">x</span></a> https://a.test/1',
+      'a.test/1',
+    ],
+    [
+      '<details><summary>https://a.test/1</summary>https://hidden.test</details>https://b.test/2',
+      'a.test/1 b.test/2',
+    ],
+    ['<details open><summary>x</summary>https://a.test/1</details>', 'a.test/1'],
+    ['<mx-reply>https://hidden.test</mx-reply><pre><code>https://hidden.test</code></pre>', ''],
+    ['<p>https://a.test/<b>1</b><br>https://b.test/2</p>', 'a.test/1 b.test/2'],
+  ];
+  for (const [source, links] of cases)
+    assert.deepEqual(
+      html(source).sort(),
+      links.split(' ').flatMap((link) => (link ? `https://${link}` : []))
+    );
+  assert.deepEqual(previewLinks({ body: '> https://hidden.test\n\nhttps://a.test/1' }), [
+    'https://a.test/1',
+  ]);
+});
+
+test('capture: finds the uploaded page of a canvas', () => {
+  const canvas = (document) => ({
+    type: 'm.room.message',
+    content: { 'io.mindroom.ui_action': { action: 'show_canvas', canvas: { document } } },
+  });
+  const file = { url: 'mxc://example.test/sealed', key: { k: 'secret' } };
+  const refs = extractMxcReferences({
+    rooms: {
+      '!room:example.test': {
+        messagesTail: [canvas({ url: 'mxc://example.test/page' }), canvas({ file })],
+      },
+    },
+  });
+  assert.deepEqual(
+    refs.map(({ key, encryptedFile }) => [key, encryptedFile]),
+    [
+      ['example.test/page', undefined],
+      ['example.test/sealed', file],
+    ]
+  );
+});
+
+test('capture: saves SDK-style previews and favicon media, including links from downloaded sidecars', async (t) => {
+  const out = fs.mkdtempSync(path.join(os.tmpdir(), 'replay-previews-'));
+  t.after(() => fs.rmSync(out, { recursive: true, force: true }));
+  const article = 'https://replay-fixture.test/a%20b?a=1&b=2';
+  const sidecar = 'https://replay-fixture.com/long-text';
+  const sealedLink = 'https://replay-fixture.com/sealed';
+  const favicon = 'https://replay-fixture.com/favicon.ico';
+  const key = Buffer.alloc(32, 7);
+  const iv = Buffer.alloc(16, 5);
+  const cipher = crypto.createCipheriv('aes-256-ctr', key, iv);
+  const sealed = Buffer.concat([
+    cipher.update(JSON.stringify({ body: `Sealed ${sealedLink}` })),
+    cipher.final(),
+  ]);
+  const articlePreview = {
+    'og:title': 'Example article',
+    'og:image': 'mxc://example.test/card',
+    'io.mindroom.preview': {
+      author: { avatar: 'mxc://example.test/avatar' },
+      media: [{ kind: 'image', url: 'mxc://example.test/photo' }],
+    },
+  };
+  const iconPreview = { 'og:image': 'mxc://example.test/icon', 'matrix:image:size': 4 };
+  const ts = BASE_TS + 123;
+  const message = (event_id, content) => ({
+    event_id,
+    type: 'm.room.message',
+    origin_server_ts: ts,
+    content,
+  });
+  const requested = [];
+  const warnings = [];
+  t.mock.method(console, 'warn', (line) => warnings.push(line));
+  const fetchFn = async (url, init) => {
+    assert.equal(init.method, 'GET');
+    const u = new URL(url);
+    assert.equal(u.host, 'matrix.example.test');
+    const endpoint = decodeURIComponent(u.pathname);
+    if (endpoint.endsWith('/whoami')) return Response.json({ user_id: VIEWER });
+    if (endpoint.endsWith('/sync'))
+      return Response.json({
+        rooms: {
+          join: {
+            [ROOM_ID]: {
+              timeline: {
+                events: [
+                  {
+                    ...message('$original', { body: 'Unedited message' }),
+                    unsigned: {
+                      'm.relations': {
+                        'm.replace': {
+                          ...message('$bundled', { body: `${article}#bundled` }),
+                          origin_server_ts: ts + 180_000,
+                        },
+                      },
+                    },
+                  },
+                  {
+                    ...message('$html', {
+                      'm.relates_to': { rel_type: 'm.replace', event_id: '$original' },
+                      body: `${article}#first`,
+                      formatted_body:
+                        '<a href="https://replay-fixture.test/a%20b?a=1&amp;b=2#second">Example</a>',
+                    }),
+                    origin_server_ts: ts + 120_000,
+                  },
+                  {
+                    ...message('$next-minute', { body: `${article}#other` }),
+                    origin_server_ts: ts + 60_000,
+                  },
+                  message('$inline', {
+                    formatted_body: '<p><img src="mxc://example.test/plain-inline"></p>',
+                    'm.new_content': {
+                      'io.mindroom.inline_media': {
+                        'mxc://example.test/known-inline': {
+                          url: 'mxc://example.test/known-inline',
+                        },
+                      },
+                    },
+                  }),
+                  message('$long', {
+                    'io.mindroom.long_text': { version: 2 },
+                    url: 'mxc://example.test/long',
+                  }),
+                  message('$sealed', {
+                    'io.mindroom.long_text': { version: 2 },
+                    file: {
+                      url: 'mxc://example.test/sealed',
+                      key: { k: key.toString('base64url') },
+                      iv: iv.toString('base64'),
+                    },
+                  }),
+                  message('$too-large', {
+                    'io.mindroom.long_text': { version: 2 },
+                    url: 'mxc://example.test/huge',
+                  }),
+                ],
+              },
+            },
+          },
+        },
+      });
+    if (endpoint.endsWith('/threads') || endpoint.endsWith('/members'))
+      return Response.json({ chunk: [] });
+    if (endpoint.endsWith('/preview_url')) {
+      const target = u.searchParams.get('url');
+      requested.push([endpoint, target, u.searchParams.get('ts'), init.redirect]);
+      if (target === article)
+        return Response.json(
+          Number(u.searchParams.get('ts')) === Math.floor(ts / 60_000) * 60_000
+            ? articlePreview
+            : { 'og:title': 'Another minute' }
+        );
+      if (target === favicon) return Response.json(iconPreview);
+      if (target === sidecar && endpoint.startsWith('/_matrix/media/v3/'))
+        return Response.json({ 'og:title': 'Long-text link' });
+      return new Response(null, { status: 404 });
+    }
+    const mediaId = endpoint.split('/').at(-1);
+    if (mediaId === 'long')
+      return Response.json({ body: `Visit ${sidecar} and https://unavailable.test/next` });
+    if (mediaId === 'sealed') return new Response(sealed);
+    if (mediaId === 'huge' && endpoint.startsWith('/_matrix/media/v3/')) {
+      return new Response(null, { headers: { 'content-length': String(2 * 1024 * 1024 + 1) } });
+    }
+    if (['card', 'avatar', 'photo', 'icon', 'known-inline'].includes(mediaId))
+      return new Response('fake', { headers: { 'content-type': 'image/png' } });
+    return new Response(null, { status: 404 });
+  };
+  const opts = parseCaptureArgs(['--previews', '--duration', '0']);
+  const manifest = await runCapture({
+    ...opts,
+    homeserver: 'https://matrix.example.test',
+    token: 'fixture',
+    out,
+    fetchFn,
+  });
+  const previewsPath = path.join(out, 'previews.json');
+  assert.equal(fs.statSync(previewsPath).mode & 0o777, 0o600);
+  const firstMinute = Math.floor(ts / 60_000) * 60_000;
+  assert.deepEqual(JSON.parse(fs.readFileSync(previewsPath, 'utf8')), {
+    [`${firstMinute}_${article}`]: articlePreview,
+    [`${firstMinute + 60_000}_${article}`]: { 'og:title': 'Another minute' },
+    [`${firstMinute}_${sidecar}`]: { 'og:title': 'Long-text link' },
+    [favicon]: iconPreview,
+  });
+  const modern = '/_matrix/client/v1/media/preview_url';
+  const legacy = '/_matrix/media/v3/preview_url';
+  const bucket = String(firstMinute);
+  assert.deepEqual(requested, [
+    [modern, article, bucket, 'follow'],
+    [modern, article, String(firstMinute + 60_000), 'follow'],
+    [modern, sidecar, bucket, 'follow'],
+    [legacy, sidecar, bucket, 'follow'],
+    [modern, 'https://unavailable.test/next', bucket, 'follow'],
+    [legacy, 'https://unavailable.test/next', bucket, 'follow'],
+    [modern, sealedLink, bucket, 'follow'],
+    [legacy, sealedLink, bucket, 'follow'],
+    [modern, favicon, null, 'error'],
+  ]);
+  assert.deepEqual(Object.keys(manifest.blobIndex).sort(), [
+    'example.test/avatar',
+    'example.test/card',
+    'example.test/icon',
+    'example.test/known-inline',
+    'example.test/long',
+    'example.test/photo',
+    'example.test/sealed',
+  ]);
+  assert.equal(manifest.stats.blobsSkipped, 2);
+  assert.equal(manifest.stats.blobsTooLarge, 1);
+  assert.match(warnings[0], /skipped 2 blob.*1 over --max-blob-bytes/);
 });
 
 // ============================================================================
@@ -1302,6 +1637,242 @@ test('server: CS-API endpoints, live sync, threads, relations, messages, media, 
     await srv.close();
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('server: serves captured URL previews by SDK minute key and still supports legacy bundles', async (t) => {
+  const capture = fs.mkdtempSync(path.join(os.tmpdir(), 'replay-preview-'));
+  t.after(() => fs.rmSync(capture, { recursive: true, force: true }));
+  const { snapshot, manifest } = makeFixtureBundle();
+  const url = 'https://page.example.test/article?a=1&b=2';
+  const timed = 'https://preview.example.test/a%20b';
+  const preview = { 'og:title': 'Example article', 'og:image': 'mxc://example.test/image' };
+  for (const [name, data] of Object.entries({
+    manifest,
+    snapshot,
+    previews: {
+      [url]: preview,
+      [`60000_${timed}`]: preview,
+      [`120000_${timed}`]: { 'og:title': 'Later' },
+    },
+  })) {
+    fs.writeFileSync(path.join(capture, `${name}.json`), JSON.stringify(data));
+  }
+  const opts = parseServerArgs(['--capture', capture, '--preview-delay-ms', '60']);
+  const srv = await startReplayServer(opts);
+  t.after(srv.close);
+  const headers = { Authorization: `Bearer ${srv.accessToken}` };
+  for (const prefix of ['client/v1/media', 'media/v3']) {
+    const start = performance.now();
+    const res = await fetch(
+      `${srv.baseUrl}/_matrix/${prefix}/preview_url?${new URLSearchParams({ url, ts: '42' })}`,
+      { headers }
+    );
+    assert.equal(res.status, 200);
+    assert.deepEqual(await res.json(), preview);
+    assert.ok(performance.now() - start >= 50);
+  }
+  for (const [ts, expected] of [
+    ['60019', preview],
+    ['120004', { 'og:title': 'Later' }],
+    // A replay that shifts timestamps asks for a minute that was never captured.
+    ['9000000', { 'og:title': 'Later' }],
+  ]) {
+    const query = new URLSearchParams({ url: `${timed}#section`, ts });
+    const res = await fetch(`${srv.baseUrl}/_matrix/client/v1/media/preview_url?${query}`, {
+      headers,
+    });
+    assert.equal(res.status, 200);
+    assert.deepEqual(await res.json(), expected);
+  }
+  const res = await fetch(`${srv.baseUrl}/_matrix/client/v1/media/preview_url?url=constructor`, {
+    headers,
+  });
+  assert.equal(res.status, 404);
+  assert.equal((await res.json()).errcode, 'M_NOT_FOUND');
+});
+
+test('server: one-copy timestamp fidelity includes state, nested events and live entries', async (t) => {
+  const bundle = makeFixtureBundle();
+  const joined = bundle.snapshot.initialSync.rooms.join[ROOM_ID];
+  const root = bundle.snapshot.rooms[ROOM_ID].threads[0];
+  const state = {
+    type: 'io.mindroom.active_runs',
+    state_key: AGENT,
+    event_id: '$old-active',
+    sender: AGENT,
+    origin_server_ts: BASE_TS - 7,
+    content: { threads: [{ thread_id: root.event_id }], updated_at: BASE_TS - 6 },
+  };
+  const redacted = {
+    event_id: '$old-redacted',
+    type: 'm.room.message',
+    sender: AGENT,
+    origin_server_ts: BASE_TS + 7,
+    content: {},
+    unsigned: { redacted_because: { event_id: '$reason', origin_server_ts: BASE_TS + 8 } },
+  };
+  const live = {
+    ...redacted,
+    event_id: '$later',
+    content: { body: 'Later' },
+    unsigned: {},
+    origin_server_ts: BASE_TS + 9,
+  };
+  joined.state.events.push(state);
+  joined.timeline.events.push({ ...redacted, unsigned: {}, content: { body: 'Old body' } });
+  bundle.snapshot.rooms[ROOM_ID].threads.push(redacted);
+  bundle.liveEntries = [
+    {
+      tauMs: 1_500,
+      response: { rooms: { join: { [ROOM_ID]: { timeline: { events: [live] } } } } },
+    },
+  ];
+  const opts = parseServerArgs(['--keep-timestamps']);
+  for (const conflict of [{ multiplyThreads: 2 }, { multiplyRooms: 2 }, { speed: 2 }]) {
+    await assert.rejects(
+      startReplayServer({ bundle, ...opts, ...conflict }),
+      /one copy at 1x speed/
+    );
+  }
+  const srv = await startReplayServer({ bundle, ...opts });
+  t.after(srv.close);
+  const api = apiOf(srv);
+  const initial = await api('/sync');
+  assert.deepEqual(
+    initial.rooms.join[ROOM_ID].state.events.find((ev) => ev.event_id === state.event_id),
+    state
+  );
+  assert.deepEqual(initial.rooms.join[ROOM_ID].timeline.events.at(-1), redacted);
+  assert.deepEqual((await api(`${ROOM_PATH}/messages?dir=f`)).chunk.at(-1), redacted);
+  assert.deepEqual(
+    await api(`${ROOM_PATH}/event/${encodeURIComponent(redacted.event_id)}`),
+    redacted
+  );
+  assert.equal(
+    (await api(`${ROOM_PATH}/event/${encodeURIComponent(root.event_id)}`)).unsigned['m.relations'][
+      'm.thread'
+    ].latest_event.origin_server_ts,
+    root.unsigned['m.relations']['m.thread'].latest_event.origin_server_ts
+  );
+  for (let i = 0; i < 20 && srv.getStatus().stats.totalEvents === 0; i++) {
+    await api(`/sync?since=${initial.next_batch}&timeout=250`);
+  }
+  assert.deepEqual(await api(`${ROOM_PATH}/event/${encodeURIComponent(live.event_id)}`), live);
+});
+
+test('server: paginates a complete thread and serves recursive relations, detached context and captured edits', async (t) => {
+  const bundle = makeFixtureBundle();
+  const root = bundle.snapshot.rooms[ROOM_ID].threads[0];
+  const room = bundle.snapshot.rooms[ROOM_ID];
+  const regular = (event_id, ts, content, type = 'm.room.message') => ({
+    event_id,
+    type,
+    sender: AGENT,
+    origin_server_ts: BASE_TS + ts,
+    content,
+  });
+  const relation = (id, rel_type) => ({ 'm.relates_to': { event_id: id, rel_type } });
+  const replies = Array.from({ length: 1005 }, (_, i) =>
+    regular(`$reply${i}`, i, { body: 'Example', ...relation(root.event_id, 'm.thread') })
+  );
+  const target = replies[600];
+  const old = regular('$old-edit', 1005, {
+    ...relation(target.event_id, 'm.replace'),
+    'm.new_content': { body: 'Earlier edit' },
+  });
+  const latest = regular('$latest-edit', 1006, {
+    ...relation(target.event_id, 'm.replace'),
+    'm.new_content': { body: 'Latest edit' },
+  });
+  target.unsigned = { 'm.relations': { 'm.replace': latest } };
+  const nested = regular('$nested', 1007, relation(old.event_id, 'm.reference'));
+  const run = regular(
+    '$run',
+    1008,
+    relation(root.event_id, 'm.reference'),
+    'io.mindroom.scheduled.run'
+  );
+  const redacted = {
+    ...replies[601],
+    content: {},
+    unsigned: { redacted_because: { event_id: '$redaction' } },
+  };
+  const join = bundle.snapshot.initialSync.rooms.join[ROOM_ID];
+  const first = regular('$first', -2, { body: 'First in room order' });
+  const last = regular('$last', -3, { body: 'Last in room order' });
+  join.timeline.events = [first, last, replies[601]];
+  room.messagesTail = [];
+  room.threadRelations[root.event_id] = [
+    run,
+    nested,
+    old,
+    ...replies.toReversed().map((ev) => (ev.event_id === redacted.event_id ? redacted : ev)),
+  ];
+  bundle.liveEntries = [];
+  const srv = await startReplayServer({ bundle, keepTimestamps: true });
+  t.after(srv.close);
+  const api = apiOf(srv, ROOM_PATH);
+  const relations = `/relations/${encodeURIComponent(root.event_id)}`;
+  const ids = [];
+  let from;
+  do {
+    const q = new URLSearchParams({ limit: '200', ...(from ? { from } : {}) });
+    const page = await api(`${relations}/m.thread?${q}`);
+    ids.push(...page.chunk.map((ev) => ev.event_id));
+    from = page.next_batch;
+  } while (from);
+  assert.deepEqual(
+    ids,
+    replies
+      .toReversed()
+      .filter((ev) => ev !== replies[601])
+      .map((ev) => ev.event_id)
+  );
+  assert.deepEqual((await api(`${relations}/m.reference/io.mindroom.scheduled.run`)).chunk, [run]);
+  assert.deepEqual((await api(`${relations}/m.reference?org.matrix.msc3981.recurse=true`)).chunk, [
+    run,
+    nested,
+  ]);
+  assert.deepEqual((await api(`${relations}/m.replace?recurse=true`)).chunk, [old]);
+  const recursive = await api(`${relations}?recurse=true&limit=3`);
+  assert.equal(recursive.recursion_depth, 3);
+  assert.ok(
+    !(await api(`${relations}?limit=200`)).chunk.some(
+      (ev) => ev.event_id === nested.event_id || ev.event_id === old.event_id
+    )
+  );
+  assert.deepEqual(
+    (await api(`/event/${encodeURIComponent(target.event_id)}`)).unsigned['m.relations'][
+      'm.replace'
+    ],
+    latest
+  );
+  assert.deepEqual(await api(`/event/${encodeURIComponent(latest.event_id)}`), latest);
+  assert.deepEqual(await api(`/event/${encodeURIComponent(redacted.event_id)}`), redacted);
+  assert.deepEqual((await api('/messages?dir=f')).chunk, [first, last, redacted]);
+  const editContext = await api(`/context/${encodeURIComponent(latest.event_id)}?limit=0`);
+  assert.deepEqual(editContext.event, latest);
+  const context = await api(`/context/${encodeURIComponent(target.event_id)}?limit=0`);
+  assert.deepEqual(context.events_before, []);
+  assert.deepEqual(context.events_after, []);
+  const older = await api(
+    `${relations}?recurse=true&dir=b&limit=2&from=${encodeURIComponent(context.start)}`
+  );
+  const newer = await api(
+    `${relations}?recurse=true&dir=f&limit=2&from=${encodeURIComponent(context.end)}`
+  );
+  assert.deepEqual(
+    older.chunk.map((ev) => ev.event_id),
+    [replies[599].event_id, replies[598].event_id]
+  );
+  assert.deepEqual(
+    newer.chunk.map((ev) => ev.event_id),
+    [replies[602].event_id, replies[603].event_id]
+  );
+  assert.deepEqual(
+    await api('/state/m.room.name'),
+    join.state.events.find((ev) => ev.type === 'm.room.name').content
+  );
 });
 
 test('server CLI --print-ready emits JSON handshake and shuts down cleanly on SIGTERM', async () => {
@@ -2582,6 +3153,34 @@ test('server: captured global account_data update arrives in incremental /sync a
   }
 });
 
+test('server: room account data from a live entry survives incremental sync and direct reads', async (t) => {
+  const bundle = makeFixtureBundle();
+  const original = { type: 'm.fully_read', content: { event_id: '$rep1' } };
+  const updated = { type: 'm.fully_read', content: { event_id: '$rep2' } };
+  bundle.snapshot.initialSync.rooms.join[ROOM_ID].account_data = { events: [original] };
+  bundle.liveEntries = [
+    {
+      tauMs: 1_500,
+      response: { rooms: { join: { [ROOM_ID]: { account_data: { events: [updated] } } } } },
+    },
+  ];
+  const srv = await startReplayServer({ bundle, keepTimestamps: true });
+  t.after(srv.close);
+  const api = apiOf(srv);
+  const initial = await api('/sync');
+  assert.deepEqual(initial.rooms.join[ROOM_ID].account_data.events, [original]);
+  let since = initial.next_batch;
+  let room;
+  for (let i = 0; i < 20 && !room; i++) {
+    const inc = await api(`/sync?since=${since}&timeout=250`);
+    room = inc.rooms.join[ROOM_ID];
+    since = inc.next_batch;
+  }
+  assert.deepEqual(room?.account_data.events, [updated]);
+  const path = `/user/${encodeURIComponent(VIEWER)}/rooms/${encodeURIComponent(ROOM_ID)}/account_data/m.fully_read`;
+  assert.deepEqual(await api(path), updated.content);
+});
+
 test('capture: requires matching --device-id for live capture and refuses --out inside a git repo', async () => {
   const parsed = parseCaptureArgs([
     '--homeserver',
@@ -2686,4 +3285,258 @@ test('capture: requires matching --device-id for live capture and refuses --out 
     await new Promise((r) => srv.close(r));
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('capture: fetches descendants when the server returns only direct relations and keeps IDs out of errors', async (t) => {
+  const out = fs.mkdtempSync(path.join(os.tmpdir(), 'replay-descendants-'));
+  t.after(() => fs.rmSync(out, { recursive: true, force: true }));
+  const root = '$orchid-root';
+  const reply = '$garden-reply';
+  const edit = '$canopy-edit';
+  const reaction = '$meadow-reaction';
+  const link = (event_id, target) => ({
+    event_id,
+    content: { 'm.relates_to': { event_id: target } },
+  });
+  const batches = {
+    [root]: [link(reply, root)],
+    [reply]: [link(edit, reply), link(reaction, reply)],
+    [edit]: [],
+    [reaction]: [],
+  };
+  let fail = false;
+  const fetchFn = async (rawUrl) => {
+    const url = new URL(rawUrl);
+    const [endpoint, id] = url.pathname.split('/').slice(6).map(decodeURIComponent);
+    if (url.pathname.endsWith('/whoami')) return Response.json({ user_id: VIEWER });
+    if (url.pathname.endsWith('/sync'))
+      return Response.json({ rooms: { join: { [ROOM_ID]: {} } } });
+    if (endpoint === 'event') return Response.json({ event_id: root });
+    if (endpoint === 'relations') {
+      if (id === reply && fail) return new Response(null, { status: 503 });
+      return Response.json({ chunk: batches[id], recursion_depth: 1 });
+    }
+    return Response.json({ chunk: [] });
+  };
+  const opts = {
+    homeserver: 'https://matrix.example.test',
+    token: 'fixture',
+    out,
+    rooms: [ROOM_ID],
+    thread: root,
+    duration: 0,
+    fetchFn,
+  };
+  await runCapture(opts);
+  const snapshot = JSON.parse(fs.readFileSync(path.join(out, 'snapshot.json'), 'utf8'));
+  assert.deepEqual(
+    snapshot.rooms[ROOM_ID].threadRelations[root].map((row) => row.event_id),
+    [reply, edit, reaction]
+  );
+  fail = true;
+  await assert.rejects(runCapture(opts), (err) => {
+    assert.match(err.message, /relations.*HTTP 503/);
+    assert.doesNotMatch(err.message, /orchid-root|garden-reply|!main|%21main/);
+    return true;
+  });
+});
+
+test('capture: fetches inline media found only in hydrated long text without previews', async (t) => {
+  const out = fs.mkdtempSync(path.join(os.tmpdir(), 'replay-long-inline-'));
+  t.after(() => fs.rmSync(out, { recursive: true, force: true }));
+  const sidecar = { url: 'mxc://example.test/text', 'io.mindroom.long_text': { version: 2 } };
+  const fetchFn = async (url) => {
+    const endpoint = new URL(url).pathname;
+    if (endpoint.endsWith('/whoami')) return Response.json({ user_id: VIEWER });
+    if (endpoint.endsWith('/sync'))
+      return Response.json({
+        rooms: {
+          join: {
+            [ROOM_ID]: {
+              timeline: {
+                events: [{ event_id: '$attachment', type: 'm.room.message', content: sidecar }],
+              },
+            },
+          },
+        },
+      });
+    if (endpoint.endsWith('/text'))
+      return Response.json({
+        'm.new_content': {
+          formatted_body: '<p><img src="mxc://example.test/hydrated-image"></p>',
+        },
+      });
+    if (endpoint.endsWith('/hydrated-image')) return new Response('image');
+    return Response.json({ chunk: [] });
+  };
+  const manifest = await runCapture({
+    ...parseCaptureArgs(['--duration', '0', '--max-blobs', '2']),
+    homeserver: 'https://matrix.example.test',
+    token: 'fixture',
+    out,
+    fetchFn,
+  });
+  assert.equal(manifest.blobIndex['example.test/hydrated-image']?.bytes, 5);
+  assert.equal(manifest.stats.blobs, 2);
+  assert.equal(manifest.stats.blobsSkipped, 0);
+});
+
+test('server: drops seeded and live redacted edit bundles and falls back to an earlier edit', async (t) => {
+  const bundle = makeFixtureBundle();
+  bundle.liveEntries = [];
+  const room = bundle.snapshot.rooms[ROOM_ID];
+  const root = room.threads[0];
+  const earlier = editOf(root, '$earlier-edit', 1);
+  const newer = editOf(root, '$newer-edit', 2);
+  root.unsigned['m.relations']['m.replace'] = newer;
+  room.threadRelations[root.event_id].push(earlier, {
+    ...newer,
+    content: {},
+    unsigned: { redacted_because: { event_id: '$seeded-redaction' } },
+  });
+  const srv = await startReplayServer({ bundle, keepTimestamps: true });
+  t.after(srv.close);
+  const api = apiOf(srv, ROOM_PATH);
+  const rootEdit = async () =>
+    (await api(`/event/${encodeURIComponent(root.event_id)}`)).unsigned['m.relations']['m.replace'];
+  assert.deepEqual(await rootEdit(), earlier);
+  const redaction = await api(`/redact/${encodeURIComponent(earlier.event_id)}/fixture`, 'PUT');
+  assert.equal(await rootEdit(), undefined);
+  const redacted = await api(`/event/${encodeURIComponent(earlier.event_id)}`);
+  assert.deepEqual(redacted.content, {});
+  assert.equal(redacted.unsigned.redacted_because.event_id, redaction.event_id);
+  assert.deepEqual(
+    (await api(`/relations/${encodeURIComponent(root.event_id)}/m.replace`)).chunk,
+    []
+  );
+});
+
+test('server: an older bundled edit replaces a redacted bundle on re-observation', async (t) => {
+  const bundle = makeFixtureBundle();
+  bundle.liveEntries = [];
+  const root = bundle.snapshot.rooms[ROOM_ID].threads[0];
+  const newer = editOf(root, '$bundle-new', 2);
+  const older = editOf(root, '$bundle-old', 1);
+  const bundled = (replacement) => ({
+    ...root,
+    unsigned: {
+      ...root.unsigned,
+      'm.relations': { ...root.unsigned['m.relations'], 'm.replace': replacement },
+    },
+  });
+  bundle.snapshot.rooms[ROOM_ID].threads[0] = bundled(newer);
+  bundle.snapshot.initialSync.rooms.join[ROOM_ID].timeline.events = [
+    { event_id: '$redaction', type: 'm.room.redaction', redacts: newer.event_id, content: {} },
+    bundled(older),
+  ];
+  const srv = await startReplayServer({ bundle, keepTimestamps: true });
+  t.after(srv.close);
+  const result = await apiOf(srv, ROOM_PATH)(`/event/${encodeURIComponent(root.event_id)}`);
+  assert.deepEqual(result.unsigned['m.relations']['m.replace'], older);
+});
+
+test('multiplier: keep-timestamps plays recorded live traffic exactly once', () => {
+  const bundle = makeFixtureBundle();
+  const response = bundle.liveEntries[0].response;
+  const replay = createReplayMultiplier(
+    { ...bundle, liveEntries: [{ tauMs: 0, response }] },
+    { keepTimestamps: true }
+  );
+  const first = replay.advance(2 * replay.meta.durationMs);
+  assert.deepEqual(
+    first.rooms[ROOM_ID].timelineEvents,
+    response.rooms.join[ROOM_ID].timeline.events
+  );
+  assert.deepEqual(replay.advance(4 * replay.meta.durationMs), { rooms: {}, accountData: [] });
+});
+
+test('multiplier: queued mid-turn messages survive rebuilt live snapshots', () => {
+  const queued = [{ event_id: '$queued', state: 'queued' }];
+  const docs = {
+    md: '',
+    reasoning: '',
+    tools: [],
+    status: 'streaming',
+    activity: '',
+    segments: [],
+  };
+  const withQueue = applyLiveDeltaToDocs(docs, { pending_mid_turn: queued });
+  assert.deepEqual(withQueue.pending_mid_turn, queued);
+  const later = applyLiveDeltaToDocs(withQueue, { activity: 'Working' });
+  assert.deepEqual(later.pending_mid_turn, queued);
+  assert.deepEqual(applyLiveDeltaToDocs(later, { pending_mid_turn: [] }).pending_mid_turn, []);
+
+  const bundle = makeFixtureBundle();
+  const live = {
+    type: 'io.mindroom.live',
+    sender: AGENT,
+    content: {
+      v: 1,
+      reply: '$rep1',
+      sid: '1720000000000-0a1b2c3d',
+      seq: 1,
+      snapshot: { ...docs, pending_mid_turn: queued },
+    },
+  };
+  const response = { rooms: { join: { [ROOM_ID]: { ephemeral: { events: [live] } } } } };
+  const replay = createReplayMultiplier({ ...bundle, liveEntries: [{ tauMs: 0, response }] }, {});
+  const [frame] = replay.advance(1).rooms[ROOM_ID].ephemeralEvents;
+  assert.deepEqual(frame.content.snapshot.pending_mid_turn, queued);
+  const copies = createReplayMultiplier(
+    { ...bundle, liveEntries: [{ tauMs: 900, response }] },
+    { multiplyThreads: 2 }
+  );
+  const frames = copies.advance(copies.meta.durationMs).rooms[ROOM_ID].ephemeralEvents;
+  assert.deepEqual(
+    new Set(frames.map(({ content }) => content.snapshot.pending_mid_turn[0].event_id)),
+    new Set(['$queued', '$queued__r0_k1'])
+  );
+});
+
+test('multiplier: one copy is replayed in time order unless it keeps timestamps', () => {
+  const bundle = makeFixtureBundle();
+  const { events } = bundle.snapshot.initialSync.rooms.join[ROOM_ID].timeline;
+  const message = (event_id, ts) => ({ event_id, type: 'm.room.message', origin_server_ts: ts });
+  events.splice(0, events.length, message('$late', BASE_TS + 5), message('$early', BASE_TS + 1));
+  const order = (options) =>
+    createReplayMultiplier(bundle, options).initialState.rooms[ROOM_ID].timeline.map(
+      (ev) => ev.event_id
+    );
+  assert.deepEqual(order({}), ['$early', '$late']);
+  assert.deepEqual(order({ keepTimestamps: true }), ['$late', '$early']);
+});
+
+test('server: replies of one millisecond keep their captured order', async (t) => {
+  const bundle = makeFixtureBundle();
+  bundle.liveEntries = [];
+  const room = bundle.snapshot.rooms[ROOM_ID];
+  const root = room.threads[0];
+  const replies = ['$b', '$a', '$c'].map((event_id) => ({
+    event_id,
+    type: 'm.room.message',
+    sender: AGENT,
+    origin_server_ts: BASE_TS + 50,
+    content: { 'm.relates_to': { rel_type: 'm.thread', event_id: root.event_id } },
+  }));
+  bundle.snapshot.initialSync.rooms.join[ROOM_ID].timeline.events = [];
+  room.messagesTail = [];
+  room.threadRelations = { [root.event_id]: replies.toReversed() };
+  const srv = await startReplayServer({ bundle, keepTimestamps: true });
+  t.after(srv.close);
+  const api = apiOf(srv, ROOM_PATH);
+  const relations = `/relations/${encodeURIComponent(root.event_id)}/m.thread`;
+  const order = async (query) =>
+    (await api(`${relations}?${query}`)).chunk.map((ev) => ev.event_id);
+  assert.deepEqual(await order('dir=f'), ['$b', '$a', '$c']);
+  const { start } = await api(`/context/${encodeURIComponent('$a')}?limit=0`);
+  assert.deepEqual(await order(`dir=b&from=${encodeURIComponent(start)}`), ['$b']);
+});
+
+test('loadCaptureDir never quotes a damaged file', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'replay-damaged-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  for (const name of ['manifest.json', 'snapshot.json'])
+    fs.writeFileSync(path.join(dir, name), '{}');
+  fs.writeFileSync(path.join(dir, 'previews.json'), 'Orchid canopy');
+  assert.throws(() => loadCaptureDir(dir), { message: 'previews.json is not valid JSON' });
 });

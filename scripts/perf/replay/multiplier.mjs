@@ -1,7 +1,7 @@
 // Pure, deterministic K× thread & R× room time-offset replay multiplier for MindRoom/Matrix.
 import crypto from 'node:crypto';
 
-const isRecord = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+import { isRecord } from './capture.mjs';
 const isEventId = (v) => typeof v === 'string' && v.startsWith('$');
 const isRoomId = (v) => typeof v === 'string' && v.startsWith('!');
 const isPassiveService = (job) => job.service === true && job.status !== 'awaiting_approval';
@@ -65,6 +65,7 @@ function makeLiveDocs(raw = {}) {
     activity: typeof raw.activity === 'string' ? raw.activity : '',
     segments: Array.isArray(raw.segments) ? raw.segments : [],
     ...(Array.isArray(raw.compactions) ? { compactions: raw.compactions } : {}),
+    ...(Array.isArray(raw.pending_mid_turn) ? { pending_mid_turn: raw.pending_mid_turn } : {}),
   };
 }
 
@@ -94,6 +95,9 @@ export function applyLiveDeltaToDocs(docs, delta) {
     tools = tools.map((item) => (isRecord(item) ? item : {}));
   }
   const compactions = Array.isArray(delta.compactions) ? delta.compactions : docs.compactions;
+  const pending = Array.isArray(delta.pending_mid_turn)
+    ? delta.pending_mid_turn
+    : docs.pending_mid_turn;
   return {
     md: delta.md ? applySpliceSafe(docs.md, delta.md) : docs.md,
     reasoning: delta.reasoning ? applySpliceSafe(docs.reasoning, delta.reasoning) : docs.reasoning,
@@ -102,6 +106,7 @@ export function applyLiveDeltaToDocs(docs, delta) {
     activity: delta.activity ?? docs.activity,
     segments: Array.isArray(delta.segments) ? delta.segments : docs.segments,
     ...(compactions ? { compactions } : {}),
+    ...(pending ? { pending_mid_turn: pending } : {}),
   };
 }
 
@@ -188,6 +193,8 @@ function remapContent(content, eventType, ctx) {
       });
     }
   }
+  if (eventType === 'm.room.redaction' && isEventId(content.redacts))
+    set('redacts', mapEv(content.redacts));
   if (isRecord(content['m.new_content'])) {
     set('m.new_content', remapContent(content['m.new_content'], eventType, ctx));
   }
@@ -279,7 +286,7 @@ function remapStateKey(event, ctx) {
 
 /** Copy-on-write remapper for a full Matrix event (including bundled `unsigned.m.relations`). */
 export function remapEvent(event, ctx, { stampTs } = {}) {
-  if (!isRecord(event)) return event;
+  if (!isRecord(event) || ctx.preserveEvent) return event;
   const nextId = isEventId(event.event_id) ? ctx.mapEv(event.event_id) : event.event_id;
   const nextRoom = isRoomId(event.room_id) ? ctx.mapRm(event.room_id) : event.room_id;
   const nextRedacts = isEventId(event.redacts) ? ctx.mapEv(event.redacts) : event.redacts;
@@ -293,6 +300,12 @@ export function remapEvent(event, ctx, { stampTs } = {}) {
         : event.origin_server_ts;
 
   let nextUnsigned = event.unsigned;
+  if (isRecord(event.unsigned?.redacted_because)) {
+    nextUnsigned = {
+      ...nextUnsigned,
+      redacted_because: remapEvent(nextUnsigned.redacted_because, ctx),
+    };
+  }
   const rels = event.unsigned?.['m.relations'];
   if (isRecord(rels)) {
     let nextRels = rels;
@@ -314,7 +327,7 @@ export function remapEvent(event, ctx, { stampTs } = {}) {
       }
       setRel('m.thread', nextTh);
     }
-    if (nextRels !== rels) nextUnsigned = { ...event.unsigned, 'm.relations': nextRels };
+    if (nextRels !== rels) nextUnsigned = { ...nextUnsigned, 'm.relations': nextRels };
   }
 
   return {
@@ -382,6 +395,14 @@ function maxSnapshotTimestamp(snapshot, manifest) {
   return maxTs || Date.now();
 }
 
+/** All copies in time order, tiebreaking by original index then copy. */
+function interleaveCopies(events, copies) {
+  const ts = ({ ev }) => (typeof ev?.origin_server_ts === 'number' ? ev.origin_server_ts : 0);
+  return events
+    .flatMap((ev) => Array.from({ length: copies }, (_, k) => ({ ev, k })))
+    .sort((a, b) => ts(a) - ts(b));
+}
+
 /**
  * Create a deterministic replay & K×/R× multiplier engine from a loaded capture bundle.
  *
@@ -403,6 +424,7 @@ export function createReplayMultiplier(bundle, options = {}) {
   const startNowMs = options.startNowMs ?? Date.now();
   const maxTau = liveEntries.length ? liveEntries[liveEntries.length - 1].tauMs : 0;
   const durationMs = Math.max(1_000, manifest.durationMs || 60_000, maxTau + 1);
+  const keepTimestamps = options.keepTimestamps ?? false;
   const captureBaseTs = maxSnapshotTimestamp(snapshot, manifest);
   const snapshotDeltaMs = startNowMs - captureBaseTs;
 
@@ -442,6 +464,7 @@ export function createReplayMultiplier(bundle, options = {}) {
     k,
     gen,
     deltaMs,
+    preserveEvent: keepTimestamps,
     mapEv: (id) => mapEventId(id, r, k, gen, liveCreatedIds),
     mapRm: (id) => mapRoomId(id, r),
     suffixId: (id) => {
@@ -565,18 +588,28 @@ export function createReplayMultiplier(bundle, options = {}) {
       };
       liveStreams.set(key, state);
     }
+    const withQueue = (docs) =>
+      Array.isArray(docs?.pending_mid_turn)
+        ? {
+            ...docs,
+            pending_mid_turn: docs.pending_mid_turn.map((entry) =>
+              isRecord(entry) ? { ...entry, event_id: ctx.mapEv(entry.event_id) } : entry
+            ),
+          }
+        : docs;
     const isSourceSnapshot = isRecord(c.snapshot);
+    const delta = withQueue(c.delta);
     const prevDocs = state.docs;
     const spliceFits = (doc, s) =>
       !s || (s.at + s.del <= doc.length && doc.length - s.del + s.ins.length === s.len);
     const deltaFits =
       !isSourceSnapshot &&
-      isRecord(c.delta) &&
-      spliceFits(prevDocs.md, c.delta.md) &&
-      spliceFits(prevDocs.reasoning, c.delta.reasoning);
+      isRecord(delta) &&
+      spliceFits(prevDocs.md, delta.md) &&
+      spliceFits(prevDocs.reasoning, delta.reasoning);
     state.docs = isSourceSnapshot
-      ? makeLiveDocs(c.snapshot)
-      : applyLiveDeltaToDocs(prevDocs, c.delta);
+      ? makeLiveDocs(withQueue(c.snapshot))
+      : applyLiveDeltaToDocs(prevDocs, delta);
 
     const sendSnapshot = !state.emitted || isSourceSnapshot || !deltaFits;
     const seq = state.seq;
@@ -588,7 +621,7 @@ export function createReplayMultiplier(bundle, options = {}) {
       origin_server_ts: nowMs,
       content: sendSnapshot
         ? { v: 1, reply, sid: state.sid, seq, snapshot: state.docs }
-        : { v: 1, reply, sid: state.sid, seq, delta: c.delta },
+        : { v: 1, reply, sid: state.sid, seq, delta },
     };
   }
 
@@ -692,6 +725,7 @@ export function createReplayMultiplier(bundle, options = {}) {
   }
 
   function transformStateEvent(roomId, ev, ctx, copyKey, { nowMs, stampTs, isSpace }) {
+    if (keepTimestamps) return [ev];
     if (ctx.k > 0 && STRUCTURAL_STATE_TYPES.has(ev.type)) return [];
     if (ev.type === 'io.mindroom.background_jobs' && ev.state_key) {
       return [updateJobsState(roomId, ev.state_key, copyKey, ev, ctx, nowMs)];
@@ -741,6 +775,7 @@ export function createReplayMultiplier(bundle, options = {}) {
 
   function remapEphemeralEvent(roomId, ev, ctx, nowMs) {
     if (!isRecord(ev)) return null;
+    if (keepTimestamps) return ev;
     if (ev.type === 'io.mindroom.live') return processLiveFrame(roomId, ev, ctx, nowMs);
     if (ev.type === 'io.mindroom.subagents') return processSubagentFrame(roomId, ev, ctx, nowMs);
     if (ev.type === 'm.receipt') return remapReceipt(ev, ctx, nowMs);
@@ -773,6 +808,10 @@ export function createReplayMultiplier(bundle, options = {}) {
     }
     return acc;
   }
+
+  // A replay that keeps timestamps also keeps the homeserver's order, which may differ from time order.
+  const inOrder = (events, copies) =>
+    keepTimestamps ? events.map((ev) => ({ ev, k: 0 })) : interleaveCopies(events, copies);
 
   function applyLiveResponse(response, r, k, gen, nowMs) {
     const outRooms = {};
@@ -810,8 +849,19 @@ export function createReplayMultiplier(bundle, options = {}) {
         const out = remapEphemeralEvent(roomId, ev, ctx, nowMs);
         if (out) ephemeralEvents.push(out);
       }
-      if (stateEvents.length || timelineEvents.length || ephemeralEvents.length) {
-        outRooms[roomId] = { stateEvents, timelineEvents, ephemeralEvents };
+      const accountData = k === 0 ? (roomData?.account_data?.events ?? []) : [];
+      if (
+        stateEvents.length ||
+        timelineEvents.length ||
+        ephemeralEvents.length ||
+        accountData.length
+      ) {
+        outRooms[roomId] = {
+          stateEvents,
+          timelineEvents,
+          ephemeralEvents,
+          ...(accountData.length ? { accountData } : {}),
+        };
       }
     }
     if (r === 0 && k === 0) {
@@ -875,19 +925,7 @@ export function createReplayMultiplier(bundle, options = {}) {
         }
       }
 
-      // Chronologically interleave K copies of initialSync.timeline.events
-      // (origin_server_ts ascending, tiebreaking by original index then copy index).
-      const rawInitialTimeline = roomSync?.timeline?.events ?? [];
-      const timelineEntries = [];
-      for (let origIdx = 0; origIdx < rawInitialTimeline.length; origIdx += 1) {
-        const ev = rawInitialTimeline[origIdx];
-        const ts = typeof ev?.origin_server_ts === 'number' ? ev.origin_server_ts : 0;
-        for (let k = 0; k < threadCopies; k += 1) {
-          timelineEntries.push({ ev, ts, origIdx, k });
-        }
-      }
-      timelineEntries.sort((a, b) => a.ts - b.ts || a.origIdx - b.origIdx || a.k - b.k);
-      for (const { ev, k } of timelineEntries) {
+      for (const { ev, k } of inOrder(roomSync?.timeline?.events ?? [], threadCopies)) {
         const ctx = ctxByK[k];
         if (typeof ev?.state_key === 'string') {
           for (const stEv of transformStateEvent(roomId, ev, ctx, `${r}:${k}`, {
@@ -902,19 +940,10 @@ export function createReplayMultiplier(bundle, options = {}) {
         }
       }
 
-      // Chronologically interleave K copies of messagesTail (newest-first per /messages?dir=b).
-      const rawTailChrono = [...(roomExtra.messagesTail ?? [])].reverse();
-      const tailEntries = [];
-      for (let origIdx = 0; origIdx < rawTailChrono.length; origIdx += 1) {
-        const ev = rawTailChrono[origIdx];
-        const ts = typeof ev?.origin_server_ts === 'number' ? ev.origin_server_ts : 0;
-        for (let k = 0; k < threadCopies; k += 1) {
-          tailEntries.push({ ev, ts, origIdx, k });
-        }
-      }
-      tailEntries.sort((a, b) => a.ts - b.ts || a.origIdx - b.origIdx || a.k - b.k);
+      // The tail is newest-first, as /messages?dir=b returns it.
       const tailChrono = [];
-      for (const { ev, k } of tailEntries) {
+      const capturedTail = [...(roomExtra.messagesTail ?? [])].reverse();
+      for (const { ev, k } of inOrder(capturedTail, threadCopies)) {
         if (typeof ev?.state_key === 'string' && k > 0 && STRUCTURAL_STATE_TYPES.has(ev.type)) {
           continue;
         }
@@ -943,7 +972,7 @@ export function createReplayMultiplier(bundle, options = {}) {
   }
 
   for (const acc of snapshot.initialSync?.account_data?.events ?? []) {
-    globalAccountData.push(remapGlobalAccountDataEvent(acc, 0));
+    globalAccountData.push(keepTimestamps ? acc : remapGlobalAccountDataEvent(acc, 0));
   }
 
   // Ordered warmup deltas for staggered copies (k > 0) during [0, offset_k],
@@ -989,13 +1018,15 @@ export function createReplayMultiplier(bundle, options = {}) {
       dest.stateEvents.push(...delta.stateEvents);
       dest.timelineEvents.push(...delta.timelineEvents);
       dest.ephemeralEvents.push(...delta.ephemeralEvents);
+      if (delta.accountData?.length) (dest.accountData ??= []).push(...delta.accountData);
     };
 
     if (liveEntries.length === 0) return { rooms, accountData };
     for (const cursor of cursors) {
+      const elapsed = elapsedMs * speed + copyOffsetMs(cursor.k, K, durationMs);
       const targetVirtual = Math.max(
         cursor.virtualMs,
-        elapsedMs * speed + copyOffsetMs(cursor.k, K, durationMs)
+        keepTimestamps ? Math.min(elapsed, durationMs - 1) : elapsed
       );
       if (cursor.started && targetVirtual <= cursor.virtualMs) continue;
       const startGen = Math.floor(cursor.virtualMs / durationMs);

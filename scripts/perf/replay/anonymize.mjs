@@ -1,0 +1,1156 @@
+#!/usr/bin/env node
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { crc32 } from 'node:zlib';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import {
+  extractMxcReferences,
+  isInsideGitRepo,
+  isRecord,
+  loadCaptureDir,
+  parseMxcUri,
+  previewKey,
+} from './capture.mjs';
+import { collectWords, createTextScrubber, set } from './anonymize-text.mjs';
+
+// A clone keeps the fields of Matrix and MindRoom events and replaces what people and models wrote.
+// Names with an underscore come from the source of the app, and single words from this list, because
+// a comment in that source may mention any word. Another name stops the clone.
+const appSource = fs
+  .globSync('**/*.{ts,tsx}', { cwd: fileURLToPath(new URL('../../../src/app', import.meta.url)) })
+  .filter((file) => !/\.test\.|(?:^|\/)(?:__fixtures__|fixtures|test)\//.test(file))
+  .map((file) => fs.readFileSync(new URL(`../../../src/app/${file}`, import.meta.url), 'utf8'))
+  .join('\n');
+const appNames = new Set(appSource.match(/\b[a-z][a-z\d]*(?:_[a-z\d]+)+\b/g));
+const otherNames = set(`
+  manifest snapshot live previews anonymized initialSync threadRelations messagesTail members
+  capturedAt capturedAtMs homeserver userId viewerDomain primaryRoomId primaryRoomName
+  focusedRoomIds durationMs stats liveEntries blobs blobsSkipped blobsTooLarge blobIndex
+  contentType bytes tauMs response rooms join invite knock leave ephemeral presence to_device
+  device_lists device_one_time_keys_count device_unused_fallback_key_types changed left prev_token
+  start end limited timeline state events chunk unread_thread_notifications summary sender type
+  unsigned age auth_events prev_events depth origin content redacts membership displayname alias
+  topic predecessor creator allow users ban kick redact notifications pinned via ts tags key
+  msgtype format reason body name filename info file url h w duration mimetype size v iv hashes
+  sha256 kty k alg ext waveform answers answer_ids question action added agent at attempt
+  attempt_cost_usd branches cache_write_input_tokens cached canvas changes chars compaction
+  completed config context cost count counts creator_agent decision delivery_id denied description
+  detail diff disk done edges encoding env error estimated_tokens event failed fallback
+  fallback_from files graph group groups html id indeterminate inline items job keep kept kind
+  label large limit_tokens log memory messages mode model nodes omitted operation options order
+  outcome override parent path phase phases placeholder prepared_context preview principal
+  priority provider queued reasoning_tokens removed replay_plan request_tokens requester retryable
+  run running segments seq session sid skill stage status text threads title tokens tools total
+  total_tokens trigger_tokens truncated turns until usage usd version waiting jobs service
+  marked_unread tags_by_thread approvable arguments scope document source_room_id
+  source_thread_id root_event_id parent_event_id schedule_id owner message enabled timezone cron
+  next_run_at taken_at locked_at slot prompt executor payload index delete insert delta docs
+  splices markdown prose reasoning tool_events encryption_algorithm format_version tool subagent
+  initial_enrichment_complete md activity ins del len set compactions doc job_ids trigger triage
+  scheduler_id workflow slot_id slot_room_id scheduled_for_ms execution_id queued_at queue_depth
+  curve25519 canvases minute hour day month weekday silent revision meta root source caller task
+  result reply args global underride room conditions pattern actions default event_match
+  room_member_count sender_notification_permission value is from to more role xyz.amorgan.blurhash
+  code og:title og:description og:site_name og:image og:image:alt og:image:height og:image:width
+  og:image:type og:video og:video:type og:video:width og:video:height og:type og:url twitter:card
+  matrix:image:size author handle media media_type thumbnail quote width height bitrate layout
+  thumbnail_width thumbnail_height platform avatar verified accounts alt answer approval auth data
+  destination host hosts libraries node note op option panel params port raw replaces rules runs
+  sandbox section shortcode username application archived canonical computer expires lifetime
+  membershipID progress recall speaker synthetic windows json inputs statusCode
+  page.codeberg.everypizza.msc4193.spoiler page.codeberg.everypizza.msc4193.spoiler.reason
+`);
+const namespaced =
+  /^(?:m\.[a-z_.]+|(?:io|com)\.mindroom\.[a-z_.]+|org\.matrix\.msc\d+\.[a-z_.]+|org\.matrix\.custom\.html)$/;
+const isSchemaKey = (key) => appNames.has(key) || otherNames.has(key) || namespaced.test(key);
+// Only these fields keep their value, and only if it is a word that the app or this list mentions.
+const statusKeys = set(`
+  action actions alg algorithm algorithms approval_target com.mindroom.hook_source
+  com.mindroom.source_kind decision device_unused_fallback_key_types encoding encryption_algorithm
+  ended_for event format guest_access history_visibility io.mindroom.external_trigger.kind
+  io.mindroom.mid_turn io.mindroom.stream_status join_rule keep kept key_ops kind kty libraries
+  m.call.intent membership mode msgtype notification_type
+  og:type op operation origin outcome panel phase platform priority rel_type role schedule_type
+  scheduled_scope scheduled_scope_options scope section set_tweak source source_kind source_type speaker
+  stage state status thread_id twitter:card type v waiting_on
+`);
+const appValues = new Set(
+  [...appSource.matchAll(/'([a-z][a-z\d]*(?:[_.-][a-z\d]+)*)'/g)].map(([, value]) => value)
+);
+const otherValues = set(`
+  can_join forbidden world_readable knock_restricted oct A256CTR v1 v2 m.megolm.v1.aes-sha2
+  m.olm.v1.curve25519-aes-sha2 signed_curve25519 highlight sound event_match event_property_is
+  event_property_contains contains_display_name room_member_count sender_notification_permission
+  sleep final im.nheko.msc3664.related_event_match
+`);
+const isStatus = (value) =>
+  appValues.has(value) || otherValues.has(value) || namespaced.test(value);
+const mimeType =
+  /^(?:application|audio|font|image|text|video|model)\/[a-z0-9.+-]+(?:;\s*charset=[a-z0-9-]+)?$/i;
+const mimeKeys = set('contentType mimetype mime_type media_type og:image:type og:video:type');
+const modelKey = /^(?:id|config|display_name|provider|model|summary_model|fallback_from|override)$/;
+const modelRecords = set(
+  'model io.mindroom.ai_run io.mindroom.thread_model io.mindroom.model_selection io.mindroom.model_selection_result io.mindroom.workflow_run io.mindroom.compactions'
+);
+const tagNames = set('resolved done snoozed ignored active unread todo waiting pinned followup');
+const refKey =
+  /(?:^id|[_.]id|Ids?|_ids)$|^(?:event|pinned|redacts|run|job|group|parent|root|subagent|sid|session|legacy_id|revision|reply|dedupe_key|next_batch|prev_batch|next_token|prev_token|sha256|iv|k)$/;
+const urls = /^(?:[a-z][a-z\d+.-]*:\/\/|mailto:|www\.)/i;
+const number = /^[+-]?\d+(?:\.\d+)?(?:e[+-]?\d+)?$/i;
+const isoDate = /^\d{4}-\d{2}-\d{2}(?:[T ]\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d)?)?$/i;
+const numericKeys = set(
+  'og:image:width og:image:height og:video:width og:video:height matrix:image:size room_version'
+);
+const scheduleTypes = set('com.mindroom.scheduled.task com.mindroom.scheduled.slot');
+const dateKey = /(?:^capturedAt|_at|_for|^until)$/;
+const argumentFields = set('args arguments full_arguments');
+// A model, a page or a person also chose the names and numbers inside these.
+const ownFields = new Set([
+  ...argumentFields,
+  'data',
+  'inputs',
+  'json',
+  'params',
+  'placeholder_env',
+]);
+const argumentMaps = new Set([...argumentFields, 'argument_labels']);
+// Display order and contact captions in approvals/argumentFields.ts and approvalLabels.ts,
+// plus the primary-argument and shell branches in messages/agent-run/LiveStepRow.tsx.
+const layoutArgumentKeys = set(
+  'to cc bcc recipient recipients room channel chat user target contact_id subject title name url method path file command args query file_path file_name pattern question prompt task'
+);
+const contactArgumentKeys = set('action target contact_id party reason');
+const stopReactions = set('🛑 ⏹️ ⏹'); // matrix/protocol/stopReaction.ts
+const literalArgumentKey = (key, tool) =>
+  layoutArgumentKeys.has(key.toLowerCase()) ||
+  (tool === 'contacts_write' && contactArgumentKeys.has(key));
+const cron =
+  /^(?:[\d*/,-]+|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|mon|tue|wed|thu|fri|sat|sun)|[-,])+$/i;
+const timeZones = new Set(['UTC', ...Intl.supportedValuesOf('timeZone')]);
+const sidPattern = /^\d{13}-[\da-f]{8}$/;
+const jsonObject = (value) => {
+  try {
+    const parsed = JSON.parse(value);
+    return isRecord(parsed) ? parsed : undefined;
+  } catch {
+    return undefined;
+  }
+};
+const reportPath = (parts) =>
+  `/${parts.map((p) => (isSchemaKey(p.replace(/\[\d+\]$/, '')) ? p.replace(/\[\d+\]$/, '[]') : '*')).join('/')}`;
+const sha = (v) => crypto.createHash('sha256').update(v).digest();
+const mxcKey = (v) => parseMxcUri(v)?.key;
+const textMime =
+  /^(?:text\/|application\/(?:[\w.+-]+\+json|json|ndjson|x-ndjson|(?:x-)?javascript|xml|x-sh|x-python|x-yaml|toml))/;
+const maxBuffer = 24 * 1024 * 1024;
+
+/** Run bounded local media tools with only generated bytes or the supplied blob on stdin. */
+function tool(command, args, input) {
+  const run = spawnSync(command, args, {
+    input,
+    timeout: 120_000,
+    maxBuffer,
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  return run.status === 0 ? run.stdout : undefined;
+}
+function probe(bytes, source) {
+  const formats =
+    'mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,mp3,ogg,wav,png_pipe,jpeg_pipe,gif,webp_pipe,image2,ico';
+  const data = tool(
+    'ffprobe',
+    [
+      '-v',
+      'error',
+      '-protocol_whitelist',
+      source ? 'file' : 'pipe',
+      '-format_whitelist',
+      formats,
+      '-show_entries',
+      'stream=width,height,duration,nb_frames,r_frame_rate,sample_rate,channels:format=duration',
+      '-of',
+      'json',
+      '-i',
+      source ?? 'pipe:0',
+    ],
+    source ? undefined : bytes
+  );
+  const parsed = data ? JSON.parse(data) : {};
+  const stream = parsed.streams?.find((x) => x.width && x.height) ?? parsed.streams?.[0];
+  return { ...stream, duration: Number(stream?.duration ?? parsed.format?.duration) || undefined };
+}
+const ffmpeg = (args) =>
+  tool('ffmpeg', [
+    '-nostdin',
+    '-v',
+    'error',
+    '-threads',
+    '1',
+    '-filter_threads',
+    '1',
+    ...args,
+    '-threads',
+    '1',
+    // Without this, Ogg and WebM files get random stream IDs.
+    '-fflags',
+    '+bitexact',
+    'pipe:1',
+  ]);
+const imageFormats = {
+  'image/png': ['png', 'image2pipe'],
+  'image/jpeg': ['mjpeg', 'image2pipe'],
+  'image/gif': ['gif', 'gif'],
+  'image/webp': ['libwebp', 'webp'],
+};
+const mediaFormats = {
+  'audio/mpeg': ['libmp3lame', 'mp3'],
+  'audio/ogg': ['libopus', 'ogg'],
+  'audio/opus': ['libopus', 'ogg'],
+  'application/ogg': ['libopus', 'ogg'],
+  'audio/wav': ['pcm_s16le', 'wav'],
+  'audio/x-wav': ['pcm_s16le', 'wav'],
+  'audio/webm': ['libopus', 'webm'],
+  'audio/mp4': ['aac', 'mp4'],
+  'audio/x-m4a': ['aac', 'mp4'],
+  'video/mp4': ['libx264', 'mp4'],
+  'video/webm': ['libvpx-vp9', 'webm'],
+};
+function makeMedia(mime, width, height, duration, sampleRate, channels, rate = '25') {
+  const input = (f) => ['-f', 'lavfi', '-i', f];
+  const color = `nullsrc=s=${width}x${height}:r=${rate},format=rgb24,drawbox=c=0x547b9b:t=fill`;
+  const image = imageFormats[mime];
+  if (mime === 'image/svg+xml')
+    return Buffer.from(
+      `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><rect width="100%" height="100%" fill="#547b9b"/></svg>`
+    );
+  if (/^image\/(?:x-icon|vnd.microsoft.icon)$/.test(mime) && width <= 256 && height <= 256) {
+    const data = makeMedia('image/png', width, height, 0);
+    if (!data) return undefined;
+    const h = Buffer.alloc(22);
+    h.writeUInt16LE(1, 2);
+    h.writeUInt16LE(1, 4);
+    h[6] = width % 256;
+    h[7] = height % 256;
+    h.writeUInt16LE(1, 10);
+    h.writeUInt16LE(32, 12);
+    h.writeUInt32LE(data.length, 14);
+    h.writeUInt32LE(22, 18);
+    return Buffer.concat([h, data]);
+  }
+  if (image)
+    return ffmpeg([
+      ...input(color),
+      ...(duration && mime === 'image/gif' ? ['-t', String(duration)] : ['-frames:v', '1']),
+      '-c:v',
+      image[0],
+      '-f',
+      image[1],
+    ]);
+  const format = mediaFormats[mime];
+  if (!format || !duration) return undefined;
+  const isVideo = mime.startsWith('video/');
+  const sampleTime = format[0] === 'aac' && format[1] === 'mp4' ? 1024 / sampleRate : 0;
+  const silence = `anullsrc=r=${sampleRate}:cl=${channels === 2 ? 'stereo' : 'mono'}`;
+  return ffmpeg([
+    ...input(isVideo ? color : silence),
+    '-t',
+    String(Math.max(0.001, duration - sampleTime)),
+    isVideo ? '-c:v' : '-c:a',
+    format[0],
+    // Browsers decode H.264 only as 4:2:0, which needs even sides.
+    ...(mime === 'video/mp4'
+      ? ['-preset', 'ultrafast', '-pix_fmt', width % 2 || height % 2 ? 'yuv444p' : 'yuv420p']
+      : []),
+    ...(format[1] === 'mp4' ? ['-movflags', 'frag_keyframe+empty_moov'] : []),
+    '-f',
+    format[1],
+  ]);
+}
+// Padding keeps byte-sensitive preview and attachment paths exercising the same limits.
+function padContainer(data, mime, size) {
+  const gap = size - data.length;
+  if (gap < 0) return data;
+  if (mime === 'image/png' && gap >= 12 && data.subarray(-8, -4).toString() === 'IEND') {
+    const chunk = Buffer.alloc(gap);
+    chunk.writeUInt32BE(gap - 12);
+    chunk.write('npAd', 4);
+    chunk.writeUInt32BE(crc32(chunk.subarray(4, -4)), gap - 4);
+    return Buffer.concat([data.subarray(0, -12), chunk, data.subarray(-12)]);
+  }
+  if (gap >= 8 && /^(?:audio|video)\/(?:mp4|x-m4a)$/.test(mime)) {
+    const chunk = Buffer.alloc(gap);
+    chunk.writeUInt32BE(gap);
+    chunk.write('free', 4);
+    return Buffer.concat([data, chunk]);
+  }
+  if (gap >= 8 && mime === 'image/webp' && data.toString('latin1', 0, 4) === 'RIFF') {
+    // Chunks have even lengths, so an odd gap leaves the file one byte short.
+    const chunk = Buffer.alloc(gap - (gap % 2));
+    chunk.write('npAd', 0);
+    chunk.writeUInt32LE(chunk.length - 8, 4);
+    const padded = Buffer.concat([data, chunk]);
+    padded.writeUInt32LE(padded.length - 8, 4);
+    return padded;
+  }
+  if (gap >= 4 && mime === 'image/jpeg') {
+    // One segment holds at most 65537 bytes, and none may be shorter than its 4-byte header.
+    const chunk = Buffer.alloc(gap);
+    for (let at = 0; at < gap;) {
+      const left = gap - at;
+      const length = left <= 65537 ? left : Math.min(65537, left - 4);
+      chunk.writeUInt16BE(0xffef, at);
+      chunk.writeUInt16BE(length - 2, at + 2);
+      at += length;
+    }
+    return Buffer.concat([data.subarray(0, 2), chunk, data.subarray(2)]);
+  }
+  return data;
+}
+function svgSize(data) {
+  const open = /<svg\b[^>]*>/i.exec(data.toString('utf8', 0, 16384))?.[0] ?? '';
+  const attr = (k) =>
+    Number(new RegExp(`\\b${k}=["'](\\d+(?:\\.\\d+)?)(?:px)?["']`, 'i').exec(open)?.[1]);
+  const viewBox = /viewBox=["']([^"']+)["']/i
+    .exec(open)?.[1]
+    ?.trim()
+    .split(/[\s,]+/)
+    .map(Number);
+  return {
+    width: Math.round(attr('width') || viewBox?.[2] || 0),
+    height: Math.round(attr('height') || viewBox?.[3] || 0),
+  };
+}
+function pdfStandIn(source) {
+  const scan = source.toString('latin1');
+  const pages = [...scan.matchAll(/\d+\s+\d+\s+obj\b([^]*?)endobj/g)].map((m) => m[1]);
+  const box = (v) => /\/MediaBox\s*\[([\d.\s+-]+)]/.exec(v)?.[1];
+  const inherited = pages.map(box).find(Boolean);
+  const sizes = pages.filter((v) => /\/Type\s*\/Page\b/.test(v)).map((v) => box(v) ?? inherited);
+  const boxes = sizes.length ? sizes : [inherited];
+  const objs = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    `<< /Type /Pages /Count ${boxes.length} /Kids [${boxes.map((_, i) => `${i + 3} 0 R`).join(' ')}] >>`,
+    ...boxes.map(
+      (size) =>
+        `<< /Type /Page /Parent 2 0 R /MediaBox [${size ?? '0 0 612 792'}] /Resources <<>> >>`
+    ),
+  ];
+  let out = '%PDF-1.4\n';
+  const pos = objs.map((obj, i) => {
+    const start = out.length;
+    out += `${i + 1} 0 obj\n${obj}\nendobj\n`;
+    return start;
+  });
+  const data = Buffer.from(
+    `${out}xref\n0 ${pos.length + 1}\n0000000000 65535 f \n${pos.map((v) => `${String(v).padStart(10, '0')} 00000 n \n`).join('')}trailer\n<< /Size ${pos.length + 1} /Root 1 0 R >>\nstartxref\n${out.length}\n%%EOF\n`
+  );
+  return { data, approximate: !sizes.length || sizes.some((v) => !v) };
+}
+
+function encodeLike(bytes, like) {
+  const base64 = bytes.toString(/[-_]/.test(like) ? 'base64url' : 'base64');
+  if (like.endsWith('=')) return base64.padEnd(Math.ceil(base64.length / 4) * 4, '=');
+  return base64.replace(/=+$/, '');
+}
+/** Counter mode is its own inverse, so this both encrypts and decrypts. */
+function aesCtr(data, k, iv) {
+  const cipher = crypto.createCipheriv(
+    'aes-256-ctr',
+    Buffer.from(k, 'base64'),
+    Buffer.from(iv, 'base64')
+  );
+  return Buffer.concat([cipher.update(data), cipher.final()]);
+}
+function seeded(seed) {
+  let n = sha(String(seed)).readUInt32LE() || 1;
+  return () => {
+    n ^= n << 13;
+    n ^= n >>> 17;
+    n ^= n << 5;
+    return (n >>> 0) / 2 ** 32;
+  };
+}
+const eventRoot = (v) =>
+  v.content?.['m.relates_to']?.rel_type === 'm.replace'
+    ? v.content['m.relates_to'].event_id
+    : v.event_id;
+const eventShape = (v) =>
+  typeof v.type === 'string' && (typeof v.event_id === 'string' || typeof v.state_key === 'string');
+const sidecarKey = /^<== (?:MAIN_EVENT|REPLACEMENT_EVENT_\d+) ==>$/;
+const dynamicIdMaps = set(
+  'join invite leave knock threadRelations users m.direct ignored_users m.receipt m.read m.read.private unread_thread_notifications'
+);
+const baseKey = (key) => key?.replace(/(?:\[\d+\])+$/, '');
+/** Account data and room state come along with every room, and do not draw the thread. */
+const besideThread = (loc) => {
+  const section = loc[1] === 'rooms' ? loc[3] : loc[loc[2] === 'rooms' ? 5 : 2];
+  return /^(?:account_data|state|members)$/.test(baseKey(section));
+};
+/** The text of a canvas answer. The app draws a receipt only while it repeats the data exactly. */
+function canvasAnswer(content) {
+  const answer = content['io.mindroom.canvas_response'];
+  if (!isRecord(answer) || answer.data === undefined) return undefined;
+  const sorted = (_, v) =>
+    isRecord(v)
+      ? Object.fromEntries(
+          Object.keys(v)
+            .sort()
+            .map((key) => [key, v[key]])
+        )
+      : v;
+  return `${answer.agent_user_id} Canvas response (${answer.canvas_event_id}, revision ${answer.canvas_revision_event_id}): ${answer.label ?? 'Submitted'}\n${JSON.stringify(answer.data, sorted)}`;
+}
+const nameAgent =
+  /^(?:agent|agent_name|assigned_agent|creator_agent|invoking_agent|executor|caller)$/;
+
+/** Write a private anonymized capture, or only a private diagnostics report on validation failure. */
+export function anonymize({ in: input, out, seed, allowUnknown = false }) {
+  if (isInsideGitRepo(out)) throw new Error('Anonymized output cannot be inside a Git worktree');
+  fs.mkdirSync(out, { mode: 0o700 });
+  fs.chmodSync(out, 0o700);
+  const write = (name, text) =>
+    fs.writeFileSync(path.join(out, name), text, { mode: 0o600, flag: 'wx' });
+  const { manifest, snapshot, liveEntries: live, previews } = loadCaptureDir(input);
+  const report = {
+    rules: {},
+    widths: {},
+    unknownKeys: [],
+    attributes: {},
+    blobs: [],
+    summary: { encrypted: 0, sidecars: 0, written: 0, missing: 0, generatedMissing: 0 },
+  };
+  const refuse = (reason) => {
+    write('report.json', JSON.stringify(report, null, 2));
+    throw new Error(reason);
+  };
+  const rngBlock = Buffer.alloc(16 * 1024);
+  let cursor = rngBlock.length;
+  const rng =
+    seed === undefined
+      ? () => {
+          if (cursor === rngBlock.length) {
+            crypto.randomFillSync(rngBlock);
+            cursor = 0;
+          }
+          const v = rngBlock.readUInt32LE(cursor);
+          cursor += 4;
+          return v / 2 ** 32;
+        }
+      : seeded(seed);
+  const bytes = (n) => {
+    if (seed === undefined) return crypto.randomBytes(n);
+    const data = Buffer.alloc(n);
+    for (let i = 0; i < n; i++) data[i] = Math.floor(rng() * 256);
+    return data;
+  };
+  const vocabulary = new Set(),
+    hostSizes = new Map();
+  const collect = (value) => collectWords(value, vocabulary, hostSizes);
+  const scrub = createTextScrubber(
+    rng,
+    vocabulary,
+    manifest.viewerDomain ?? manifest.userId?.split(':').slice(1).join(':'),
+    report,
+    hostSizes
+  );
+  const reactions = new Map();
+  const usedReactions = new Set(stopReactions);
+  const annotation = (key) => {
+    if (stopReactions.has(key)) return key;
+    if (!reactions.has(key)) {
+      const isEmoji = /\p{Extended_Pictographic}/u.test(key);
+      const available = (candidate) =>
+        !usedReactions.has(candidate) && (isEmoji || candidate !== key);
+      let alias;
+      for (let i = 0; i < 32; i++) {
+        alias = scrub.text(key, scrub.context());
+        if (available(alias)) break;
+      }
+      for (let i = usedReactions.size; !available(alias); i++)
+        alias = Array.from(String(i), (d) => [...'🔵🟢🟣🟠🔴🟡⚪⚫🟤🔶'][d]).join('');
+      reactions.set(key, alias);
+      usedReactions.add(alias);
+    }
+    return reactions.get(key);
+  };
+  // The reaction that answers a question carries the key of the chosen option.
+  const optionKey = (key) => (/^\d+$/.test(key) ? key : annotation(key));
+  const rootContexts = new Map();
+  const message = (root) => {
+    if (!root) return scrub.context();
+    if (!rootContexts.has(root)) rootContexts.set(root, scrub.context());
+    return rootContexts.get(root);
+  };
+  const refs = new Map(),
+    eventIds = new Set(),
+    sids = new Set();
+  function addRef(uri, metadata = {}, root, encryptedFile, sidecar = false) {
+    const key = mxcKey(uri);
+    if (!key) return;
+    const ref = refs.get(key) ?? {};
+    ref.root ??= root;
+    ref.meta = {
+      ...ref.meta,
+      ...Object.fromEntries(Object.entries(metadata).filter(([, value]) => value !== undefined)),
+    };
+    if (encryptedFile?.key?.k) ref.encryptedFile = encryptedFile;
+    ref.sidecar ||= sidecar;
+    refs.set(key, ref);
+  }
+  for (const { mxcUri } of extractMxcReferences(snapshot, live)) addRef(mxcUri);
+  function scan(v, root) {
+    if (Array.isArray(v)) {
+      for (const item of v) scan(item, root);
+      return;
+    }
+    if (typeof v === 'string') {
+      for (const match of v.matchAll(/mxc:\/\/[\w.:[\]-]+\/[\w=-]+/g)) addRef(match[0], {}, root);
+      return;
+    }
+    if (!isRecord(v)) return;
+    if (v.type === 'm.room.encrypted' && isRecord(v.content))
+      refuse('Cannot anonymize encrypted m.room.encrypted timeline events');
+    if (eventShape(v)) root = eventRoot(v) ?? root;
+    const enc = v.file?.key ? v.file : v.key?.k ? v : undefined;
+    addRef(
+      enc?.url ?? v.url,
+      { mimetype: v.mime_type, ...v.info, ...enc },
+      root,
+      enc,
+      Boolean(v['io.mindroom.long_text'])
+    );
+    addRef(v.avatar_url, v.info, root);
+    addRef(
+      v.info?.thumbnail_file?.url ?? v.info?.thumbnail_url,
+      v.info?.thumbnail_info,
+      root,
+      v.info?.thumbnail_file
+    );
+    addRef(v['og:image'], {
+      w: v['og:image:width'],
+      h: v['og:image:height'],
+      size: v['matrix:image:size'],
+      mimetype: v['og:image:type'],
+    });
+    addRef(v['og:video'], {
+      w: v['og:video:width'],
+      h: v['og:video:height'],
+      mimetype: v['og:video:type'],
+    });
+    for (const [key, child] of Object.entries(v)) {
+      if (typeof child === 'string') {
+        if (key === 'event_id' && child.startsWith('$')) eventIds.add(child);
+        if (key === 'sid' && sidPattern.test(child)) sids.add(child);
+      }
+      scan(child, root);
+    }
+  }
+  scan(snapshot);
+  scan(live);
+  scan(previews);
+  for (const v of [manifest, snapshot, live, previews]) collect(v);
+  const prepared = new Map(),
+    blobIndex = manifest.blobIndex ?? {};
+  function prepareBlob(key) {
+    const ref = refs.get(key) ?? {};
+    const entry = blobIndex[key];
+    const mime = (ref.meta?.mimetype ?? entry?.contentType ?? 'application/octet-stream')
+      .split(';')[0]
+      .toLowerCase();
+    const filename = entry?.file;
+    if (filename && !/^[a-f\d]{64}$/.test(filename))
+      throw new Error('Invalid blob content-addressed filename');
+    const source = filename && path.join(input, 'blobs', filename);
+    let data;
+    if (source && fs.existsSync(source)) {
+      if (
+        !fs.lstatSync(source).isFile() ||
+        fs.lstatSync(path.join(input, 'blobs')).isSymbolicLink()
+      )
+        throw new Error('Blob path is not a regular file inside the source bundle');
+      data = fs.readFileSync(source);
+    }
+    if (data && ref.encryptedFile) {
+      try {
+        if (!sha(data).equals(Buffer.from(ref.encryptedFile.hashes?.sha256 ?? '', 'base64')))
+          throw new Error('Bad encrypted blob hash');
+        data = aesCtr(data, ref.encryptedFile.key.k, ref.encryptedFile.iv);
+      } catch {
+        data = undefined;
+        report.blobs.push({ index: prepared.size, reason: 'invalid_encrypted_blob' });
+      }
+    }
+    let parsed;
+    if (data && ref.sidecar) {
+      try {
+        parsed = JSON.parse(data);
+      } catch {
+        collect(data.toString('utf8'));
+      }
+      if (parsed !== undefined) {
+        scan(parsed, ref.root);
+        collect(parsed);
+      }
+    } else if (data && textMime.test(mime)) collect(data.toString('utf8'));
+    prepared.set(key, {
+      ref,
+      entry,
+      mime,
+      data,
+      parsed,
+      source: ref.encryptedFile ? undefined : source,
+    });
+  }
+  // Hydration can discover encrypted descriptors for entries already in the blob index.
+  for (const [key, ref] of refs) if (ref.sidecar) prepareBlob(key);
+  const blobKeys = new Set([...Object.keys(blobIndex), ...refs.keys()]);
+  for (const key of blobKeys) if (!prepared.has(key)) prepareBlob(key);
+  scrub.orderEvents(eventIds, bytes(5).readUIntBE(0, 5));
+  const sidAliases = new Map();
+  const orderedSids = [...sids].sort();
+  let offset = bytes(4).readUInt32BE() >>> 1;
+  while (orderedSids.some((sid, i) => Number.parseInt(sid.slice(14), 16) === offset + i)) offset++;
+  for (const [i, sid] of orderedSids.entries())
+    sidAliases.set(sid, `${sid.slice(0, 14)}${(offset + i).toString(16).padStart(8, '0')}`);
+
+  const stands = new Map(),
+    mediaCache = new Map();
+  const issue = (key, reason, fields = {}) =>
+    report.blobs.push({ blob: scrub.id(`mxc://${key}`), reason, ...fields });
+  function addBlob(key, item, data) {
+    const { ref, entry } = item;
+    const old = ref.encryptedFile;
+    let secrets;
+    if (old) {
+      const iv = encodeLike(bytes(16), old.iv);
+      const k = bytes(32).toString('base64url');
+      data = aesCtr(data, k, iv);
+      secrets = { iv, k, sha256: encodeLike(sha(data), old.hashes?.sha256 ?? '') };
+      report.summary.encrypted += 1;
+    }
+    stands.set(key, { data, secrets, file: sha(data).toString('hex') });
+    if (!item.data) report.summary.generatedMissing += 1;
+    if (entry && data.length !== entry.bytes)
+      issue(key, 'byte_size_changed', { sourceBytes: entry.bytes, cloneBytes: data.length });
+  }
+  function makeBlob(key, item) {
+    const { ref, data, mime, parsed } = item;
+    const ctx = message(ref.root);
+    const media = /^(?:image|video|audio)\//.test(mime) || mime === 'application/ogg';
+    const declared = ref.meta ?? {};
+    let out;
+    if (data && ref.sidecar) {
+      const content =
+        parsed !== undefined
+          ? JSON.stringify(walk(parsed, ['sidecar'], ctx, ref.root))
+          : scrub.text(data.toString('utf8'), ctx);
+      out = Buffer.from(content);
+      report.summary.sidecars += 1;
+    } else if (media && (data || declared.size)) {
+      const dimensions = data
+        ? mime === 'image/svg+xml'
+          ? svgSize(data)
+          : probe(data, item.source)
+        : {};
+      const w = Number(dimensions.width || declared.w),
+        h = Number(dimensions.height || declared.h);
+      const d = dimensions.duration || Number(declared.duration) / 1000;
+      const image = mime.startsWith('image/'),
+        video = mime.startsWith('video/');
+      const sized = (image || video) && w > 0 && h > 0 && w <= 8192 && h <= 8192;
+      const timed = d > 0 && d <= 3600;
+      if ((image && sized) || (video && sized && timed) || (!image && !video && timed)) {
+        const sr = Number(dimensions.sample_rate) || 48000;
+        const r =
+          dimensions.r_frame_rate && /^[1-9]\d{0,4}\/[1-9]\d{0,4}$/.test(dimensions.r_frame_rate)
+            ? dimensions.r_frame_rate
+            : undefined;
+        const args = [mime, w, h, d, sr, dimensions.channels, r];
+        const spec = JSON.stringify(args);
+        if (!mediaCache.has(spec)) mediaCache.set(spec, makeMedia(...args));
+        out = mediaCache.get(spec);
+      }
+      if (!out) issue(key, 'media_format_or_geometry_unavailable');
+    } else if (data && textMime.test(mime)) {
+      const original = data.toString('utf8');
+      out = Buffer.from(
+        scrub.text(original, ctx, { code: /(?:json|javascript|python|shell)/.test(mime) })
+      );
+    } else if (data && mime === 'application/pdf') {
+      const pdf = pdfStandIn(data);
+      out = pdf.data;
+      if (pdf.approximate) issue(key, 'pdf_page_geometry_unavailable');
+    }
+    const declaredSize =
+      !media &&
+      declared.mimetype &&
+      Number.isSafeInteger(declared.size) &&
+      declared.size >= 0 &&
+      declared.size <= maxBuffer
+        ? declared.size
+        : undefined;
+    const size = data ? data.length : declaredSize;
+    if (!out && !ref.sidecar && size !== undefined) {
+      out = bytes(size);
+      issue(key, 'opaque_byte_standin');
+    }
+    if (out) addBlob(key, item, data ? padContainer(out, mime, data.length) : out);
+    else {
+      report.summary.missing += 1;
+      issue(
+        key,
+        ref.sidecar ? 'long_text_source_unavailable' : 'original_and_sufficient_metadata_missing'
+      );
+    }
+  }
+
+  const barePreviews = new Map();
+  function fieldKey(key, parent, loc, ctx, inArgs, literalKeys) {
+    const countKey = (v, rule) => {
+      scrub.count(rule);
+      return v;
+    };
+    if (literalKeys.has(key)) return key;
+    if (inArgs)
+      return key === '_summary' && parent === 'arguments'
+        ? key
+        : countKey(scrub.text(key, ctx), 'content_keys');
+    if (parent === 'previews' && loc.length === 2) {
+      const timed = /^(\d+)_([\s\S]+)$/.exec(key);
+      const url = timed?.[2] ?? key;
+      const ts = timed ? Number(timed[1]) : undefined;
+      const alias = scrub.url(url);
+      const canonical = previewKey(alias, ts) ?? alias;
+      const bare = previewKey(scrub.url(url, true), ts);
+      if (bare && bare !== canonical) barePreviews.set(bare, canonical);
+      return countKey(canonical, 'url_keys');
+    }
+    if (parent === 'io.mindroom.inline_media' && key.startsWith('mxc://'))
+      return countKey(scrub.id(key), 'mxc_keys');
+    if (parent === 'blobIndex') return countKey(scrub.id(`mxc://${key}`).slice(6), 'mxc_keys');
+    if (parent === 'options' || parent === 'option_labels')
+      return countKey(optionKey(key), 'option_keys');
+    if (parent === 'changes' && loc.includes('io.mindroom.skill_review'))
+      return countKey(scrub.alias(key), 'skill_keys');
+    if (scrub.isId(key) || key === '@room') return countKey(scrub.id(key), 'id_keys');
+    if (
+      dynamicIdMaps.has(parent) &&
+      (parent !== 'join' || loc.includes('rooms')) &&
+      !isSchemaKey(key)
+    )
+      return countKey(scrub.id(key), 'id_keys');
+    if (parent === 'tags' && tagNames.has(key)) return key;
+    if (parent === 'tags' || parent === 'tags_by_thread')
+      return countKey(scrub.alias(key), 'content_keys');
+    if (parent === 'argument_labels') return countKey(scrub.text(key, ctx), 'content_keys');
+    if (isSchemaKey(key) || sidecarKey.test(key)) return key;
+    return undefined;
+  }
+  function scalar(value, key, loc, ctx, root, type) {
+    const parent = loc.at(-2);
+    if (parent === 'argument_labels') return scrub.text(value, ctx);
+    if (key === 'viewerDomain') return scrub.viewerAlias;
+    if (key === 'via') return scrub.server(value);
+    if (key === 'recommended_key') return optionKey(value);
+    if (key === 'm.selections' || (key === 'answers' && /poll\.response$/.test(parent)))
+      return scrub.id(value);
+    if (key === 'sid' && sidAliases.has(value)) return sidAliases.get(value);
+    if (key === 'workflow' && scheduleTypes.has(type)) {
+      const decoded = jsonObject(value);
+      if (decoded) return JSON.stringify(walk(decoded, loc, ctx, root, type));
+    }
+    if (
+      key === 'result_preview' ||
+      (key === 'result' &&
+        loc.some((part) => baseKey(part) === 'tools' || part === 'io.mindroom.tool_trace'))
+    ) {
+      const handle = jsonObject(value);
+      // toolJobHandle.ts and subagentJobHints.ts read these fields; the rest is untyped tool output.
+      const fieldAliases = new Map();
+      if (
+        typeof handle?.job_id === 'string' &&
+        handle.job_id &&
+        typeof handle.tool === 'string' &&
+        typeof handle.status === 'string'
+      ) {
+        fieldAliases.set('job_id', scrub.id(handle.job_id));
+        fieldAliases.set('tool', scrub.tool(handle.tool));
+        fieldAliases.set(
+          'status',
+          isStatus(handle.status) ? handle.status : scrub.text(handle.status, ctx)
+        );
+      }
+      if (typeof handle?.subagent_id === 'string')
+        fieldAliases.set('subagent_id', scrub.id(handle.subagent_id));
+      if (fieldAliases.size)
+        return scrub.text(value, ctx, { args: key === 'result_preview', fieldAliases });
+    }
+    if (/^(?:filename|body|file)$/.test(key) && /^mindroom-paste-[\da-f]{6}\.txt$/.test(value))
+      return scrub.pasteName(value);
+    const leaf = key.split('.').at(-1);
+    const inModel = loc.some((part) => modelRecords.has(part));
+    if (
+      (mimeKeys.has(key) && mimeType.test(value)) ||
+      ((statusKeys.has(key) ||
+        (parent === 'changes' && loc.includes('io.mindroom.skill_review'))) &&
+        isStatus(value)) ||
+      (key === 'reason' &&
+        loc.some((v) => v === 'compaction' || v === 'io.mindroom.compactions') &&
+        /^[a-z][a-z_]{0,45}$/.test(value)) ||
+      (key === 'code' && parent === 'error' && /^[a-z][a-z_]{0,45}$/.test(value)) ||
+      (parent === 'tags' && tagNames.has(value))
+    ) {
+      scrub.count('enums');
+      return value;
+    }
+    if (
+      (numericKeys.has(key) && number.test(value)) ||
+      (dateKey.test(key) && isoDate.test(value)) ||
+      (parent === 'cron_schedule' && cron.test(value)) ||
+      (key === 'cron_timezone' && timeZones.has(value))
+    ) {
+      scrub.count('times_and_numbers');
+      return value;
+    }
+    if ((key === 'model' || inModel) && modelKey.test(key) && (key !== 'id' || parent === 'model'))
+      return scrub.model(value, ctx);
+    if (key === 'xyz.amorgan.blurhash') {
+      scrub.count('blurhash');
+      return scrub.blurhash(value);
+    }
+    if (
+      (loc.includes('graph') || type === 'io.mindroom.workflow') &&
+      /^(?:from|to)(?:_name)?$/.test(key)
+    ) {
+      if (value === 'script') return value;
+      return key.endsWith('_name') ? scrub.text(value, ctx) : scrub.id(value);
+    }
+    if (key === 'formatted_body' || key === 'html') {
+      scrub.count('html');
+      return scrub.html(value, ctx);
+    }
+    if (key === 'args_preview' || key === 'result_preview') {
+      scrub.count('trace_preview');
+      return scrub.text(value, ctx, { args: true });
+    }
+    if (/^(?:tool|tool_name|mcp_tool_name)$/.test(key)) {
+      scrub.count('tools');
+      return scrub.tool(value);
+    }
+    if (key === 'session_id' || key === 'session') {
+      const p = /^(.*?):(\$.*)$/.exec(value);
+      if (p) return `${scrub.id(p[1])}:${scrub.id(p[2])}`;
+    }
+    if (key === 'principal' && value.includes('@@')) {
+      const [, ...parts] = /^(.*?)@@(.*)$/.exec(value);
+      return parts.map((v) => (scrub.isId(v) ? scrub.id(v) : scrub.agent(v))).join('@@');
+    }
+    if (key === 'state_key' && /^\[/.test(value) && scrub.json(value, ctx) !== undefined) {
+      return value.replace(/"(?:[^"\\]|\\[^])*"/g, (raw) => {
+        const v = JSON.parse(raw);
+        return JSON.stringify(scrub.isId(v) ? scrub.id(v) : tagNames.has(v) ? v : scrub.alias(v));
+      });
+    }
+    if (
+      /^(?:state_key|task_id|scheduled_task_id|slot|slot_id)$/.test(leaf) &&
+      /^(?:v1:|s1_[\w-]{16}_)[\w-]{16}$/.test(value)
+    )
+      return value.replace(/(?<=^v1:|^s1_|^s1_[\w-]{16}_)[\w-]{16}/g, scrub.alias);
+    if (key !== 'body' && urls.test(value) && !/\s/.test(value)) {
+      scrub.count('urls');
+      return scrub.url(value);
+    }
+    if (scrub.isId(value) && !(key === 'body' && /\$$/.test(value))) {
+      scrub.count('ids');
+      return scrub.id(value);
+    }
+    if (nameAgent.test(key)) {
+      scrub.count('agents');
+      return scrub.agent(value);
+    }
+    if (refKey.test(key) || (scrub.isOpaque(value) && !/^\d+$/.test(value))) {
+      scrub.count('opaque');
+      return scrub.id(value);
+    }
+    if (key === 'skill' || key === 'state_key') return scrub.alias(value);
+    if (key === 'filename') return scrub.pathPart(value);
+    scrub.count('text');
+    return scrub.text(value, ctx);
+  }
+  function rewriteReasoning(text, segments, cloned, ctx) {
+    const starts =
+      Array.isArray(segments) && Array.isArray(cloned)
+        ? segments.map((segment) => segment?.start)
+        : [];
+    if (
+      starts[0] !== 0 ||
+      starts.some(
+        (at, i) => !Number.isSafeInteger(at) || at > text.length || (i && at <= starts[i - 1])
+      )
+    )
+      return scrub.text(text, ctx);
+    // Reasoning renders in separate UTF-16 slices; preserve those boundaries after rewriting.
+    let replacement = '';
+    for (const [i, at] of starts.entries()) {
+      cloned[i] = { ...cloned[i], start: replacement.length };
+      replacement += scrub.text(text.slice(at, starts[i + 1]), ctx);
+    }
+    return replacement;
+  }
+  const liveDocs = new Map();
+  function rewriteLiveSplices(event, cloned, ctx) {
+    const c = event.content;
+    if (!isRecord(c) || !sidPattern.test(c.sid)) return;
+    const key = JSON.stringify([event.type, event.sender, c.reply ?? c.run, c.sid]);
+    if (isRecord(c.snapshot)) {
+      if (typeof c.snapshot.reasoning === 'string')
+        cloned.snapshot.reasoning = rewriteReasoning(
+          c.snapshot.reasoning,
+          c.snapshot.segments,
+          cloned.snapshot.segments,
+          ctx
+        );
+      liveDocs.set(key, [{ ...c.snapshot }, { ...cloned.snapshot }]);
+      return;
+    }
+    if (!isRecord(c.delta)) return;
+    const [original, replacement] = liveDocs.get(key) ?? [{}, {}];
+    original.segments = c.delta.segments ?? original.segments;
+    for (const field of ['md', 'reasoning']) {
+      const splice =
+        c.delta[field] ??
+        (field === 'reasoning' && c.delta.segments && typeof original.reasoning === 'string'
+          ? { at: 0, del: 0, ins: '', len: original.reasoning.length }
+          : undefined);
+      if (!isRecord(splice) || typeof splice.ins !== 'string') continue;
+      const { at, del, ins, len } = splice;
+      const old = original[field] ?? (at === 0 && del === 0 ? '' : undefined);
+      const was = replacement[field] ?? '';
+      const next = typeof old === 'string' && old.slice(0, at) + ins + old.slice(at + del);
+      if (typeof next !== 'string' || at + del > old.length || next.length !== len) {
+        scrub.count('unmapped_live_splices');
+        continue;
+      }
+      const segments = cloned.delta.segments ?? replacement.segments?.slice();
+      const mapped =
+        field === 'reasoning'
+          ? rewriteReasoning(next, original.segments, segments, ctx)
+          : scrub.text(next, ctx);
+      if (field === 'reasoning' && segments)
+        cloned.delta.segments = replacement.segments = segments;
+      let start = 0,
+        oldEnd = was.length,
+        newEnd = mapped.length;
+      while (start < Math.min(oldEnd, newEnd) && was[start] === mapped[start]) start++;
+      while (oldEnd > start && newEnd > start && was[oldEnd - 1] === mapped[newEnd - 1]) {
+        oldEnd--;
+        newEnd--;
+      }
+      cloned.delta[field] = {
+        at: start,
+        del: oldEnd - start,
+        ins: mapped.slice(start, newEnd),
+        len: mapped.length,
+      };
+      original[field] = next;
+      replacement[field] = mapped;
+    }
+    liveDocs.set(key, [original, replacement]);
+  }
+
+  function walk(v, loc, ctx, root, type, attachment, tool) {
+    const key = baseKey(loc.at(-1));
+    const inArgs = loc.some((part) => ownFields.has(baseKey(part)));
+    if (typeof v === 'string')
+      return inArgs ? scrub.text(v, ctx) : scalar(v, key, loc, ctx, root, type);
+    if (inArgs && typeof v === 'number') return scrub.number(v);
+    if (Array.isArray(v))
+      return v.map((child, i) =>
+        walk(child, [...loc.slice(0, -1), `${key}[${i}]`], ctx, root, type, attachment, tool)
+      );
+    if (!isRecord(v)) return v;
+    const liveType =
+      !inArgs && /^io\.mindroom\.(?:live|subagents|workflow)$/.test(v.type) && !eventShape(v);
+    if (liveType) {
+      type = v.type;
+      root =
+        v.content?.reply ??
+        v.content?.run ??
+        v.content?.reply_id ??
+        v.content?.event_id ??
+        v.content?.thread_id ??
+        root;
+      ctx = message(root);
+    }
+    if (!inArgs && eventShape(v)) {
+      root = eventRoot(v) ?? root;
+      ctx = message(root);
+      type = v.type;
+    }
+    if (!inArgs && typeof v.tool_name === 'string') tool = v.tool_name;
+    const topArgs =
+      argumentMaps.has(key) && !loc.slice(0, -1).some((part) => argumentFields.has(baseKey(part)));
+    // A snoozed thread reads its end from the data of its tag.
+    const snooze = key === 'data' && type === 'com.mindroom.thread.tags';
+    const literalKeys = new Set(
+      Object.keys(v).filter((k) =>
+        topArgs ? literalArgumentKey(k, tool) : snooze && k === 'until' && isoDate.test(v[k])
+      )
+    );
+    let blob = !inArgs && stands.get(mxcKey(v.file?.url ?? v.url));
+    if (!inArgs && !blob && attachment && /^(?:file|info|key|hashes|thumbnail_\w+)$/.test(key))
+      blob = attachment;
+    const map = new Map();
+    for (const [k, value] of Object.entries(v)) {
+      let at = [...loc, k];
+      let alias = fieldKey(k, key, at, ctx, inArgs, literalKeys);
+      if (alias === undefined) {
+        alias = scrub.text(k, ctx);
+        scrub.count('unknown_keys');
+        if (!besideThread(at)) report.unknownKeys.push({ key: alias, path: reportPath(at) });
+        at = [...loc, 'data'];
+      }
+      const taken = () => map.has(alias) || (alias !== k && literalKeys.has(alias));
+      if (taken()) {
+        let n = 0;
+        do {
+          alias = scrub.alias(`${alias}_${map.size}_${n++}`);
+        } while (taken());
+        scrub.count('key_collisions');
+      }
+      let result;
+      if (
+        k === 'size' &&
+        typeof value === 'number' &&
+        blob &&
+        (v.url || /^(?:file|info|thumbnail_\w+)$/.test(key))
+      )
+        result = blob.data.length;
+      else if (!inArgs && k === 'matrix:image:size' && stands.has(mxcKey(v['og:image'])))
+        result = stands.get(mxcKey(v['og:image'])).data.length;
+      else if (
+        blob?.secrets &&
+        (k === 'iv' || (k === 'k' && key === 'key') || (k === 'sha256' && key === 'hashes'))
+      )
+        result = blob.secrets[k];
+      else if (
+        !inArgs &&
+        k === 'key' &&
+        key === 'm.relates_to' &&
+        v.rel_type === 'm.annotation' &&
+        typeof value === 'string'
+      )
+        result = annotation(value);
+      else if (
+        topArgs &&
+        inArgs &&
+        tool === 'contacts_write' &&
+        k === 'action' &&
+        (value === 'request' || value === 'accept')
+      )
+        result = value;
+      else if (snooze && literalKeys.has(k)) result = value;
+      else {
+        const file =
+          k === 'thumbnail_info'
+            ? stands.get(mxcKey(v.thumbnail_file?.url ?? v.thumbnail_url))
+            : blob;
+        result = walk(value, at, ctx, root, type, file, tool);
+      }
+      map.set(alias, result);
+    }
+    if (!inArgs && key === 'io.mindroom.reasoning' && typeof v.text === 'string')
+      map.set('text', rewriteReasoning(v.text, v.segments, map.get('segments'), ctx));
+    if (liveType && isRecord(map.get('content'))) rewriteLiveSplices(v, map.get('content'), ctx);
+    const clone = Object.fromEntries(map);
+    if (v.body && v.body === canvasAnswer(v)) clone.body = canvasAnswer(clone);
+    // Without a file name the text is the name, and a different text beside a name is a caption.
+    const named = /^m\.(?:file|image|audio|video)$/.test(v.msgtype) && !v['io.mindroom.long_text'];
+    if (named && typeof v.body === 'string' && (!v.filename || v.filename === v.body))
+      clone.body = clone.filename ?? scrub.pasteName(v.body);
+    return clone;
+  }
+
+  for (const [key, item] of prepared) if (!item.ref.sidecar) makeBlob(key, item);
+  for (const [key, item] of prepared) if (item.ref.sidecar) makeBlob(key, item);
+  const cloneSnapshot = walk(snapshot, ['snapshot'], message());
+  const cloneLive = walk(live, ['live'], message());
+  const clonePreviews = walk(previews, ['previews'], message());
+  for (const [bare, canonical] of barePreviews) clonePreviews[bare] = clonePreviews[canonical];
+  const cloneManifest = walk(
+    { ...manifest, blobIndex: {}, anonymized: true },
+    ['manifest'],
+    message()
+  );
+  for (const key of blobKeys) {
+    const { entry, ref } = prepared.get(key);
+    const stand = stands.get(key);
+    if (!entry && !stand) continue;
+    // The file name is replaced below, so it must not draw an alias here.
+    const fields = walk(
+      entry
+        ? { ...entry, file: null }
+        : { file: null, contentType: ref.meta.mimetype ?? 'application/octet-stream' },
+      ['manifest', 'blobIndex', 'blob_entry'],
+      message()
+    );
+    cloneManifest.blobIndex[scrub.id(`mxc://${key}`).slice(6)] = {
+      ...fields,
+      file: stand?.file ?? scrub.alias(entry.file),
+      bytes: stand?.data.length ?? entry.bytes,
+    };
+  }
+  report.summary.written = stands.size;
+  if (!allowUnknown && report.unknownKeys.length)
+    refuse(
+      `Unknown schema keys: ${report.unknownKeys.length}; see private report.json (or use --allow-unknown)`
+    );
+  write('report.json', JSON.stringify(report, null, 2));
+  fs.mkdirSync(path.join(out, 'blobs'), { mode: 0o700 });
+  const files = new Map([...stands.values()].map(({ file, data }) => [file, data]));
+  for (const [file, data] of files) write(`blobs/${file}`, data);
+  write('manifest.json', JSON.stringify(cloneManifest, null, 2) + '\n');
+  write('snapshot.json', JSON.stringify(cloneSnapshot) + '\n');
+  write('live.jsonl', cloneLive.map((row) => JSON.stringify(row) + '\n').join(''));
+  write('previews.json', JSON.stringify(clonePreviews) + '\n');
+  return report;
+}
+
+function parseArgs(argv) {
+  const options = {};
+  for (let i = 0; i < argv.length; i++) {
+    const flag = argv[i];
+    if (flag === '--allow-unknown') options.allowUnknown = true;
+    else if (/^--(?:in|out|seed)$/.test(flag) && argv[i + 1] && !argv[i + 1].startsWith('--'))
+      options[flag.slice(2)] = argv[++i];
+    else
+      throw new Error(
+        'Usage: anonymize.mjs --in <bundle> --out <fresh directory> [--seed <n>] [--allow-unknown]'
+      );
+  }
+  if (!options.in || !options.out || (options.seed !== undefined && !/^-?\d+$/.test(options.seed)))
+    throw new Error('Both --in and --out are required, and --seed must be an integer');
+  return options;
+}
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  try {
+    const { rules, widths, unknownKeys, summary } = anonymize(parseArgs(process.argv.slice(2)));
+    console.log(
+      JSON.stringify({
+        rules,
+        widths,
+        summary,
+        unknownKeys: unknownKeys.length,
+      })
+    );
+  } catch (error) {
+    console.error(
+      error instanceof SyntaxError || error.code
+        ? 'Could not read or write anonymized capture files'
+        : error.message
+    );
+    process.exitCode = 1;
+  }
+}

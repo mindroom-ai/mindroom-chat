@@ -1,16 +1,27 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import {
   ClientEvent,
   createClient,
   Direction,
+  MatrixEvent,
   MemoryStore,
   RelationType,
   SyncState,
   type IEvent,
   type MatrixClient,
-  type MatrixEvent,
 } from 'matrix-js-sdk';
 import type { ISavedSync } from 'matrix-js-sdk/lib/store';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { readRingKind } from '../../../src/app/calls/callRings';
+import { parseAutoApproveStateEvent } from '../../../src/app/matrix/protocol/autoApproveContract';
+import { readCallTranscript } from '../../../src/app/matrix/protocol/callTranscript';
+import { getThreadSummaryInfo } from '../../../src/app/matrix/protocol/threadSummary';
+import { readTodoPoke } from '../../../src/app/matrix/protocol/todoPoke';
+import { classifyPullRequestWake } from '../../../src/app/matrix/protocol/triggerWake';
+import { getMediaCaption, getMessageBodyUrls } from '../../../src/app/messages/content/bodyUrls';
+import { anonymize } from './anonymize.mjs';
 import { startReplayServer } from './server.mjs';
 
 const VIEWER = '@viewer:example.test';
@@ -301,6 +312,140 @@ const buildFixtureBundle = () => {
   };
 };
 
+/** What a reader of the app found, without the words. */
+const outline = (value: unknown): unknown =>
+  Array.isArray(value)
+    ? value.map(outline)
+    : value && typeof value === 'object'
+      ? Object.fromEntries(Object.entries(value).map(([key, child]) => [key, outline(child)]))
+      : typeof value === 'string'
+        ? 'text'
+        : value;
+
+describe('the app recognizes a cloned message as what it was', () => {
+  const html = (formatted_body: string) => ({
+    msgtype: 'm.text',
+    body: 'Lantern',
+    format: 'org.matrix.custom.html',
+    formatted_body,
+  });
+  const wake = (items: unknown[]) => ({
+    msgtype: 'm.text',
+    body: `Look at it\nReactive trigger context: trigger=tr_1a2b3c4d, source=github_pr\n<untrusted_event_data>\n${JSON.stringify(
+      { source_type: 'github_pr', data: { title: 'Lantern', items } }
+    )}\n</untrusted_event_data>`,
+    'com.mindroom.source_kind': 'reactive_trigger',
+  });
+  const todo = (body: string) => ({
+    msgtype: 'm.text',
+    body,
+    'com.mindroom.hook_source': 'todo_poke',
+  });
+  const call = (body: string) => ({
+    msgtype: 'm.text',
+    body,
+    'io.mindroom.call_notes': { call_id: 'call-1' },
+    'io.mindroom.call_transcript': {
+      duration_seconds: 720,
+      source: 'external',
+      turns: [{ sender: VIEWER, text: 'Lantern', speaker: 'others', remote_speaker: 2 }],
+    },
+  });
+  const window = {
+    thread_id: '$root1',
+    requester_id: VIEWER,
+    expires_at: '2027-01-01T10:00:00.000Z',
+  };
+  const event = (content: object, type = 'm.room.message') => new MatrixEvent({ type, content });
+  type Read = (content: Record<string, unknown>) => unknown;
+  const cases: Array<[string, object, Read, unknown?]> = [
+    [
+      'a routine pull request update',
+      wake([{ type: 'comment' }]),
+      classifyPullRequestWake,
+      'routine',
+    ],
+    [
+      'a pull request that needs changes',
+      wake([{ type: 'review', state: 'changes_requested' }]),
+      classifyPullRequestWake,
+      'non-routine',
+    ],
+    [
+      'a to-do reminder',
+      todo('@mindroom_writer:example.test **2 todos ready** — go on:\n- Lantern — high · `a1b2`'),
+      readTodoPoke,
+    ],
+    [
+      'an older to-do reminder',
+      todo(
+        'Todo work is ready. Continue with these actionable items:\n- `a1b2` [low] `Lantern`\n- …and 3 more actionable items.'
+      ),
+      readTodoPoke,
+    ],
+    ['a call without notes', call('Call in Zoom · 12 min'), readCallTranscript],
+    ['a call with notes', call('Lantern'), readCallTranscript],
+    [
+      'a title that a person wrote',
+      {
+        body: 'x',
+        'io.mindroom.thread_summary': { version: 1, summary: 'Lantern', model: 'manual' },
+      },
+      getThreadSummaryInfo,
+    ],
+    [
+      'a ringing call',
+      { notification_type: 'ring', 'm.call.intent': 'video', lifetime: 30_000 },
+      (content) => readRingKind(event(content, 'org.matrix.msc4075.rtc.notification')),
+      'video',
+    ],
+    [
+      'an open approval window',
+      { windows: [window] },
+      (content) => parseAutoApproveStateEvent(event(content)),
+    ],
+    [
+      'a file without a caption',
+      { msgtype: 'm.file', body: 'lantern.pdf', filename: 'lantern.pdf' },
+      (content) => [getMediaCaption(content) ?? 'none', String(content.body).endsWith('.pdf')],
+      ['none', true],
+    ],
+    [
+      'links beside a spoiler',
+      html('<span data-mx-spoiler>https://a.test/1</span> https://b.test/2'),
+      getMessageBodyUrls,
+    ],
+    ['the version of a room', { room_version: '11' }, (content) => content.room_version, '11'],
+    ['a reply with nothing to say', { body: 'NO_REPLY' }, (content) => content.body, 'NO_REPLY'],
+  ];
+  let dir: string;
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'replay-recognition-'));
+  });
+  afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  it.each(cases)('%s', (_, content, read, expected) => {
+    const write = (name: string, value: unknown) =>
+      fs.writeFileSync(path.join(dir, name), JSON.stringify(value));
+    write('manifest.json', { userId: VIEWER, viewerDomain: 'example.test', blobIndex: {} });
+    write('snapshot.json', {
+      threadRelations: {
+        $root1: {
+          chunk: [{ type: 'm.room.message', event_id: '$reply1', sender: AGENT, content }],
+        },
+      },
+    });
+    anonymize({ in: dir, out: path.join(dir, 'clone'), seed: 7 });
+    const clone = JSON.parse(fs.readFileSync(path.join(dir, 'clone/snapshot.json'), 'utf8'));
+    const [thread] = Object.values<{ chunk: IEvent[] }>(clone.threadRelations);
+    const found = read(thread!.chunk[0]!.content);
+    expect(JSON.stringify(clone)).not.toMatch(/lantern/i);
+    expect(found).toBeTruthy();
+    expect(outline(found)).toEqual(outline(read(content as Record<string, unknown>)));
+    if (expected !== undefined) expect(found).toEqual(expected);
+  });
+});
+
 describe('replay server integration with patched matrix-js-sdk', () => {
   const clients: MatrixClient[] = [];
   const servers: Array<{ close: () => Promise<void> }> = [];
@@ -496,7 +641,10 @@ describe('replay server integration with patched matrix-js-sdk', () => {
     const liveTimeline = room.getLiveTimeline();
     const beforeCount = liveTimeline.getEvents().length;
     const beforeBaseIndex = liveTimeline.getBaseIndex();
-    const paginated = await client.paginateEventTimeline(liveTimeline, { backwards: true, limit: 8 });
+    const paginated = await client.paginateEventTimeline(liveTimeline, {
+      backwards: true,
+      limit: 8,
+    });
     expect(paginated).toBe(true);
     expect(liveTimeline.getEvents().length).toBeGreaterThan(beforeCount);
     expect(liveTimeline.getBaseIndex()).toBeGreaterThan(beforeBaseIndex);
