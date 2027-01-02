@@ -56,7 +56,7 @@ describe('one live tab', () => {
     );
     vi.stubGlobal('BroadcastChannel', Channel);
     locks = fakeWebLocks();
-    sessionStorage.clear();
+    history.replaceState(null, '', '/');
     vi.mocked(leavePage).mockClear();
   });
   afterEach(() => {
@@ -75,13 +75,13 @@ describe('one live tab', () => {
     await settleLocks();
     expect(tab.onLive).not.toHaveBeenCalled();
     expect(leavePage).toHaveBeenCalledExactlyOnceWith(undefined, { tabHandoff: true });
-    expect(sessionStorage.getItem(PAUSED_TAB_KEY)).toBe('alice');
+    expect((history.state as Record<string, unknown> | null)?.[PAUSED_TAB_KEY]).toBe('alice');
     expect(query).not.toHaveBeenCalled();
   });
 
   it('treats an empty signed-out marker as marked, not as a fresh bid', async () => {
     holdLockInOtherTab(locks, LIVE_TAB_LOCK);
-    sessionStorage.setItem(PAUSED_TAB_KEY, '');
+    history.replaceState({ [PAUSED_TAB_KEY]: '' }, '');
     const tab = start();
     await settleLocks();
     expect(tab.getSnapshot()).toBe('paused');
@@ -89,15 +89,36 @@ describe('one live tab', () => {
   });
 
   it('opens a free lock without asking if marked, restoring the marked session', async () => {
-    sessionStorage.setItem(PAUSED_TAB_KEY, 'alice');
+    history.replaceState({ [PAUSED_TAB_KEY]: 'alice', idx: 2, usr: { other: true } }, '');
     const tab = start(vi.fn(), () => 'bob');
     await settleLocks();
     expect(tab.getSnapshot()).toBe('live');
     expect(tab.takePreviousSessionId()).toBe('alice');
     expect(tab.takePreviousSessionId()).toBeUndefined();
     expect(tab.channel.postMessage).not.toHaveBeenCalled();
-    expect(sessionStorage.getItem(PAUSED_TAB_KEY)).toBeNull();
+    expect(history.state).toEqual({ idx: 2, usr: { other: true } });
     expect((await locks.query()).held).toEqual([{ name: LIVE_TAB_LOCK }]);
+  });
+
+  it('bids at a newly entered link without restoring the previous entry’s account', async () => {
+    visible = false;
+    const held = holdLockInOtherTab(locks, LIVE_TAB_LOCK);
+    history.replaceState(null, '', '/alice-room');
+    const oldEntry = start();
+    await settleLocks();
+    expect(oldEntry.getSnapshot()).toBe('paused');
+
+    visible = true;
+    history.pushState(null, '', '/bob-thread');
+    const pasted = start(vi.fn(), () => 'bob');
+    expect(pasted.channel.postMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'ask' })
+    );
+    await settleLocks();
+    await held.release();
+    await settleLocks();
+    expect(pasted.getSnapshot()).toBe('live');
+    expect(pasted.takePreviousSessionId()).toBe('bob');
   });
 
   it('keeps the hidden tab address associated with Alice across a reload after switching to Bob', async () => {
@@ -106,7 +127,7 @@ describe('one live tab', () => {
     const first = start();
     await settleLocks();
     expect(first.getSnapshot()).toBe('paused');
-    expect(sessionStorage.getItem(PAUSED_TAB_KEY)).toBe('alice');
+    expect((history.state as Record<string, unknown> | null)?.[PAUSED_TAB_KEY]).toBe('alice');
 
     await held.release();
     const reloaded = start(vi.fn(), () => 'bob');
@@ -129,7 +150,7 @@ describe('one live tab', () => {
 
   it('does not bid on a marked reload, but bids when shown and aborts when hidden', async () => {
     holdLockInOtherTab(locks, LIVE_TAB_LOCK);
-    sessionStorage.setItem(PAUSED_TAB_KEY, 'alice');
+    history.replaceState({ [PAUSED_TAB_KEY]: 'alice', idx: 2, usr: { other: true } }, '');
     const tab = start();
     await settleLocks();
     expect(tab.getSnapshot()).toBe('paused');
@@ -209,7 +230,7 @@ describe('one live tab', () => {
     expect(leavePage).not.toHaveBeenCalled();
     tab.channel.receive({ type: 'ask', id: 'waiter', force: true });
     expect(leavePage).toHaveBeenCalledOnce();
-    expect(sessionStorage.getItem(PAUSED_TAB_KEY)).toBe('alice');
+    expect((history.state as Record<string, unknown> | null)?.[PAUSED_TAB_KEY]).toBe('alice');
     expect((await locks.query()).held).toEqual([{ name: LIVE_TAB_LOCK }]);
     unwatch();
   });
@@ -224,7 +245,7 @@ describe('one live tab', () => {
     await settleLocks();
     busy();
     expect(tab.getSnapshot()).toBe('busy');
-    expect(sessionStorage.getItem(PAUSED_TAB_KEY)).toBe('alice');
+    expect((history.state as Record<string, unknown> | null)?.[PAUSED_TAB_KEY]).toBe('alice');
     expect((await locks.query()).pending).toEqual([]);
     tab.bid(true);
     await settleLocks();
@@ -257,6 +278,6 @@ describe('one live tab', () => {
     await settleLocks();
     window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
     expect(leavePage).toHaveBeenCalledOnce();
-    expect(sessionStorage.getItem(PAUSED_TAB_KEY)).toBeNull();
+    expect((history.state as Record<string, unknown> | null)?.[PAUSED_TAB_KEY]).toBeUndefined();
   });
 });

@@ -9,11 +9,17 @@ type Status = 'starting' | 'paused' | 'busy' | 'waiting' | 'live';
 type Message = { type: 'ask'; id: string; force: boolean } | { type: 'busy'; id: string };
 type Bid = { id: string; force: boolean; controller: AbortController; timer: number };
 
-const withTabStorage = <T>(action: (storage: Storage) => T): T | undefined => {
+const entryState = () => (window.history.state ?? {}) as Record<string, unknown>;
+
+const writeMarker = (sessionId?: string) => {
+  const state = { ...entryState() };
+  if (sessionId !== undefined) state[PAUSED_TAB_KEY] = sessionId;
+  else if (Object.hasOwn(state, PAUSED_TAB_KEY)) delete state[PAUSED_TAB_KEY];
+  else return;
   try {
-    return action(sessionStorage);
+    window.history.replaceState(state, '');
   } catch {
-    return undefined;
+    // A browser can refuse history writes; the lock still guards this document.
   }
 };
 
@@ -30,12 +36,12 @@ export const createLiveTab = (
     locks && typeof BroadcastChannel !== 'undefined'
       ? new BroadcastChannel(LIVE_TAB_LOCK)
       : undefined;
-  const marked = locks && withTabStorage((store) => store.getItem(PAUSED_TAB_KEY));
+  const marker = locks && entryState()[PAUSED_TAB_KEY];
+  const marked = typeof marker === 'string' ? marker : undefined;
   let previousSessionId = locks ? (marked ?? activeSessionId()) : undefined;
   const visible = () => document.visibilityState === 'visible';
 
-  const mark = (sessionId: string | undefined) =>
-    withTabStorage((store) => store.setItem(PAUSED_TAB_KEY, sessionId ?? ''));
+  const mark = (sessionId: string | undefined) => writeMarker(sessionId ?? '');
   const update = (next: Status) => {
     if (next === 'paused' || next === 'busy') mark(previousSessionId);
     status = next;
@@ -48,7 +54,7 @@ export const createLiveTab = (
   };
   const goLive = () => {
     cancelBid();
-    withTabStorage((store) => store.removeItem(PAUSED_TAB_KEY));
+    writeMarker();
     try {
       onLive();
     } catch (error) {

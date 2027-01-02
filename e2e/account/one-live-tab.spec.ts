@@ -26,6 +26,10 @@ const oneLiveTab = async (context: BrowserContext, first: Page, engine: string) 
     rootBody: 'Today’s work',
     replyBody: 'Start in this thread',
   });
+  const bobThread = await sendThreadInRoom(HOMESERVER, bob.accessToken, bobRoom, {
+    rootBody: 'Bob’s linked thread',
+    replyBody: 'Open this reply from the pasted link',
+  });
   const path = threadPath(roomId, thread.rootId);
   const reply = (page: Page) => page.locator(`[data-message-id="${thread.replyId}"]`);
 
@@ -49,9 +53,12 @@ const oneLiveTab = async (context: BrowserContext, first: Page, engine: string) 
   const openBehind = async () => {
     const tab = await context.newPage();
     trackSync(tab);
-    await tab.addInitScript(() => {
-      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
-    });
+    await tab.addInitScript((pathname) => {
+      Object.defineProperty(document, 'visibilityState', {
+        configurable: true,
+        value: location.pathname === pathname ? 'hidden' : 'visible',
+      });
+    }, new URL(path, first.url()).pathname);
     await tab.goto(path);
     await expect(paused(tab)).toBeVisible();
     return tab;
@@ -123,8 +130,14 @@ const oneLiveTab = async (context: BrowserContext, first: Page, engine: string) 
   });
   await expect(first.getByText('Bob’s desk', { exact: true }).first()).toBeVisible();
   await expect(first).not.toHaveURL((url) => decodeURIComponent(url.pathname).includes(roomId));
-  await chooseFromAccountMenu(first, new RegExp(`Switch to account .*${alice.username}`));
-  await expect(activeAccountButton(first)).toHaveAccessibleName(new RegExp(alice.username));
+  // Typing a new address in the paused Alice tab opens Bob's link, not his last page.
+  await fourth.goto(threadPath(bobRoom, bobThread.rootId));
+  await expect(fourth.locator(`[data-message-id="${bobThread.replyId}"]`)).toBeVisible({
+    timeout: 60_000,
+  });
+  await expect(paused(first)).toBeVisible();
+  await chooseFromAccountMenu(fourth, new RegExp(`Switch to account .*${alice.username}`));
+  await expect(activeAccountButton(fourth)).toHaveAccessibleName(new RegExp(alice.username));
 };
 
 const firstSignIn = async (context: BrowserContext, page: Page, engine: string) => {
