@@ -36,6 +36,7 @@ const makeEvent = (
     isRedacted?: boolean;
     threadRootId?: string;
     isSending?: boolean;
+    unsigned?: IEvent['unsigned'];
   }
 ) =>
   ({
@@ -62,7 +63,7 @@ const makeEvent = (
     getType: () => options?.type ?? 'm.room.message',
     getSender: () => '@bot:mindroom.chat',
     getTs: () => options?.ts ?? 1,
-    getUnsigned: () => undefined,
+    getUnsigned: () => options?.unsigned,
     isSending: () => options?.isSending ?? false,
     isRedacted: () => options?.isRedacted ?? false,
     threadRootId: options?.threadRootId,
@@ -555,11 +556,16 @@ describe('buildCompactThreadRootData', () => {
     { count: 2, ids: ['$redacted-root'] },
     { count: 0, ids: [] },
     { count: undefined, ids: ['$redacted-root'] },
+    { count: undefined, bundledCount: 2, ids: ['$redacted-root'] },
   ])(
-    'checks the known reply count ($count) when older history remains unloaded',
-    ({ count, ids }) => {
+    'checks the known reply count ($count, bundle $bundledCount) when older history remains unloaded',
+    ({ count, bundledCount, ids }) => {
       const redactedRoot = makeEvent('$redacted-root', 'Deleted root', undefined, undefined, {
         isRedacted: true,
+        unsigned:
+          bundledCount === undefined
+            ? undefined
+            : { 'm.relations': { 'm.thread': { count: bundledCount } } },
       });
       const redactedReply = makeEvent(
         '$redacted-reply',

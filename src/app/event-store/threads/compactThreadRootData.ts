@@ -141,8 +141,8 @@ export const hasCompactThreadActivity = (
   // Without a summary, the SDK's initial zero does not establish that history is empty.
   if (
     thread.length === 0 &&
-    (thread.serverThreadSummary ||
-      getKnownThreadReplyCount(thread.rootEvent ?? rootEvent) !== undefined)
+    (thread.serverThreadSummary?.count === 0 ||
+      getKnownThreadReplyCount(thread.rootEvent ?? rootEvent) === 0)
   ) {
     return false;
   }

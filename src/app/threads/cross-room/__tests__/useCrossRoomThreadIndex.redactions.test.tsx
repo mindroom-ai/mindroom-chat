@@ -24,7 +24,7 @@ import { useMatrixClient } from '../../../matrix/hooks/useMatrixClient';
 import { installEventContentGuard } from '../../../matrix/protocol/untrustedContent';
 import { allRoomsAtom } from '../../../matrix/state/roomList';
 import { entrySearchText } from '../../all/allThreads.test.shared';
-import { crossRoomThreadIndexAtom, getCrossRoomThreadIndexKey } from '../crossRoomThreadIndex';
+import * as threadIndex from '../crossRoomThreadIndex';
 import { useCrossRoomThreadIndex } from '../useCrossRoomThreadIndex';
 
 vi.mock('../../../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: vi.fn() }));
@@ -105,7 +105,9 @@ const startRedactionIndex = async (initialEvents: MatrixEvent[] = []) => {
   });
   await flushScheduledWork();
   const entry = (id: string) =>
-    store.get(crossRoomThreadIndexAtom).entries.get(getCrossRoomThreadIndexKey(roomId, id));
+    store
+      .get(threadIndex.crossRoomThreadIndexAtom)
+      .entries.get(threadIndex.getCrossRoomThreadIndexKey(roomId, id));
   const add = async (...events: MatrixEvent[]) => {
     await act(async () =>
       room.addLiveEvents(
@@ -243,6 +245,26 @@ describe('useCrossRoomThreadIndex redactions', () => {
     await add(redaction('$edit'));
     expect(room.findEventById('$root')?.getContent().body).toBe('Water the seed tray');
     expect(entry('$root')?.rootPreviewText).toBe('Water the seed tray');
+  });
+
+  it('does not rebuild an indexed root again when the SDK applies a new edit', async () => {
+    const { add, entry, room, root, tag } = await startRedactionIndex();
+    await add(root);
+    await tag();
+    const held = room.findEventById('$root')!;
+    // Let Timeline finish its rebuild before the SDK's asynchronous replacement is applied.
+    const apply = vi.spyOn(held, 'makeReplaced').mockImplementationOnce(() => {});
+    const rebuild = vi.spyOn(threadIndex, 'buildCrossRoomThreadIndexEntry');
+    onTestFinished(() => rebuild.mockRestore());
+    await add(edit('$edit', '$root', 'Check the seedlings'));
+    expect(entry('$root')?.rootPreviewText).toBe('Check the seedlings');
+    expect(rebuild).toHaveBeenCalledTimes(1);
+    const replacement = apply.mock.calls[0]?.[0];
+    expect(replacement?.getId()).toBe('$edit');
+    apply.mockRestore();
+    await act(async () => held.makeReplaced(replacement));
+    await flushScheduledWork();
+    expect(rebuild).toHaveBeenCalledTimes(1);
   });
 
   it('restores the original text after a bundled-only edit is deleted', async () => {

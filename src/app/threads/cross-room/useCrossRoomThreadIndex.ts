@@ -642,15 +642,10 @@ export const useCrossRoomThreadIndex = () => {
         // Read the edit relation before the SDK prunes it; the rebuild runs after redaction.
         enqueueTrackedEntriesContainingEventId(room, getReplaceRelationTargetId(event));
       };
-      const handleRedaction: RoomEventHandlerMap[RoomEvent.Redaction] = (event, _, rootId) => {
-        syncActiveRuns();
-        enqueueTrackedEntriesContainingEventId(room, event.getAssociatedId());
-        enqueueTrackedEntriesContainingEventId(room, rootId);
-      };
       activeRunsRefreshers.set(room.roomId, syncActiveRuns);
       room.on(RoomEvent.CurrentStateUpdated, handleActiveRunsRoomChange);
       room.on(MatrixEventEvent.BeforeRedaction, handleBeforeRedaction);
-      room.on(RoomEvent.Redaction, handleRedaction);
+      room.on(RoomEvent.Redaction, handleActiveRunsRoomChange);
       room.on(RoomEvent.Receipt, handleReceipt);
       room.on(RoomEvent.Timeline, handleTimelineEvent);
       room.on(RoomEvent.LocalEchoUpdated, handleTimeline);
@@ -697,7 +692,7 @@ export const useCrossRoomThreadIndex = () => {
           activeRunsRefreshers.delete(room.roomId);
           room.removeListener(RoomEvent.CurrentStateUpdated, handleActiveRunsRoomChange);
           room.removeListener(MatrixEventEvent.BeforeRedaction, handleBeforeRedaction);
-          room.removeListener(RoomEvent.Redaction, handleRedaction);
+          room.removeListener(RoomEvent.Redaction, handleActiveRunsRoomChange);
           room.removeListener(RoomEvent.Receipt, handleReceipt);
           room.removeListener(RoomEvent.Timeline, handleTimelineEvent);
           room.removeListener(RoomEvent.LocalEchoUpdated, handleTimeline);
