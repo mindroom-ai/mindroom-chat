@@ -18,6 +18,7 @@ import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import type { AiRunErrorInfo } from '../../matrix/protocol/aiRun';
 import { getSettings, settingsAtom } from '../../preferences/settings';
 import { isText, type ChildNode } from 'domhandler';
+import * as customHtmlCss from '../../rich-text/CustomHtml.css';
 import { sanitizeText } from '../../rich-text/sanitize';
 import { getReplySlot, parseRenderedHtml } from '../agent-run/replyDom';
 import {
@@ -26,7 +27,7 @@ import {
   stripTrailingRunErrorText,
 } from '../agent-run/runErrorHtml';
 import { isDomElementNode } from '../agent-run/toolRefDom';
-import { LINKIFY_OPTS } from '../html/react-custom-html-parser';
+import { getReactCustomHtmlParser, LINKIFY_OPTS } from '../html/react-custom-html-parser';
 import { liveDocsContent } from '../live/useLiveReplyContent';
 import { RenderMessageContent } from './RenderMessageContent';
 
@@ -432,7 +433,11 @@ describe('renderAgentMessageContent run error card & restart seam', () => {
               disableRunErrorUi={disableRunErrorUi}
               urlPreview={urlPreview}
               getContent={() => content as never}
-              htmlReactParserOptions={{}}
+              htmlReactParserOptions={
+                highlightRegex
+                  ? getReactCustomHtmlParser(mx, ROOM_ID, { linkifyOpts, highlightRegex })
+                  : {}
+              }
               linkifyOpts={linkifyOpts}
             />
           </MatrixClientProvider>
@@ -904,7 +909,7 @@ describe('renderAgentMessageContent run error card & restart seam', () => {
           },
         },
       },
-      { highlightRegex: /OpenRouter/gi }
+      { highlightRegex: /OpenRouter/gi, linkifyOpts: LINKIFY_OPTS }
     );
 
     expect(container.querySelector('[data-run-error-card]')).toBeNull();
@@ -913,10 +918,9 @@ describe('renderAgentMessageContent run error card & restart seam', () => {
     expect(container.textContent).toContain(
       "⏱️ Rate limit reached — Neon hit OpenRouter's rate limit after automatic retries."
     );
-    const highlighted = [...container.querySelectorAll('span')].find(
-      (span) => span.textContent === 'OpenRouter' && span.style.backgroundColor !== ''
+    expect(container.querySelector(`.${customHtmlCss.highlightText}`)?.textContent).toBe(
+      'OpenRouter'
     );
-    expect(highlighted).toBeDefined();
   });
 
   it('skips RunErrorCard, fallback stripping, and RestartSeam when disableRunErrorUi is true even without highlightRegex', () => {
