@@ -8,8 +8,11 @@ import {
 import { color, config, toRem } from 'folds';
 import { glassSurface } from '../ui/styles/Glass.css';
 import { Header as SidePanelHeader, Panel as SidePanelPanel } from '../ui/panels/SidePanel.css';
+import { SIDE_MIN_WIDTH } from './window/transcriptLayout';
 
 const { space, radii, borderWidth } = config;
+const callPanel = createContainer();
+const COMPACT_CALL = `${callPanel} (width < ${SIDE_MIN_WIDTH}px)`;
 
 /** Children in a line or a column, `gap` apart. */
 const lined = (flexDirection: 'row' | 'column', gap: string, rest: StyleRule = {}): StyleRule => ({
@@ -29,7 +32,10 @@ const tinted = (group: { Container: string; OnContainer: string }): StyleRule =>
 const hairline = `${borderWidth.B300} solid ${color.Surface.ContainerLine}`;
 
 // It fills its column, and the room's width on phones, where it covers the conversation.
-export const Panel = style([SidePanelPanel, { flexGrow: 1, containerType: 'inline-size' }]);
+export const Panel = style([
+  SidePanelPanel,
+  { flexGrow: 1, containerType: 'inline-size', containerName: callPanel },
+]);
 
 // The title bar answers its own width: one too narrow for a readable title beside all five buttons
 // (176 px with their gaps) drops the speaker switch first.
@@ -132,6 +138,36 @@ export const CameraPreview = style({
   objectFit: 'contain',
   borderRadius: radii.R300,
   backgroundColor: color.SurfaceVariant.Container,
+});
+
+export const CameraPreviewGroup = style({});
+export const FlipCamera = style({});
+
+// Keep the live notice and Flip beside the preview rather than taking a row from the stage.
+export const FloatingCameraShare = style(
+  lined('column', space.S300, {
+    '@container': {
+      [COMPACT_CALL]: {
+        selectors: {
+          [`&:has(> ${CameraPreviewGroup})`]: {
+            display: 'grid',
+            gridTemplateAreas: '"notice preview" "flip preview"',
+            gridTemplateColumns: `minmax(0, 1fr) min(${toRem(96)}, 35%)`,
+            columnGap: space.S200,
+            rowGap: 0,
+            alignItems: 'center',
+          },
+        },
+      },
+    },
+  })
+);
+
+globalStyle(`${FloatingCameraShare} ${CameraPreviewGroup}`, {
+  '@container': { [COMPACT_CALL]: { display: 'contents' } },
+});
+globalStyle(`${FloatingCameraShare} ${CameraPreview}`, {
+  '@container': { [COMPACT_CALL]: { gridArea: 'preview', inlineSize: '100%' } },
 });
 
 const speakingPulse = keyframes({
@@ -265,6 +301,17 @@ export const Notice = style([
   }),
 ]);
 
+globalStyle(`${FloatingCameraShare}:has(> ${CameraPreviewGroup}) > ${Notice}`, {
+  '@container': {
+    [COMPACT_CALL]: {
+      gridArea: 'notice',
+      flexWrap: 'nowrap',
+      alignItems: 'center',
+      padding: space.S200,
+    },
+  },
+});
+
 export const NoticeInfo = style(tinted(color.SurfaceVariant));
 export const NoticeCritical = style(tinted(color.Critical));
 
@@ -289,16 +336,24 @@ export const NoticeText = style({
 export const NoticeAction = style({ flexShrink: 0, maxWidth: '100%', marginInlineStart: 'auto' });
 
 // Let long translations add lines inside the button without widening the panel.
-export const WrapButton = style({
-  selectors: {
-    '&&': {
-      minWidth: 0,
-      maxWidth: '100%',
-      height: 'auto',
-      minHeight: toRem(32),
-      paddingBlock: space.S100,
-      whiteSpace: 'normal',
-      overflowWrap: 'anywhere',
+const wrapButton: StyleRule = {
+  minWidth: 0,
+  maxWidth: '100%',
+  height: 'auto',
+  minHeight: toRem(32),
+  paddingBlock: space.S100,
+  whiteSpace: 'normal',
+  overflowWrap: 'anywhere',
+};
+export const WrapButton = style({ selectors: { '&&': wrapButton } });
+
+globalStyle(`${FloatingCameraShare} ${FlipCamera}${FlipCamera}`, {
+  '@container': {
+    [COMPACT_CALL]: {
+      ...wrapButton,
+      gridArea: 'flip',
+      justifySelf: 'start',
+      marginBlockStart: space.S100,
     },
   },
 });
@@ -327,6 +382,18 @@ export const Controls = style(
     alignItems: 'center',
   })
 );
+
+// Seven full-size targets fit at 360px. Below that, or at higher zoom, the toolbar still wraps.
+export const FloatingCameraControlBar = style([
+  ControlBar,
+  { '@container': { [COMPACT_CALL]: { selectors: { '&&': { paddingInline: space.S100 } } } } },
+]);
+globalStyle(`${FloatingCameraControlBar} > ${Controls}`, {
+  '@container': {
+    [COMPACT_CALL]: { columnGap: space.S100 },
+    [`${COMPACT_CALL} and (width < ${toRem(368)})`]: { columnGap: toRem(2) },
+  },
+});
 
 // Empty, it takes no room; it stays in place so screen readers hear what it says next.
 export const ControlsStatus = style({

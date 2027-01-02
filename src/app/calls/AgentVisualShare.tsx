@@ -186,7 +186,7 @@ export function AgentCameraPreview({ call, state }: { call: RoomCall; state: Cal
   }, [cameraPreview]);
   if (!cameraPreview) return null;
   return (
-    <Box alignItems="Center" gap="200" wrap="Wrap">
+    <Box className={css.CameraPreviewGroup} alignItems="Center" gap="200" wrap="Wrap">
       <video
         ref={ref}
         className={css.CameraPreview}
@@ -196,7 +196,7 @@ export function AgentCameraPreview({ call, state }: { call: RoomCall; state: Cal
         muted
       />
       {copilotShare && (cameraFacing === 'user' || cameraFacing === 'environment') && (
-        <KitButton onClick={() => void call.flipAgentCamera()}>
+        <KitButton className={css.FlipCamera} onClick={() => void call.flipAgentCamera()}>
           {t('featureUi.calls.visual.flip')}
         </KitButton>
       )}
