@@ -4,6 +4,7 @@ import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { _resetIOSDetectionForTests } from '@tanstack/react-virtual';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { IOS_SCROLL_WRITE_DROPPED_EVENT } from '../lib/iosScrollWrites';
 import { ROOM_INTRO_KEY } from './roomTimelineRows';
 import { useTimelineRowJumps } from './roomTimelineScroll';
 import { createBottomFollowOwner } from './bottomFollowOwner';
@@ -411,6 +412,35 @@ describe('oldest-first room anchoring with real virtualizer', () => {
     expect(readVirtualizerHoldOffset(getVirtualizer())).toBe(0);
     expect(scrollElement.scrollTop).toBe(1400);
     expect(getTileTop('$ev-13')! - scrollElement.scrollTop).toBe(0);
+  });
+
+  it('keeps the rows in place when iOS goes on from before a write', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    stubUserAgent('Mozilla/5.0 (iPhone; CPU iPhone OS 27_2 like Mac OS X) AppleWebKit/605.1.15');
+    _resetIOSDetectionForTests();
+    const keys = Array.from({ length: 40 }, (_, i) => `$ev-${i}`);
+    const { scrollElement, render, getVirtualizer, getTileTop } = await mountRoom({
+      latestAtTop: true,
+      initialKeys: keys,
+    });
+    const inner = scrollElement.firstElementChild!;
+    const rect = inner.getBoundingClientRect();
+    inner.getBoundingClientRect = () => ({ ...rect, top: -scrollElement.scrollTop });
+    render([keys[30]!, ...keys.filter((_, i) => i !== 30)]);
+    expect(scrollElement.scrollTop).toBe(1300);
+
+    scrollElement.dispatchEvent(new Event('touchstart'));
+    scrollElement.scrollTop = 1195;
+    scrollElement.dispatchEvent(new CustomEvent(IOS_SCROLL_WRITE_DROPPED_EVENT, { detail: 100 }));
+    scrollElement.dispatchEvent(new Event('scroll'));
+    expect(readVirtualizerHoldOffset(getVirtualizer())).toBe(100);
+    expect(getTileTop('$ev-12')! - scrollElement.scrollTop).toBe(5);
+
+    scrollElement.dispatchEvent(new Event('touchend'));
+    vi.advanceTimersByTime(500);
+    expect(readVirtualizerHoldOffset(getVirtualizer())).toBe(0);
+    expect(scrollElement.scrollTop).toBe(1295);
+    expect(getTileTop('$ev-12')! - scrollElement.scrollTop).toBe(5);
   });
 
   it('keeps a visible row in place when the room intro joins a leading pin', async () => {
