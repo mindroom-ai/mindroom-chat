@@ -192,8 +192,9 @@ export const useWidthReflowAnchor = ({
       )
         return;
       const measurements = readVirtualizerMeasurements(v);
-      const held = readVirtualizerHoldOffset(v);
+      // Read first: on iOS this can add to the hold.
       const scrollTop = scrollEl.scrollTop;
+      const held = readVirtualizerHoldOffset(v);
       const logicalTop = scrollTop + held;
       const pinnedTop = pinsTop(session, latestAtTopRef.current);
       const writable = canWriteScroll(v);

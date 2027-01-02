@@ -39,6 +39,7 @@ import {
 import type { BottomFollowOwner } from './bottomFollowOwner';
 import { READER_INTENT_EVENTS } from './scrollQuiescence';
 import type { BeginRowInteraction } from '../ui/rowInteraction';
+import { IOS_SCROLL_WRITE_DROPPED_EVENT } from '../lib/iosScrollWrites';
 import { STATUS_BAR_SCROLL_TOP_EVENT } from '../native/statusBarTapScroll';
 import { listShrinkAfterResize, pastEndCorrection } from './timelineListShrink';
 import { useWidthReflowAnchor, type WidthReflowControl } from './useWidthReflowAnchor';
@@ -57,6 +58,7 @@ import {
   readLiveClassificationOffset,
   readUnseenLiveOffset,
   readVirtualizerClampedDeficit,
+  holdVirtualizerOffset,
   readVirtualizerHoldOffset,
   readVirtualizerMeasurements,
   retryVirtualizerClampedAdjustment,
@@ -1123,6 +1125,15 @@ export const useTimelineScrollLedgerController = ({
     return () =>
       scrollElement.removeEventListener(STATUS_BAR_SCROLL_TOP_EVENT, onStatusBarScrollTop);
   }, [getScrollElement, reflow, requestCommit]);
+
+  useEffect(() => {
+    const scrollElement = getScrollElement();
+    if (!scrollElement) return undefined;
+    const onWriteDropped = (event: Event) =>
+      holdVirtualizerOffset(virtualizerRef.current, (event as CustomEvent<number>).detail);
+    scrollElement.addEventListener(IOS_SCROLL_WRITE_DROPPED_EVENT, onWriteDropped);
+    return () => scrollElement.removeEventListener(IOS_SCROLL_WRITE_DROPPED_EVENT, onWriteDropped);
+  }, [getScrollElement]);
 
   useLayoutEffect(() => {
     if (!automaticFill) return;

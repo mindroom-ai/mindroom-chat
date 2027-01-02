@@ -14,6 +14,8 @@ type VirtualizerInternals = {
   pendingMin?: number | null;
   itemSizeCacheVersion?: number;
   _holdOffset?: number;
+  _rangeRevision?: number;
+  _iosGesture?: { touchEnd: () => void };
   _externalScrollHold?: boolean;
   _canWriteScroll?: () => boolean;
   _awaitingCommandReadBack?: () => boolean;
@@ -111,9 +113,24 @@ export const clearVirtualizerHoldOffset = (virtualizer: {
   if (!internal) return;
   if (internal._externalScrollHold) internal._externalScrollHold = false;
   if (!internal._holdOffset) return;
+  // Read first: on iOS this can add to the hold.
+  const scrollTop = virtualizer.scrollElement?.scrollTop;
   internal._holdOffset = 0;
-  if (virtualizer.scrollElement) virtualizer.scrollOffset = virtualizer.scrollElement.scrollTop;
+  if (scrollTop !== undefined) virtualizer.scrollOffset = scrollTop;
   internal.notify?.(false);
+};
+
+/**
+ * Holds `px` that the scroller lost: the rows stay where they were drawn, and the position is
+ * written when scrolling ends. The next render or scroll event draws it.
+ * Without a touch in progress iOS is still finishing an earlier flick, so wait for that as well.
+ */
+export const holdVirtualizerOffset = (virtualizer: unknown, px: number): void => {
+  const internal = readInternals(virtualizer);
+  if (!internal) return;
+  internal._holdOffset = (internal._holdOffset ?? 0) + px;
+  internal._rangeRevision = (internal._rangeRevision ?? 0) + 1;
+  if (internal._canWriteScroll?.()) internal._iosGesture?.touchEnd();
 };
 
 export const readLiveClassificationOffset = (virtualizer: unknown): number | null | undefined =>

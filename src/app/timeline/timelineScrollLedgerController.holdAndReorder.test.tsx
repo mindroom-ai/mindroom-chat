@@ -4,6 +4,7 @@ import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { _resetIOSDetectionForTests } from '@tanstack/react-virtual';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { keepIOSScrollWrites } from '../lib/iosScrollWrites';
 import { ROOM_INTRO_KEY } from './roomTimelineRows';
 import { useTimelineRowJumps } from './roomTimelineScroll';
 import { createBottomFollowOwner } from './bottomFollowOwner';
@@ -412,6 +413,45 @@ describe('oldest-first room anchoring with real virtualizer', () => {
     expect(scrollElement.scrollTop).toBe(1400);
     expect(getTileTop('$ev-13')! - scrollElement.scrollTop).toBe(0);
   });
+
+  it.each([true, false])(
+    'keeps the rows in place when iOS goes on from before a write (touch: %s)',
+    async (touch) => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      stubUserAgent('Mozilla/5.0 (iPhone; CPU iPhone OS 27_2 like Mac OS X) AppleWebKit/605.1.15');
+      _resetIOSDetectionForTests();
+      const keys = Array.from({ length: 40 }, (_, i) => `$ev-${i}`);
+      const { scrollElement, scrollWrites, render, getVirtualizer, getTileTop } = await mountRoom({
+        latestAtTop: true,
+        initialKeys: keys,
+      });
+      keepIOSScrollWrites(scrollElement);
+      const inner = scrollElement.firstElementChild!;
+      const rect = inner.getBoundingClientRect();
+      inner.getBoundingClientRect = () => ({ ...rect, top: -scrollElement.scrollTop });
+      render([keys[30]!, ...keys.filter((_, i) => i !== 30)]);
+      expect(scrollElement.scrollTop).toBe(1300);
+      expect(getTileTop('$ev-12')).toBe(1300);
+
+      if (touch) scrollElement.dispatchEvent(new Event('touchstart'));
+      scrollWrites.length = 0;
+      // iOS moves the list without the page's setter.
+      Reflect.set(Element.prototype, 'scrollTop', 1195, scrollElement);
+      // The list can render before the scroll event.
+      render();
+      expect(readVirtualizerHoldOffset(getVirtualizer())).toBe(100);
+      scrollElement.dispatchEvent(new Event('scroll'));
+      expect(readVirtualizerHoldOffset(getVirtualizer())).toBe(100);
+      expect(getTileTop('$ev-12')! - scrollElement.scrollTop).toBe(5);
+      expect(scrollWrites).toEqual([]);
+
+      if (touch) scrollElement.dispatchEvent(new Event('touchend'));
+      vi.advanceTimersByTime(500);
+      expect(readVirtualizerHoldOffset(getVirtualizer())).toBe(0);
+      expect(scrollElement.scrollTop).toBe(1295);
+      expect(getTileTop('$ev-12')! - scrollElement.scrollTop).toBe(5);
+    }
+  );
 
   it('keeps a visible row in place when the room intro joins a leading pin', async () => {
     const keys = [ROOM_INTRO_KEY, ...Array.from({ length: 40 }, (_, i) => `$ev-${i}`)];
