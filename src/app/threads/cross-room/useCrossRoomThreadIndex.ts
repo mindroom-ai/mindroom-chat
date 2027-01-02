@@ -41,6 +41,7 @@ import {
   hasCompactThreadActivity,
   isNestedThreadReplyEvent,
 } from '../../event-store/threads/compactThreadRootData';
+import { getKnownThreadReplyCount } from '../../event-store/threads/threadUtils';
 import {
   ensureThreadSummaryStateLoaded,
   getThreadSummaryStateSnapshot,
@@ -249,7 +250,12 @@ export const useCrossRoomThreadIndex = () => {
       // skip them here too so they don't linger in the sidebar. Nothing creates
       // new ones (backend #1340 removed that notice).
       if (isNestedThreadReplyEvent(rootEvent)) return undefined;
-      if (rootEvent?.isRedacted() && (!thread || !hasCompactThreadActivity(thread, rootEvent))) {
+      if (
+        rootEvent?.isRedacted() &&
+        (thread
+          ? !hasCompactThreadActivity(thread, rootEvent)
+          : (getKnownThreadReplyCount(rootEvent) ?? 0) === 0)
+      ) {
         return undefined;
       }
 

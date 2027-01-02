@@ -146,6 +146,33 @@ describe('useCrossRoomThreadIndex redactions', () => {
     expect(entry('$root')).toBeUndefined();
   });
 
+  it('keeps a deleted off-timeline tagged root with bundled replies and no SDK thread', async () => {
+    const { entry, room, root, tag } = await startRedactionIndex();
+    const reply = sdkMessage('$reply', 200, {
+      'm.relates_to': { rel_type: RelationType.Thread, event_id: '$root' },
+    });
+    const threadBundle = { count: 1, latest_event: reply.event };
+    root.setUnsigned({ 'm.relations': { [RelationType.Thread]: threadBundle } });
+    const held = room.addKnownEvent(room.client.getEventMapper()(root.event));
+    await tag();
+    expect(room.getThread('$root')?.id).toBeUndefined();
+    expect(entry('$root')?.rootPreviewText).toBe('Check the seed tray');
+
+    const hydrate = createPreferLiveHydrator(room);
+    await act(async () => {
+      await hydrate({
+        ...root.event,
+        content: {},
+        unsigned: { redacted_because: rawRedaction('$root') },
+      });
+    });
+    await flushScheduledWork();
+    expect(held.isRedacted()).toBe(true);
+    expect(held.getServerAggregatedRelation(RelationType.Thread)).toEqual(threadBundle);
+    expect(room.getThread('$root')?.id).toBeUndefined();
+    expect(entry('$root')?.rootPreviewText).toBe('');
+  });
+
   it.each(['off-timeline', 'from initial sync'])(
     'drops an indexed standalone root %s when hydration learns its tombstone in place',
     async (source) => {
