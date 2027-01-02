@@ -336,6 +336,9 @@ export const keepThreadReplyCounts = (mx: MatrixClient): (() => void) => {
     // Redactions saved with the threads, before the threads are counted.
     room.getThreads().forEach((thread) => {
       thread.events.forEach((event) => forwardRedactions(room, event));
+      // A bundled latest reply can be mapped before registration without entering a timeline.
+      const reply = thread.replyToEvent;
+      if (reply) forwardRedactions(room, reply);
     });
     return () => {
       room.removeListener(ThreadEvent.Delete, stopThread);

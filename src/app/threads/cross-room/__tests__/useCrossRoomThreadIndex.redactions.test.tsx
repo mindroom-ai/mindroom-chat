@@ -256,28 +256,33 @@ describe('useCrossRoomThreadIndex redactions', () => {
   });
 
   it.each([
-    { count: 1, remainingPreview: undefined },
-    { count: 2, remainingPreview: '' },
+    { source: 'live sync', count: 1, remainingPreview: undefined },
+    { source: 'live sync', count: 2, remainingPreview: '' },
+    { source: 'startup sync', count: 1, remainingPreview: undefined },
   ])(
-    'keeps a deleted root in an unopened thread only while replies remain (initial count $count)',
-    async ({ count, remainingPreview }) => {
+    'keeps a deleted root in an unopened thread only while replies remain ($source, count $count)',
+    async ({ source, count, remainingPreview }) => {
       const previousSupport = Thread.hasServerSideSupport;
       Thread.hasServerSideSupport = FeatureSupport.Stable;
       onTestFinished(() => {
         Thread.hasServerSideSupport = previousSupport;
       });
-      const { add, entry, redaction, room, root } = await startRedactionIndex();
+      const root = originalRoot();
       const reply = sdkMessage('$reply', 200, {
         'm.relates_to': { rel_type: RelationType.Thread, event_id: '$root' },
       });
       root.setUnsigned({
         'm.relations': { [RelationType.Thread]: { count, latest_event: reply.event } },
       });
-      await add(root);
+      const { add, entry, redaction, room } = await startRedactionIndex(
+        source === 'startup sync' ? [root] : []
+      );
+      if (source === 'live sync') await add(root);
       const thread = room.getThread('$root');
       expect(thread?.length).toBe(count);
       expect(thread?.initialEventsFetched).toBe(false);
       expect(thread?.events.map((event) => event.getId())).toEqual(['$root']);
+      expect(thread?.replyToEvent?.getId()).toBe('$reply');
       expect(entry('$root')?.rootPreviewText).toBe('Check the seed tray');
 
       await add(redaction('$root'));
