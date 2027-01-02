@@ -274,6 +274,8 @@ function JoinedCall({
     .join();
   const { copilotStatus } = state;
   const visualStatus = useVisualShareStatus(state);
+  const cameraShare = state.visualSource === 'camera';
+  const floatingCamera = agentCall && inWindow && cameraShare;
   const selectingShare = copilotStatus === 'selecting';
   const startingShare = selectingShare || copilotStatus === 'publishing';
   const shareProblem =
@@ -484,7 +486,7 @@ function JoinedCall({
       </div>
     </div>
   ) : (
-    <div className={css.ControlBar}>
+    <div className={floatingCamera ? css.FloatingCameraControlBar : css.ControlBar}>
       {/* Who paused the transcript, or that transcripts are unavailable (the call goes on). */}
       <TranscriptionStatus room={call.room} />
       <div className={css.Controls} role="toolbar" aria-label={title}>
@@ -585,6 +587,21 @@ function JoinedCall({
   // In the floating window the live transcript can show with the stage.
   const stageArea =
     stage && inWindow ? <WindowTranscript room={call.room}>{stage}</WindowTranscript> : stage;
+  const visualNotice = visualStatus && (
+    <Notice
+      info
+      action={
+        iosStopNotice && (
+          <KitButton className={css.WrapButton} onClick={call.stopAgentVisualShare}>
+            {visualStatus.stopLabel}
+          </KitButton>
+        )
+      }
+    >
+      {visualStatus.text}
+    </Notice>
+  );
+  const cameraPreview = cameraShare && <AgentCameraPreview call={call} state={state} />;
   const problem = state.problem && t(PROBLEM_KEYS[state.problem]);
   const bar: BarContent = {
     faces: <BarFaces room={call.room} people={shownPeople} />,
@@ -594,7 +611,7 @@ function JoinedCall({
     status: problem,
     visual: visualStatus && {
       ...visualStatus,
-      camera: state.visualSource === 'camera',
+      camera: cameraShare,
       stop: () => void call.setScreenShare(false),
     },
     closes: finished,
@@ -656,21 +673,17 @@ function JoinedCall({
         </Notice>
       )}
       {liveNotice && <Notice>{t(liveNotice)}</Notice>}
-      {visualStatus && (
-        <Notice
-          info
-          action={
-            iosStopNotice && (
-              <KitButton className={css.WrapButton} onClick={call.stopAgentVisualShare}>
-                {visualStatus.stopLabel}
-              </KitButton>
-            )
-          }
-        >
-          {visualStatus.text}
-        </Notice>
+      {floatingCamera && (visualNotice || state.cameraPreview) ? (
+        <div className={css.FloatingCameraShare}>
+          {visualNotice}
+          {cameraPreview}
+        </div>
+      ) : (
+        <>
+          {visualNotice}
+          {cameraPreview}
+        </>
       )}
-      {state.visualSource === 'camera' && <AgentCameraPreview call={call} state={state} />}
       {shareProblem && (
         <Notice
           action={
