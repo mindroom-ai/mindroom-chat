@@ -46,6 +46,7 @@ const schema = set(`
   m.relates_to m.new_content m.relations m.thread m.replace m.reference m.annotation m.in_reply_to
   m.mentions m.direct m.receipt m.read m.read.private io.mindroom.long_text io.mindroom.stream_status
   io.mindroom.inline_media io.mindroom.ai_run io.mindroom.tool_trace io.mindroom.paste_attachment
+  data params
 `);
 // Argument names read by src/app/messages/agent-run/LiveStepRow.tsx and subagentJobHints.ts.
 const ARGUMENT =

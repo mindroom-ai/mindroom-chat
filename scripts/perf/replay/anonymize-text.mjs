@@ -53,10 +53,16 @@ const tools = set(
 const argumentKeys = set(
   `command args arguments path paths file file_path file_name filename query pattern regex url urls question prompt task action tool tool_name key keys value values text content message input output title description agent agent_name room room_id thread thread_id user user_id to cc bcc recipient recipients channel chat target contact_id party subject event event_id reply_id scope options limit offset page count recursive max_results max_bytes timeout timeout_ms cwd workdir working_directory name operation method body params headers format status result success error summary reason detail data type stdout stderr exit_code returncode truncated done start end start_line end_line line_number include exclude glob encoding mode language background enabled schedule cron timezone priority id agent_id job_id run_id workflow_id skill_name model minimal background_after subagent_id`
 );
-const triggerPayloadKeys = set('kind source_type'); // triggerWake.ts reads these two labels.
+// triggerWake.ts reads these, to tell a routine pull request update from one that needs attention.
+const triggerPayloadKeys = set('kind source_type data items type state');
 const languages = set(
   `abap actionscript ada apache applescript arduino asciidoc asm awk bash bat basic bicep c c++ clojure cmake coffee coffeescript cpp csharp cs css dart diff docker dockerfile elixir elm erb erlang fortran fsharp go golang gradle graphql groovy handlebars haskell hcl html http ini java javascript js json jsonc jsonl jsx julia kotlin kts latex less lisp lua make makefile markdown md mdx mermaid mips nginx nix objc objectivec ocaml pascal perl pgsql php plaintext pony powershell properties protobuf ps1 py python r rb regex rlang rs rst ruby rust sass scala scheme scss sh shell shellscript sql svelte swift tex text toml ts tsx typescript vbnet verilog vim vue wasm xml yaml yml zsh`
 );
+// Notes and data in these hold people's words, and every other language is made of its keywords.
+const proseLanguages = set(
+  `text txt plaintext markdown md mdx json jsonc jsonl yaml yml toml ini properties html xml diff http`
+);
+const isCode = (language) => languages.has(language) && !proseLanguages.has(language);
 const publicHosts = set(
   `github.com www.github.com gist.github.com raw.githubusercontent.com matrix.to youtube.com www.youtube.com m.youtube.com youtu.be youtube-nocookie.com www.youtube-nocookie.com x.com www.x.com twitter.com www.twitter.com localhost 127.0.0.1 [::1] example.com example.org example.net en.wikipedia.org wikipedia.org`
 );
@@ -82,11 +88,24 @@ const shortcodes =
   );
 
 // Parsed bodies: thinkingPlaceholder.ts, threadEditBackfill.ts, transcribingPlaceholder.ts,
-// restartMarker.ts, interactiveQuestion.ts, longText.ts, threadSnooze.ts, triggerWake.ts, pasteAttachmentMarker.ts
-// and the redaction marks checked by subagentJobHints.ts.
+// restartMarker.ts, interactiveQuestion.ts, longText.ts, threadSnooze.ts, triggerWake.ts, pasteAttachmentMarker.ts,
+// quietUpdateFolds.ts, todoPoke.ts, callTranscript.ts and the redaction marks checked by subagentJobHints.ts.
 // Markdown punctuation (including * and > < prefixes) is never rewritten.
+const priority = '(?:critical|high|medium|low)';
+const notices = [
+  '\\b(?:NO_REPLY|github_pr|changes_requested)\\b',
+  'Todo work is ready\\.\\s+Continue with these actionable items:',
+  '(?<=\\*\\*)\\d+ todo(?:\\(s\\)|s)? ready(?=\\*\\*)',
+  // The code beside a priority is a text of its own, so this one ends there.
+  `\\[${priority}\\](?= $)`,
+  `— ${priority} · $`,
+  'and \\d+ more actionable item(?:\\(s\\)|s)?',
+  '\\b(?:External call|Call(?: in)?)(?=[^\\n]{0,80} · \\d+ min\\b)',
+  ' · \\d+ min\\b',
+  'Transcript \\(Others are unidentified, not the recorder\\):',
+].join('|');
 const phrases =
-  /\bThinking(?:\.{3}|…|⋯)|\b(?:Making progress|Almost there|Boosting the GPUs|Checking the thread|Composing the reply)\b|Router agent is transcribing…|\bSnooze ended:|\[Response interrupted(?: by service restart\]|: agent restarted to apply a config change\])?|React with an emoji or type the number to respond\.|\[(?:Message continues in attached file|Automated Task)\]|Reactive trigger context:|<\/?(?:untrusted_event_data|mx-reply)>|\*{3}redacted\*{3}|\[redaction failed\]|@room\b/u;
+  /\bThinking(?:\.{3}|…|⋯)|Router agent is transcribing…|\bSnooze ended:|\[Response interrupted(?: by service restart\]|: agent restarted to apply a config change\])?|React with an emoji or type the number to respond\.|\[(?:Message continues in attached file|Automated Task)\]|Reactive trigger context:|<\/?(?:untrusted_event_data|mx-reply)>|\*{3}redacted\*{3}|\[redaction failed\]|@room\b/u;
 // agentCommandQuery.ts and composer commands.
 const command =
   /(?<![\w/])(?:!(?:model|help|agents|agent|schedule|cancel|status|tools|clear|reset|stop|resume|version)|\/(?:goal|me|notice|shrug|topic|join|leave|invite|kick|ban|unban|nick|poll|help|clear|thread|compact))\b/u;
@@ -121,7 +140,7 @@ const escape =
 const tokens = {
   task: /^[ \t]*(?:>[ \t]*)*(?:[-+*]|\d{1,3}[.)])[ \t]+\[[ xX]\](?=[ \t])/mu,
   marker: toolMarker,
-  phrase: phrases,
+  phrase: new RegExp(`${phrases.source}|${notices}`, 'u'),
   command,
   pasteMarker: /\[\[mindroom-paste:\{[^\r\n]*?\}\]\]/u,
   paste: fileToken,
@@ -155,6 +174,7 @@ const htmlAttributes = set(`
 `);
 const modelProviders = set(`
   openai anthropic google xai meta alibaba ollama openrouter azure bedrock vertex groq together cohere
+  auto default manual
 `);
 // Only complete public model IDs may expose version numbers, never release dates.
 const day = '(?:0[1-9]|[12]\\d|3[01])';
@@ -888,10 +908,12 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report, hos
         }
         const key = /^\s*:/.test(value.slice(offset + match.length));
         const decoded = JSON.parse(match);
-        if (key && depth === 1) {
+        const wake = keepTopKeys === triggerPayloadKeys;
+        if (key && (depth === 1 || wake)) {
           topKey = decoded;
           if (keepTopKeys?.has(decoded.toLowerCase()) || fieldAliases?.has(decoded)) return match;
         }
+        if (wake && topKey === 'type' && decoded === 'review') return match;
         const output =
           (!key && depth === 1 ? fieldAliases?.get(topKey) : undefined) ?? plain(decoded, context);
         if (output === decoded) return match;
@@ -943,7 +965,7 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report, hos
         result.push(
           (language === 'json' || untrusted
             ? json(payload, context, untrusted ? triggerPayloadKeys : undefined)
-            : undefined) ?? plain(payload, context, { code: Boolean(fence) })
+            : undefined) ?? plain(payload, context, { code: isCode(language) })
         );
       payload = '';
     };
@@ -1010,16 +1032,15 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report, hos
           const index = /^[^\S\n]*\[\d+\](?:[^\S\n]*⏳)?/u.exec(decoded)?.[0] ?? '';
           return index + plain(decoded.slice(index.length), context);
         }
-        if (inCode && language === 'json')
-          return json(decoded, context) ?? plain(decoded, context, { code: true });
+        if (inCode && language === 'json') return json(decoded, context) ?? plain(decoded, context);
         if (markdown)
           return decoded.replace(/(`+)([^`\r\n]+)\1|[^`]+|`/g, (v, delimiter, core, at) =>
             delimiter
-              ? delimiter + plain(core, context, { code: true }) + delimiter
+              ? delimiter + plain(core, context) + delimiter
               : plain(v, context, { ...options, lineStart: start + at === 0 })
           );
         if (decoded.trim().startsWith('Reactive trigger context:')) return text(decoded, context);
-        return plain(decoded, context, { code: inCode });
+        return plain(decoded, context, { code: inCode && isCode(language) });
       });
     const result = [];
     for (const match of value.matchAll(tagToken)) {
@@ -1063,7 +1084,7 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report, hos
               count('unrecognized_html_attributes');
               return '';
             }
-            if (raw === undefined) return key === 'open' || key === 'data-mx-emoticon' ? all : '';
+            if (raw === undefined) return all;
             const content = dq ?? sq ?? uq;
             if (safeAttr(key, content)) return all;
             const val = withEntities(content, (v) => {

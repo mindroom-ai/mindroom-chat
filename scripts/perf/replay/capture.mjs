@@ -150,10 +150,8 @@ export function extractMxcReferences(
     add(c.full_arguments_url, 1);
     add(c.full_arguments_file?.url, 1);
     const doc = c['io.mindroom.ui_action']?.canvas?.document;
-    if (isRecord(doc)) {
-      add(doc.mxc_url, 1);
-      add(doc.mxcUrl, 1);
-    }
+    add(doc?.url, 1);
+    add(doc?.file?.url, 1, undefined, doc?.file);
     visitContent(c['m.new_content'], ts);
   };
   const sections = [snapshot?.initialSync, ...liveEntries.map((row) => row?.response)].flatMap(
@@ -415,18 +413,58 @@ export function messageLinks(value, html) {
   return links.map((url) => (/^www\./i.test(url) ? `https://${url}` : url));
 }
 
+const hiddenTags = /^(?:code|pre|mx-reply|style|script|textarea|option|noscript|iframe|template)$/;
+const inlineTags = /^(?:a|b|i|u|s|em|strong|sup|sub|span|font|del|ins|mark)$/;
+/**
+ * The links the app shows a preview for (messages/content/bodyUrls.ts). Asking for another one
+ * would make the homeserver open a link that its sender hid in a spoiler, a quote or closed details.
+ */
+export function previewLinks({ body, format, formatted_body: html }) {
+  if (format !== 'org.matrix.custom.html' || typeof html !== 'string' || !html)
+    return typeof body === 'string' ? messageLinks(body.replace(/^(?:>.*\n)+\n?/, ''), false) : [];
+  const open = [{}];
+  let shown = '';
+  for (const [raw, close, tag, attributes] of html.matchAll(
+    /<!--[^]*?-->|<(\/?)([a-z][\w-]*)((?:[^'"<>]|"[^"]*"|'[^']*')*)>|[^<]+|</gi
+  )) {
+    const parent = open.at(-1);
+    const name = tag?.toLowerCase();
+    if (!name) {
+      // A label is not where its link goes, even if it looks like another link.
+      if (!raw.startsWith('<!--') && !parent.hidden && parent.link === undefined) shown += raw;
+    } else if (close) {
+      const at = open.findLastIndex((element) => element.name === name);
+      if (at > 0) open.length = at;
+      if (!inlineTags.test(name)) shown += ' ';
+    } else {
+      const spoiler = /\sdata-mx-spoiler\b/i.test(attributes);
+      if (spoiler && !parent.hidden && parent.link !== undefined)
+        shown = shown.slice(0, parent.link);
+      const hidden =
+        (parent.closed && name === 'summary' ? parent.around : parent.hidden) ||
+        spoiler ||
+        hiddenTags.test(name) ||
+        /\sdata-mx-maths\b/i.test(attributes);
+      const closed = name === 'details' && !/\sopen\b/i.test(attributes);
+      const link = name === 'a' && /\shref\s*=/i.test(attributes) ? shown.length : parent.link;
+      if (!hidden && (name === 'img' || link !== parent.link)) shown += raw;
+      if (!/^(?:br|hr|img|input)$/.test(name) && !attributes.endsWith('/'))
+        open.push({ name, hidden: hidden || closed, closed, around: hidden, link });
+      if (hidden || !inlineTags.test(name)) shown += ' ';
+    }
+  }
+  return messageLinks(shown, true);
+}
+
 function collectPreviewUrls(value, urls, times, timestamp) {
   visitRecords(
     value,
     (record, inherited, field) => {
       const ts = messageTime(record, times, inherited, field === 'm.replace');
       const minute = Math.floor((ts ?? 0) / 60_000) * 60_000;
-      for (const key of ['body', 'formatted_body']) {
-        if (typeof record[key] !== 'string') continue;
-        for (const raw of messageLinks(record[key], key === 'formatted_body')) {
-          const url = previewKey(raw);
-          if (url) urls.set(previewKey(url, minute), { url, ts: minute });
-        }
+      for (const raw of previewLinks(record)) {
+        const url = previewKey(raw);
+        if (url) urls.set(previewKey(url, minute), { url, ts: minute });
       }
       return ts;
     },

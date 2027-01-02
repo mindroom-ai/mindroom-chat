@@ -1965,15 +1965,20 @@ test('scrubs the declared type of a file that was not captured', (t) => {
   assert.doesNotMatch(fs.readFileSync(path.join(out, 'manifest.json'), 'utf8'), /Orchid|Canopy/i);
 });
 
-test('accepts namespaced names and scrubs their values', (t) => {
+test('accepts namespaced names and the state of a canvas, and scrubs their values', (t) => {
   const { input, out } = fixture(t, {
-    extra: { 'io.mindroom.future_feature': { title: 'Copper Lantern' }, waiting_on: 'Orchid' },
+    extra: {
+      'io.mindroom.future_feature': { title: 'Copper Lantern' },
+      waiting_on: 'Orchid',
+      json: '{"gregory":"Copper"}',
+      inputs: '{"category":"personal","budget":84250}',
+    },
   });
   const report = anonymize({ in: input, out, seed: 3 });
   assert.deepEqual(report.unknownKeys, []);
   const text = fs.readFileSync(path.join(out, 'snapshot.json'), 'utf8');
   assert.match(text, /"io\.mindroom\.future_feature":\{"title":"/);
-  assert.doesNotMatch(text, /Copper|Orchid/i);
+  assert.doesNotMatch(text, /Copper|Orchid|gregory|personal|84250/i);
 });
 
 test('handles malformed markers, inherited entity names, and many numeric hosts', () => {

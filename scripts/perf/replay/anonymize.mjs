@@ -44,7 +44,7 @@ const otherNames = set(`
   priority provider queued reasoning_tokens removed replay_plan request_tokens requester retryable
   run running segments seq session sid skill stage status text threads title tokens tools total
   total_tokens trigger_tokens truncated turns until usage usd version waiting jobs service
-  marked_unread tags_by_thread approvable arguments scope document mxc_url mxcUrl source_room_id
+  marked_unread tags_by_thread approvable arguments scope document source_room_id
   source_thread_id root_event_id parent_event_id schedule_id owner message enabled timezone cron
   next_run_at taken_at locked_at slot prompt executor payload index delete insert delta docs
   splices markdown prose reasoning tool_events encryption_algorithm format_version tool subagent
@@ -58,7 +58,9 @@ const otherNames = set(`
   matrix:image:size author handle media media_type thumbnail quote width height bitrate layout
   thumbnail_width thumbnail_height platform avatar verified accounts alt answer approval auth data
   destination host hosts libraries node note op option panel params port raw replaces rules runs
-  sandbox section shortcode username
+  sandbox section shortcode username application archived canonical computer expires lifetime
+  membershipID progress recall speaker synthetic windows json inputs statusCode
+  page.codeberg.everypizza.msc4193.spoiler page.codeberg.everypizza.msc4193.spoiler.reason
 `);
 const namespaced =
   /^(?:m\.[a-z_.]+|(?:io|com)\.mindroom\.[a-z_.]+|org\.matrix\.msc\d+\.[a-z_.]+|org\.matrix\.custom\.html)$/;
@@ -67,10 +69,11 @@ const isSchemaKey = (key) => appNames.has(key) || otherNames.has(key) || namespa
 const statusKeys = set(`
   action actions alg algorithm algorithms approval_target com.mindroom.hook_source
   com.mindroom.source_kind decision device_unused_fallback_key_types encoding encryption_algorithm
-  ended_for event format guest_access history_visibility io.mindroom.mid_turn
-  io.mindroom.stream_status join_rule keep kept key_ops kind kty libraries membership mode msgtype
+  ended_for event format guest_access history_visibility io.mindroom.external_trigger.kind
+  io.mindroom.mid_turn io.mindroom.stream_status join_rule keep kept key_ops kind kty libraries
+  m.call.intent membership mode msgtype notification_type
   og:type op operation origin outcome panel phase platform priority rel_type role schedule_type
-  scheduled_scope scheduled_scope_options scope section set_tweak source source_kind source_type
+  scheduled_scope scheduled_scope_options scope section set_tweak source source_kind source_type speaker
   stage state status thread_id twitter:card type v waiting_on
 `);
 const appValues = new Set(
@@ -80,7 +83,7 @@ const otherValues = set(`
   can_join forbidden world_readable knock_restricted oct A256CTR v1 v2 m.megolm.v1.aes-sha2
   m.olm.v1.curve25519-aes-sha2 signed_curve25519 highlight sound event_match event_property_is
   event_property_contains contains_display_name room_member_count sender_notification_permission
-  sleep final
+  sleep final im.nheko.msc3664.related_event_match
 `);
 const isStatus = (value) =>
   appValues.has(value) || otherValues.has(value) || namespaced.test(value);
@@ -98,13 +101,20 @@ const urls = /^(?:[a-z][a-z\d+.-]*:\/\/|mailto:|www\.)/i;
 const number = /^[+-]?\d+(?:\.\d+)?(?:e[+-]?\d+)?$/i;
 const isoDate = /^\d{4}-\d{2}-\d{2}(?:[T ]\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d)?)?$/i;
 const numericKeys = set(
-  'og:image:width og:image:height og:video:width og:video:height matrix:image:size'
+  'og:image:width og:image:height og:video:width og:video:height matrix:image:size room_version'
 );
 const scheduleTypes = set('com.mindroom.scheduled.task com.mindroom.scheduled.slot');
 const dateKey = /(?:^capturedAt|_at|_for|^until)$/;
 const argumentFields = set('args arguments full_arguments');
 // A model, a page or a person also chose the names and numbers inside these.
-const ownFields = new Set([...argumentFields, 'data', 'params', 'placeholder_env']);
+const ownFields = new Set([
+  ...argumentFields,
+  'data',
+  'inputs',
+  'json',
+  'params',
+  'placeholder_env',
+]);
 const argumentMaps = new Set([...argumentFields, 'argument_labels']);
 // Display order and contact captions in approvals/argumentFields.ts and approvalLabels.ts,
 // plus the primary-argument and shell branches in messages/agent-run/LiveStepRow.tsx.
@@ -744,6 +754,8 @@ export function anonymize({ in: input, out, seed, allowUnknown = false }) {
     if (key === 'viewerDomain') return scrub.viewerAlias;
     if (key === 'via') return scrub.server(value);
     if (key === 'recommended_key') return optionKey(value);
+    if (key === 'm.selections' || (key === 'answers' && /poll\.response$/.test(parent)))
+      return scrub.id(value);
     if (key === 'sid' && sidAliases.has(value)) return sidAliases.get(value);
     if (key === 'workflow' && scheduleTypes.has(type)) {
       const decoded = jsonObject(value);
@@ -1054,6 +1066,10 @@ export function anonymize({ in: input, out, seed, allowUnknown = false }) {
     if (liveType && isRecord(map.get('content'))) rewriteLiveSplices(v, map.get('content'), ctx);
     const clone = Object.fromEntries(map);
     if (v.body && v.body === canvasAnswer(v)) clone.body = canvasAnswer(clone);
+    // Without a file name the text is the name, and a different text beside a name is a caption.
+    const named = /^m\.(?:file|image|audio|video)$/.test(v.msgtype) && !v['io.mindroom.long_text'];
+    if (named && typeof v.body === 'string' && (!v.filename || v.filename === v.body))
+      clone.body = clone.filename ?? scrub.pasteName(v.body);
     return clone;
   }
 

@@ -16,6 +16,7 @@ import {
   matrixGet,
   parseCaptureArgs,
   parseMxcUri,
+  previewLinks,
   runCapture,
 } from './capture.mjs';
 import {
@@ -886,6 +887,59 @@ test('capture: one thread has uncapped relations and original content with the s
   assert.deepEqual(snapshot.rooms[ROOM_ID].threadRelations[id], events);
   repeatCursor = true;
   await assert.rejects(runCapture(opts), /repeated a cursor/);
+});
+
+test('capture: asks for previews of the links the app shows, never of hidden ones', () => {
+  const html = (formatted_body) =>
+    previewLinks({ body: 'https://plain.test', format: 'org.matrix.custom.html', formatted_body });
+  const cases = [
+    [
+      '<p>https://a.test/1 <a href="https://b.test/2">https://label.test</a></p>',
+      'a.test/1 b.test/2',
+    ],
+    ['<span data-mx-spoiler>https://hidden.test</span> https://a.test/1', 'a.test/1'],
+    [
+      '<a href="https://hidden.test"><span data-mx-spoiler="why">x</span></a> https://a.test/1',
+      'a.test/1',
+    ],
+    [
+      '<details><summary>https://a.test/1</summary>https://hidden.test</details>https://b.test/2',
+      'a.test/1 b.test/2',
+    ],
+    ['<details open><summary>x</summary>https://a.test/1</details>', 'a.test/1'],
+    ['<mx-reply>https://hidden.test</mx-reply><pre><code>https://hidden.test</code></pre>', ''],
+    ['<p>https://a.test/<b>1</b><br>https://b.test/2</p>', 'a.test/1 b.test/2'],
+  ];
+  for (const [source, links] of cases)
+    assert.deepEqual(
+      html(source).sort(),
+      links.split(' ').flatMap((link) => (link ? `https://${link}` : []))
+    );
+  assert.deepEqual(previewLinks({ body: '> https://hidden.test\n\nhttps://a.test/1' }), [
+    'https://a.test/1',
+  ]);
+});
+
+test('capture: finds the uploaded page of a canvas', () => {
+  const canvas = (document) => ({
+    type: 'm.room.message',
+    content: { 'io.mindroom.ui_action': { action: 'show_canvas', canvas: { document } } },
+  });
+  const file = { url: 'mxc://example.test/sealed', key: { k: 'secret' } };
+  const refs = extractMxcReferences({
+    rooms: {
+      '!room:example.test': {
+        messagesTail: [canvas({ url: 'mxc://example.test/page' }), canvas({ file })],
+      },
+    },
+  });
+  assert.deepEqual(
+    refs.map(({ key, encryptedFile }) => [key, encryptedFile]),
+    [
+      ['example.test/page', undefined],
+      ['example.test/sealed', file],
+    ]
+  );
 });
 
 test('capture: saves SDK-style previews and favicon media, including links from downloaded sidecars', async (t) => {
