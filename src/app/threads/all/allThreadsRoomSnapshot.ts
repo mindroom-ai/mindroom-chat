@@ -133,18 +133,20 @@ export const createAllThreadsRoomSnapshot = (
       const encrypted = room.hasEncryptionStateEvent();
       rows.forEach(({ fact, local, replies }, id) => {
         const valid = scrubAllThreadsFact(fact, removed);
-        // The SDK cannot report deletions for this skipped thread, and its row just lost text.
-        if (valid && valid !== fact) void loadSkippedThread(room, id)?.catch(() => undefined);
-        if (!valid) rows.delete(id);
-        else
-          rows.set(id, {
-            fact: encrypted && valid.presentation ? { ...valid, presentation: undefined } : valid,
-            local:
-              encrypted && valid.presentation
-                ? undefined
-                : scrubAllThreadsLocalEvents(local, removed),
-            replies: valid === fact ? replies : undefined,
-          });
+        if (!valid) {
+          rows.delete(id);
+          return;
+        }
+        // A skipped thread isn't in the SDK, so nothing else tells us what remains after deletion.
+        if (valid !== fact) void loadSkippedThread(room, id)?.catch(() => undefined);
+        rows.set(id, {
+          fact: encrypted && valid.presentation ? { ...valid, presentation: undefined } : valid,
+          local:
+            encrypted && valid.presentation
+              ? undefined
+              : scrubAllThreadsLocalEvents(local, removed),
+          replies: valid === fact ? replies : undefined,
+        });
       });
     }
     return rows;

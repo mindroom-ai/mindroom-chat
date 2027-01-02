@@ -1,5 +1,5 @@
 import { EventEmitter } from 'events';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import {
   ClientEvent,
   ConnectionError,
@@ -160,14 +160,22 @@ const fixtureThread = (
   };
 };
 
+const sdkRoom = () => {
+  const { hasServerSideListSupport, hasServerSideSupport } = Thread;
+  Thread.hasServerSideListSupport = Thread.hasServerSideSupport = FeatureSupport.Stable;
+  const mx = createClient({ baseUrl: 'https://example.org', userId: READER });
+  const room = new Room(ROOM, mx, READER, { timelineSupport: true });
+  mx.store.storeRoom(room);
+  vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+  onTestFinished(() => {
+    Object.assign(Thread, { hasServerSideListSupport, hasServerSideSupport });
+  });
+  return { mx, room };
+};
+
 describe('relistThreadsAfterGaps', () => {
   it('loads a skipped root with its surviving reply without extending the gap read', async () => {
-    const { hasServerSideListSupport, hasServerSideSupport } = Thread;
-    Thread.hasServerSideListSupport = Thread.hasServerSideSupport = FeatureSupport.Stable;
-    const mx = createClient({ baseUrl: 'https://example.org', userId: READER });
-    const room = new Room(ROOM, mx, READER, { timelineSupport: true });
-    mx.store.storeRoom(room);
-    vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+    const { mx, room } = sdkRoom();
     const head = listedRoot('$recent', 6000, {
       latest_event: sdkReply('$recent', '$recent-reply', 6000),
     });
@@ -200,7 +208,6 @@ describe('relistThreadsAfterGaps', () => {
       });
     } finally {
       stop();
-      Object.assign(Thread, { hasServerSideListSupport, hasServerSideSupport });
     }
   });
 
@@ -326,12 +333,7 @@ describe('relistThreadsAfterGaps', () => {
     { name: 'retries past a changed SDK tie on a mixed page after a 429', boundary: 'changed' },
   ])('$name', async ({ boundary }) => {
     const retry = boundary === 'missing' || boundary === 'changed';
-    const { hasServerSideListSupport, hasServerSideSupport } = Thread;
-    Thread.hasServerSideListSupport = Thread.hasServerSideSupport = FeatureSupport.Stable;
-    const mx = createClient({ baseUrl: 'https://example.org', userId: READER });
-    const room = new Room(ROOM, mx, READER, { timelineSupport: true });
-    mx.store.storeRoom(room);
-    vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+    const { mx, room } = sdkRoom();
     vi.spyOn(mx.http, 'authedRequest').mockResolvedValue({ chunk: [] });
     const root = (id: string, ts = 700, replyId = `${id}-reply`) => ({
       ...listedRoot(id, ts, { latest_event: sdkReply(id, replyId, ts) }),
@@ -426,7 +428,6 @@ describe('relistThreadsAfterGaps', () => {
       stop();
       vi.useRealTimers();
       warn.mockRestore();
-      Object.assign(Thread, { hasServerSideListSupport, hasServerSideSupport });
     }
   });
 

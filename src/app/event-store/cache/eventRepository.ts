@@ -115,7 +115,6 @@ export {
   getAllThreadsRevision,
   subscribeAllThreadsInvalidation,
   loadAllThreadsCheckpoint,
-  THREAD_RESTORE_LIMIT,
   saveAllThreadsFacts,
   saveAllThreadsLocation,
   type ThreadFactChange,

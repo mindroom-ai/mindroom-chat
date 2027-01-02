@@ -22,7 +22,7 @@ import {
   loadAllThreadsCheckpoint,
   recordAllThreadsRemovals,
   subscribeAllThreadsInvalidation,
-  THREAD_RESTORE_LIMIT,
+  type AllThreadsFact,
   type ThreadFactCursor,
 } from '../../event-store/cache/eventRepository';
 import { subscribeHistoryCacheChanges } from '../../event-store/cache/recallRepository';
@@ -76,6 +76,7 @@ import {
   roomThreadListHasFirstPage,
 } from '../../event-store/threads/roomThreadList';
 import { THREAD_OVERVIEW_PAGE_SIZE } from '../../event-store/timeline/roomTimelineViewState';
+const THREAD_RESTORE_LIMIT = 100_000;
 const CHECKPOINT_INTERVAL_MS = 250;
 const NO_PRIORITY: readonly string[] = [];
 
@@ -168,6 +169,20 @@ export function useAllThreadsCheckpoint({
       });
     },
     [olderRestorePending, olderVersion, store, visit]
+  );
+  const replaceSnapshot = useCallback(
+    (
+      room: Room,
+      lease: ReturnType<typeof captureAllThreadsWriteLease>,
+      facts?: readonly AllThreadsFact[]
+    ) => {
+      if (skipSavedThreads && visit.rooms.has(room.roomId)) retryOlder();
+      visit.rooms.set(
+        room.roomId,
+        createAllThreadsRoomSnapshot(room, lease, visit.dirty, facts, global)
+      );
+    },
+    [global, skipSavedThreads, visit]
   );
   const ready =
     !!visit.placement ||
@@ -382,17 +397,7 @@ export function useAllThreadsCheckpoint({
         if (held?.room === room && held.current()) {
           if (valid) held.include(facts ?? [], mode, lease.version);
         } else {
-          if (held && skipSavedThreads) retryOlder();
-          visit.rooms.set(
-            roomId,
-            createAllThreadsRoomSnapshot(
-              room,
-              lease,
-              visit.dirty,
-              valid ? facts : undefined,
-              global
-            )
-          );
+          replaceSnapshot(room, lease, valid ? facts : undefined);
         }
       }
       // Empty snapshots still project SDK listings. Without placement they cannot write.
@@ -458,6 +463,7 @@ export function useAllThreadsCheckpoint({
     global,
     space,
     skipSavedThreads,
+    replaceSnapshot,
   ]);
 
   const invalidateRoom = useCallback(
@@ -691,33 +697,9 @@ export function useAllThreadsCheckpoint({
     if (discovered) flush();
     else if (visit.dirty.size) visit.timer ??= setTimeout(flush, CHECKPOINT_INTERVAL_MS);
     visit.rooms.forEach((held, id) => {
-      if (!held.current()) {
-        if (skipSavedThreads) retryOlder();
-        visit.rooms.set(
-          id,
-          createAllThreadsRoomSnapshot(
-            held.room,
-            captureAllThreadsWriteLease(sessionId, id),
-            visit.dirty,
-            undefined,
-            global
-          )
-        );
-      }
+      if (!held.current()) replaceSnapshot(held.room, captureAllThreadsWriteLease(sessionId, id));
     });
-  }, [
-    flush,
-    global,
-    merged,
-    mx,
-    paused,
-    ready,
-    roomById,
-    sessionId,
-    space,
-    visit,
-    skipSavedThreads,
-  ]);
+  }, [flush, merged, mx, paused, ready, replaceSnapshot, roomById, sessionId, space, visit]);
   useLayoutEffect(() => {
     if (clearSearchWindow(visit, scrollMemory.get(scopeKey), searchRoomIds)) refreshWindow();
     onSearch.current?.();

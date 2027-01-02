@@ -122,9 +122,10 @@ The event repository indexes one summary per room and root by activity and refer
 
 All and Space restore up to 5,000 distinct roots across their eligible rooms, saved anchors first, without trimming the live list or deleting older history. Space can read more scoped pages near the end. Compact pages through room history as usual. Space can show live cards during the first local read when plain activity order and the room scope already apply. Totals and empty matches wait for a complete local catalogue. All retains its visit, and each client separately keeps its last completed Space first page for a compatible return. A paged Space rebuilds its bounded catalogue around saved anchors on remount. The current cards, counts and filters use the same entries, including cached-only cards. Warm Space counts include the current standalone scan and require completed search evidence for the requested encrypted rooms. Both recheck live entries, SDK changes, room state and receipt boundaries before reusing a card, and still reread stored discoveries on Back. The SDK Room tracks a redaction revision because cached history can redact a placed reply in place without `RoomEvent.Redaction`. Only global position is durable. Each view owns its scroll memory, pending work and detached hydration for visible cards, waiting signals and encrypted search.
 
-On native iOS the SDK reads the first page per room, and a separate reader continues to the selected time range without moving the SDK cursor.
-All threads and Space All threads restore up to 100,000 saved rows before reading beyond the first page.
-Threads active in the last seven days, sidebar pins, snoozes, and roots requested by a shown card are loaded when listed.
+On native iOS the SDK reads the first page per room.
+In unencrypted rooms a separate reader continues to the selected time range without moving the SDK cursor; encrypted rooms keep paging through the SDK.
+As an exception to the 5,000-row limit above, iOS All threads and Space All threads can restore up to 100,000 saved rows before reading older unencrypted threads.
+Threads active in the last seven days, sidebar pins, active or recently expired snoozes, and roots requested by a shown card are loaded when listed.
 An older plaintext thread can stay out of the SDK if its saved row is read, has no waiting items, and agrees on count, event and edit identities, displayed text, and the people named by the listing.
 Only a terminal list page proves an omission, though a fetched root with no replies can disprove a single skipped thread.
 Other views only see loaded threads, but a shown card can load its thread after dwelling and the room can still read its full list.

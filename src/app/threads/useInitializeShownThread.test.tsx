@@ -69,13 +69,21 @@ const listedRoot = (count: number): IEvent => ({
   },
 });
 
-const fixture = (
-  createNodeMock: () => unknown = () => ({}),
-  warm?: 'plain' | 'encrypted',
+type FixtureOptions = {
+  createNodeMock?: () => unknown;
+  warm?: 'plain' | 'encrypted';
+  cardId?: string;
+  skip?: 'saved' | 'fail' | 'no bundle';
+  fetchRoot?: (signal?: AbortSignal | null) => Promise<Response>;
+};
+
+const fixture = ({
+  createNodeMock = () => ({}),
+  warm,
   cardId = rootId,
-  skip?: 'saved' | 'fail' | 'no bundle',
-  fetchRoot?: (signal?: AbortSignal | null) => Promise<Response>
-) => {
+  skip,
+  fetchRoot,
+}: FixtureOptions = {}) => {
   const summaryId = '$summary-notice';
   const clear = message(summaryId, 310, bob, rootId);
   clear.content = {
@@ -199,21 +207,33 @@ const fixture = (
 };
 
 describe('useInitializeShownThread', () => {
-  let support: FeatureSupport;
+  let serverSupport: Pick<typeof Thread, 'hasServerSideSupport' | 'hasServerSideListSupport'>;
   let unregisterMotion: (() => void) | undefined;
   beforeEach(() => {
     vi.useFakeTimers();
-    support = Thread.hasServerSideSupport;
+    const { hasServerSideSupport, hasServerSideListSupport } = Thread;
+    serverSupport = { hasServerSideSupport, hasServerSideListSupport };
     Thread.hasServerSideSupport = FeatureSupport.Stable;
   });
   afterEach(() => {
     unregisterMotion?.();
     unregisterMotion = undefined;
     vi.useRealTimers();
-    Thread.hasServerSideSupport = support;
+    Object.assign(Thread, serverSupport);
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
+
+  const skippedList = async (options: FixtureOptions, cutoff = Infinity) => {
+    Thread.hasServerSideListSupport = FeatureSupport.Stable;
+    const f = fixture({ skip: 'saved', ...options });
+    const signal = new AbortController().signal;
+    await loadRoomThreads(f.room, undefined, signal, { resume: true, cutoff });
+    const older = readOlderThreads(f.room, { hasRow: () => true, signal, isSaved: () => true });
+    await vi.advanceTimersByTimeAsync(5);
+    await older;
+    return f;
+  };
 
   it('loads a shown thread once after the first live sync', async () => {
     const f = fixture();
@@ -258,20 +278,11 @@ describe('useInitializeShownThread', () => {
     async (mode) => {
       vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('ios');
       vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
-      const list = Thread.hasServerSideListSupport;
-      Thread.hasServerSideListSupport = FeatureSupport.Stable;
-      const f = fixture(
-        undefined,
-        undefined,
-        mode === 'standalone' ? '$standalone' : rootId,
-        mode === 'standalone' ? 'saved' : mode
+      const f = await skippedList(
+        mode === 'standalone' ? { cardId: '$standalone' } : { skip: mode },
+        1000
       );
-      const signal = new AbortController().signal;
       try {
-        await loadRoomThreads(f.room, undefined, signal, { resume: true, cutoff: 1000 });
-        const older = readOlderThreads(f.room, { hasRow: () => true, signal, isSaved: () => true });
-        await vi.advanceTimersByTimeAsync(5);
-        await older;
         f.requests.length = 0;
         f.render();
         f.goLive();
@@ -300,27 +311,21 @@ describe('useInitializeShownThread', () => {
         }
       } finally {
         f.unmount();
-        Thread.hasServerSideListSupport = list;
       }
     }
   );
 
   it('aborts skipped root fetches when the client stops', async () => {
-    const list = Thread.hasServerSideListSupport;
-    Thread.hasServerSideListSupport = FeatureSupport.Stable;
     const rootResponse = deferred<Response>();
     let transportSignal: AbortSignal | null | undefined;
-    const f = fixture(undefined, undefined, rootId, 'saved', (signal) => {
-      transportSignal = signal;
-      signal?.addEventListener('abort', () => rootResponse.reject(signal.reason), { once: true });
-      return rootResponse.promise;
+    const f = await skippedList({
+      fetchRoot: (signal) => {
+        transportSignal = signal;
+        signal?.addEventListener('abort', () => rootResponse.reject(signal.reason), { once: true });
+        return rootResponse.promise;
+      },
     });
-    const signal = new AbortController().signal;
     try {
-      await loadRoomThreads(f.room, undefined, signal, { resume: true, cutoff: Infinity });
-      const older = readOlderThreads(f.room, { hasRow: () => true, signal, isSaved: () => true });
-      await vi.advanceTimersByTimeAsync(5);
-      await older;
       const request = loadSkippedThread(f.room, rootId);
       const outcome = request?.catch(() => undefined);
       await vi.advanceTimersByTimeAsync(0);
@@ -335,7 +340,6 @@ describe('useInitializeShownThread', () => {
           headers: { 'Content-Type': 'application/json' },
         })
       );
-      Thread.hasServerSideListSupport = list;
     }
   });
 
@@ -346,7 +350,7 @@ describe('useInitializeShownThread', () => {
       resetCacheStoreForTesting();
       clearThreadSummarySharedState();
       vi.useRealTimers();
-      const f = fixture(undefined, mode);
+      const f = fixture({ warm: mode });
       const { sessionId } = f.engine!;
       try {
         f.render();
@@ -408,7 +412,7 @@ describe('useInitializeShownThread', () => {
   it('loads only cards that stay on screen', async () => {
     stubObserver();
     const card = {} as Element;
-    const f = fixture(() => card);
+    const f = fixture({ createNodeMock: () => card });
     const initialize = vi.spyOn(f.thread, 'initialize').mockReturnValue(undefined);
     f.render();
     f.goLive();
@@ -439,7 +443,7 @@ describe('useInitializeShownThread', () => {
     const otherList = projectedList();
     const mount = (view: EventTarget) => {
       const element = {} as Element;
-      const f = fixture(() => element);
+      const f = fixture({ createNodeMock: () => element });
       const initialize = vi.spyOn(f.thread, 'initialize').mockReturnValue(undefined);
       f.render('visible', { current: view as Element });
       f.goLive();
@@ -520,7 +524,7 @@ describe('useInitializeShownThread', () => {
     stubObserver();
     const cards = Array.from({ length: 5 }, () => {
       const element = {} as Element;
-      const f = fixture(() => element);
+      const f = fixture({ createNodeMock: () => element });
       const initialize = vi.spyOn(f.thread, 'initialize').mockReturnValue(undefined);
       f.render();
       f.goLive();

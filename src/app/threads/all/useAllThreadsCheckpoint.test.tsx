@@ -4735,7 +4735,7 @@ it('updates and clears current tags on a mounted checkpoint-only card', async ()
 it('keeps hydrated rows on an equal refresh but still honors removals during the read', async () => {
   const room = setup().roomById.get(ORCHARD)!;
   const lease = captureAllThreadsWriteLease(SESSION, ORCHARD);
-  const initial = fact('$root', 'Before');
+  const initial = { ...fact('$root', 'Before'), replyId: '$reply' };
   await seedFacts(lease, [initial]);
   const snapshot = createAllThreadsRoomSnapshot(room, lease, new Set(), [initial]);
   const local = { root: root() };
@@ -4746,6 +4746,9 @@ it('keeps hydrated rows on an equal refresh but still honors removals during the
   expect.soft(snapshot.read().get(initial.id)?.fact).toBe(initial);
   expect.soft(snapshot.read().get(initial.id)?.local).toBe(local);
   expect.soft(snapshot.read().get(initial.id)?.replies).toBe(replies);
+  await deleteRoomEventsFromCache(SESSION, ORCHARD, ['$reply']);
+  expect(snapshot.read().get(initial.id)?.fact).toMatchObject({ id: initial.id });
+  expect(snapshot.read().get(initial.id)?.fact.replyId).toBeUndefined();
   await deleteRoomEventsFromCache(SESSION, ORCHARD, [initial.id]);
   expect(snapshot.read().has(initial.id)).toBe(false);
   snapshot.include(page, 'refresh');
@@ -4969,6 +4972,33 @@ const coldVisit = (children = [ORCHARD], roomIds?: string[], serveLists = false)
   return { room, space, multi, compact, store, wrapper };
 };
 
+const withBundledEdit = <T extends MatrixEvent['event']>(
+  event: T,
+  body: string,
+  ts: number,
+  id = `${event.event_id}-edit`
+) => ({
+  ...event,
+  unsigned: {
+    ...event.unsigned,
+    'm.relations': {
+      ...event.unsigned?.['m.relations'],
+      'm.replace': {
+        event_id: id,
+        type: event.type,
+        sender: event.sender,
+        origin_server_ts: ts,
+        content: {
+          msgtype: 'm.text',
+          body: `* ${body}`,
+          'm.new_content': { msgtype: 'm.text', body },
+          'm.relates_to': { rel_type: 'm.replace', event_id: event.event_id },
+        },
+      },
+    },
+  },
+});
+
 const olderIOS = (firstSize = 30, roomIds = [ORCHARD]) => {
   vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('ios');
   vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
@@ -5006,8 +5036,15 @@ const olderIOS = (firstSize = 30, roomIds = [ORCHARD]) => {
   const kept = raw('$kept', recent - 100);
   const omitted = raw('$omitted', recent - 200);
   const tokens: (string | null | undefined)[] = [];
-  const pages = (older: MatrixEvent['event'][], end?: string) =>
+  const pages = (
+    older: MatrixEvent['event'][],
+    end?: string,
+    fetchRoot?: (id: string) => MatrixEvent['event'] | undefined
+  ) =>
     vi.mocked(room.client.http.authedRequest).mockImplementation((_method, path, query) => {
+      const id = path.split('/event/')[1];
+      const root = id && fetchRoot?.(decodeURIComponent(id));
+      if (root) return Promise.resolve(root);
       if (!path.endsWith('/threads') || query?.include !== 'all')
         return Promise.resolve({ chunk: [] });
       const from = query.from as string | undefined;
@@ -5050,14 +5087,8 @@ it('shows the empty All threads state on iOS without rooms', async () => {
 it('drops a skipped card when its dwell finds no replies', async () => {
   const { room, kept, pages, saveRows, open, wrapper } = olderIOS();
   await saveRows(kept);
-  const http = pages([kept]);
-  const list = http.getMockImplementation()!;
   const rootFetched = vi.fn(() => ({ ...kept, unsigned: {} }));
-  http.mockImplementation((...args) =>
-    decodeURIComponent(args[1]).endsWith(`/event/${kept.event_id}`)
-      ? Promise.resolve(rootFetched())
-      : list(...args)
-  );
+  pages([kept], undefined, (id) => (id === kept.event_id ? rootFetched() : undefined));
   const view = open('all');
   const key = getCrossRoomThreadIndexKey(ORCHARD, kept.event_id);
   await waitFor(() => expect(view.result.current.isSettled).toBe(true));
@@ -5148,35 +5179,13 @@ it.each(['edit', 'reply', 'last reply', 'last reply before end'])(
     const survivor = raw(id, recent - 100, reply('$survivor', recent - 100, 'Surviving answer'));
     survivor.unsigned['m.relations']['m.thread'].count = 1;
     if (kind === 'edit')
-      latest.unsigned = {
-        'm.relations': {
-          'm.replace': {
-            ...latest,
-            event_id: editId,
-            origin_server_ts: recent - 90,
-            content: {
-              msgtype: 'm.text',
-              body: '* Edited answer',
-              'm.new_content': { msgtype: 'm.text', body: 'Edited answer' },
-              'm.relates_to': { rel_type: 'm.replace', event_id: latest.event_id },
-            },
-          },
-        },
-      };
+      latest.unsigned = withBundledEdit(latest, 'Edited answer', recent - 90, editId).unsigned;
     await saveRows(prior);
-    const http = pages([prior], kind === 'last reply before end' ? 'older' : undefined);
-    const list = http.getMockImplementation()!;
-    http.mockImplementation((...args) =>
-      decodeURIComponent(args[1]).endsWith(`/event/${id}`)
-        ? Promise.resolve(
-            kind.startsWith('last reply')
-              ? { ...prior, unsigned: {} }
-              : kind === 'edit'
-                ? raw(id, recent - 100)
-                : survivor
-          )
-        : list(...args)
-    );
+    pages([prior], kind === 'last reply before end' ? 'older' : undefined, (rootId) => {
+      if (rootId !== id) return undefined;
+      if (kind.startsWith('last reply')) return { ...prior, unsigned: {} };
+      return kind === 'edit' ? raw(id, recent - 100) : survivor;
+    });
     renderHook(useCrossRoomThreadIndex, { wrapper });
     const view = open('all');
     const key = getCrossRoomThreadIndexKey(ORCHARD, id);
@@ -5298,32 +5307,13 @@ it('loads a skipped thread in Space when its first cache restore fails', async (
 it('loads new replies, reply edits, removed edits, titles, root edits and fewer replies', async () => {
   const { room, raw, recent, pages, saveRows, open, wrapper } = olderIOS();
   const ts = recent - 100;
-  const changeEdit = <T extends MatrixEvent['event']>(event: T, body: string) => ({
-    ...event,
-    unsigned: {
-      'm.relations': {
-        'm.replace': {
-          event_id: `${event.event_id}-edit`,
-          type: event.type,
-          sender: event.sender,
-          origin_server_ts: ts + 20,
-          content: {
-            msgtype: 'm.text',
-            body: `* ${body}`,
-            'm.new_content': { msgtype: 'm.text', body },
-            'm.relates_to': { rel_type: 'm.replace', event_id: event.event_id },
-          },
-        },
-      },
-    },
-  });
   const revisedAnswer = (id: string, body: string) =>
-    changeEdit(
-      new MatrixEvent({
-        ...reply(`${id}-reply`, ts + 1, `Answer ${id}`).event,
-        sender: ME,
-      }).event,
-      body
+    new MatrixEvent(
+      withBundledEdit(
+        { ...reply(`${id}-reply`, ts + 1, `Answer ${id}`).event, sender: ME },
+        body,
+        ts + 20
+      )
     );
   const title = reply('$notice', ts + 10, 'Rosemary garden', {
     msgtype: 'm.notice',
@@ -5338,7 +5328,7 @@ it('loads new replies, reply edits, removed edits, titles, root edits and fewer 
   const before = [
     raw('$new', ts),
     raw('$edit', ts),
-    raw('$undo-edit', ts, new MatrixEvent(revisedAnswer('$undo-edit', 'Before undo'))),
+    raw('$undo-edit', ts, revisedAnswer('$undo-edit', 'Before undo')),
     raw('$title', ts),
     raw('$root-edit', ts),
     raw('$fewer', ts),
@@ -5347,18 +5337,10 @@ it('loads new replies, reply edits, removed edits, titles, root edits and fewer 
   await deleteRoomEventsFromCache(SESSION, ORCHARD, ['$undo-edit-reply-edit']);
   const after = [
     raw('$new', ts, reply('$newest', ts + 2, 'A new reply')),
-    raw('$edit', ts, new MatrixEvent(revisedAnswer('$edit', 'Edited reply'))),
+    raw('$edit', ts, revisedAnswer('$edit', 'Edited reply')),
     raw('$undo-edit', ts),
     withTitle,
-    {
-      ...changeEdit(raw('$root-edit', ts), 'Edited root'),
-      unsigned: {
-        'm.relations': {
-          ...changeEdit(raw('$root-edit', ts), 'Edited root').unsigned['m.relations'],
-          ...raw('$root-edit', ts).unsigned['m.relations'],
-        },
-      },
-    },
+    withBundledEdit(raw('$root-edit', ts), 'Edited root', ts + 20),
     raw('$fewer', ts, reply('$surviving', ts, 'Surviving reply')),
   ];
   after[5]!.unsigned['m.relations']['m.thread'].count = 1;
@@ -5421,12 +5403,11 @@ it('loads old sidebar pins and snoozes, but not quiet rows', async () => {
   ]);
 });
 
-it.each([7, 14, null, undefined])(
+it.each([14, null, undefined])(
   'uses the older reader after only the first SDK page (%s)',
   async (days) => {
-    const { room, kept, tokens, pages } = olderIOS(1);
+    const { room, kept, tokens, pages, wrapper } = olderIOS(1);
     pages([kept]);
-    const client = room.client;
     const gate = deferred<void>();
     const read = vi.fn(() => gate.promise);
     const { result } = renderHook(
@@ -5442,7 +5423,7 @@ it.each([7, 14, null, undefined])(
           days,
           read
         ),
-      { wrapper: controllerWrapper({ mx: client, store: createStore() }) }
+      { wrapper }
     );
     await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
     expect(read).toHaveBeenCalledWith(
@@ -5476,6 +5457,25 @@ it.each(['all', 'space'] as const)(
     expect(roomThreadListIsListed(room)).toBe(false);
   }
 );
+
+it('restores beyond the default catalogue limit on cold iOS', async () => {
+  const { kept, room, pages, saveRows, open } = olderIOS();
+  await saveRows(kept);
+  await seedFacts(
+    captureAllThreadsWriteLease(SESSION, ORCHARD),
+    Array.from({ length: THREAD_CATALOGUE_LIMIT }, (_, i) => ({
+      ...fact(`$newer-${i}`, 'Newer saved card'),
+      activity: Date.now() - DAY_MS,
+    }))
+  );
+  pages([kept]);
+  const view = open('all');
+  await waitFor(() => expect(view.result.current.isSettled).toBe(true), { timeout: 5000 });
+  expect(room.getThread(kept.event_id)).toBeNull();
+  expect(view.result.current.displayKeys).toContain(
+    getCrossRoomThreadIndexKey(ORCHARD, kept.event_id)
+  );
+}, 15000);
 
 it('loads unknown threads with a disabled cache', async () => {
   const { room, kept, pages, open } = olderIOS();

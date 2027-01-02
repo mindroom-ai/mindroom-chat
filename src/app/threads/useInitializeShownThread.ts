@@ -331,13 +331,12 @@ export const useInitializeShownThread = (
   const engine = useOptionalSyncEngine();
   const room = mx.getRoom(roomId);
   const thread = threadRootId ? room?.getThread(threadRootId) : undefined;
-  const nativeIOS = isNativeIOS();
   const load = useMemo(
     () =>
-      nativeIOS && room && threadRootId
+      isNativeIOS() && room && threadRootId
         ? () => loadSkippedThread(room, threadRootId, true)
         : undefined,
-    [nativeIOS, room, threadRootId]
+    [room, threadRootId]
   );
   const controller = useRef<ShownCard>({ mounted: false, syncCount: 0 });
 

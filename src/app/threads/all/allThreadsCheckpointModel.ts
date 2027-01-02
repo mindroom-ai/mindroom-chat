@@ -1,12 +1,4 @@
-import {
-  Direction,
-  RelationType,
-  type IThreadBundledRelationship,
-  type MatrixEvent,
-  THREAD_RELATION_TYPE,
-  type Room,
-  type Thread,
-} from 'matrix-js-sdk';
+import { Direction, RelationType, type MatrixEvent, type Room, type Thread } from 'matrix-js-sdk';
 import { compareReplacementRevision, isKnownRedactedEventId } from '../../matrix/eventRevision';
 import { isUnreadableYet } from '../../matrix/decryptionWaits';
 import { getSummaryLatestEvent } from '../../event-store/cache/cachedThreadSummary';
@@ -271,14 +263,11 @@ export const createThreadDiscoveryReader = (room: Room) => {
   return (
     event: MatrixEvent | undefined,
     thread: Thread | null,
-    fromListing = false
+    summary = thread?.serverThreadSummary
   ): AllThreadsFact | undefined => {
     if (!event) return undefined;
     const id = event.getId();
     // Opening a standalone can create an empty SDK thread without discovering any replies.
-    const summary = fromListing
-      ? event.getServerAggregatedRelation<IThreadBundledRelationship>(THREAD_RELATION_TYPE.name)
-      : thread?.serverThreadSummary;
     const wire = summary?.count === 0 ? undefined : summary;
     if (
       !id?.startsWith('$') ||
@@ -303,7 +292,7 @@ export const createThreadDiscoveryReader = (room: Room) => {
       rootEvent: event,
       bundledPreviews,
     });
-    const latest = wire && listedThreadReplyBoundary(room, wire);
+    const latest = listedThreadReplyBoundary(room, wire);
     const senderId = event.getSender();
     const participated = !!latest?.eventId && wire?.current_user_participated === true;
     const fact: AllThreadsFact = {

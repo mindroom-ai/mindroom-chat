@@ -44,10 +44,11 @@ import { pendingThreadReplyCount } from './threadReplyCounts';
 // refresh known threads' summaries and recent history.
 
 /** Roots per thread list page. */
-const PAGE_SIZE = 30;
+export const THREAD_LIST_PAGE_SIZE = 30;
 
-// The gap reader shares the saved roots and no-reply results without depending on the event store.
-export const skippedThreadRoots = new WeakMap<Room, Map<string, 'saved' | 'no replies'>>();
+export type SkippedThreads = Map<string, 'saved' | 'no replies'>;
+// The event store writes this map; the gap reader looks for 'saved' roots.
+export const skippedThreadRoots = new WeakMap<Room, SkippedThreads>();
 const MAX_TIMER_DELAY_MS = 2 ** 31 - 1; // Browsers store timeout delays as signed 32-bit integers.
 
 const isRateLimited = (error: unknown): boolean =>
@@ -106,7 +107,7 @@ const isUsableWireEvent = (
   !event.unsigned?.redacted_because &&
   !isKnownRedactedEventId(room, event.event_id);
 
-const getWireBundle = (raw: Partial<IEvent>) =>
+export const getWireBundle = (raw: Partial<IEvent>) =>
   raw.unsigned?.['m.relations']?.[THREAD_RELATION_TYPE.name] as ThreadBundle | undefined;
 
 /** Whether a listed root still shows one of these redaction targets. */
@@ -300,7 +301,7 @@ const relistSince = async (
       page = await mx.createThreadListMessagesRequest(
         room.roomId,
         from,
-        PAGE_SIZE,
+        THREAD_LIST_PAGE_SIZE,
         Direction.Backward,
         ThreadFilterType.All
       );
