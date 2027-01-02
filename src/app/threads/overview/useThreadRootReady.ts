@@ -7,6 +7,9 @@ import { getResolvableThreadRootEvent } from '../../event-store/threads/threadRe
 // mounted cards in this room and notify only subscribers of the affected root.
 const observers = new WeakMap<Room, ReturnType<typeof observeRoots>>();
 
+export const hasWaitingThreadCard = (room: Room, id: string): boolean =>
+  !!observers.get(room)?.roots.has(id) && !getResolvableThreadRootEvent(room, id);
+
 function observeRoots(room: Room) {
   const roots = new Map<string, Set<() => void>>();
   const notify = (id?: string) => {

@@ -113,7 +113,6 @@ export const createAllThreadsRoomSnapshot = (
   const rows = new Map<string, SnapshotRow>(facts.map((fact) => [fact.id, { fact }]));
   let lastChild: { id: string; rootId?: string } | undefined;
   let version = lease.version;
-  let restored = facts.length > 0;
   let changed = new Map<string, ThreadFactChange>();
   let saving: ReturnType<typeof saveAllThreadsFacts> | undefined;
   const mark = (id: string, before?: AllThreadsFact) => {
@@ -135,6 +134,7 @@ export const createAllThreadsRoomSnapshot = (
       const encrypted = room.hasEncryptionStateEvent();
       rows.forEach(({ fact, local, replies }, id) => {
         const valid = scrubAllThreadsFact(fact, removed);
+        // The SDK cannot report deletions for this skipped thread, and its row just lost text.
         if (valid && valid !== fact && onSkippedRefresh)
           void loadSkippedThread(room, id)?.then(onSkippedRefresh, () => undefined);
         if (!valid) rows.delete(id);
@@ -229,7 +229,6 @@ export const createAllThreadsRoomSnapshot = (
   return {
     room,
     fence,
-    hasRestoredRows: () => restored && current(),
     current,
     removed,
     removalVersion: () => fence.version,
@@ -259,10 +258,7 @@ export const createAllThreadsRoomSnapshot = (
         rows.set(id, { fact });
         lastChild = undefined;
       }
-      if (page.length) {
-        restored = true;
-        retainEdits();
-      }
+      if (page.length) retainEdits();
     },
     editTargetRoot(id: string) {
       return editTargetRow(id)?.fact.id;

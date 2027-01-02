@@ -19,9 +19,6 @@ import { isNavigationMotionActive, waitForInteractionIdle } from '../../navigati
 /** Rooms whose lists load at the same time; the rest wait their turn. */
 const PARALLEL_ROOMS = 3;
 const BACKGROUND_ROOM_GAP_MS = 500;
-export const IOS_DEFAULT_THREAD_DAYS = 14;
-export const IOS_SDK_THREAD_DAYS = 14;
-
 type ReadOlder = (room: Room, signal: AbortSignal, cutoff?: number) => Promise<void>;
 
 const NO_PRIORITY_ROOMS: readonly string[] = [];
@@ -60,10 +57,7 @@ export const useJoinedRoomThreadLists = (
   const joinedRoomIds = useAtomValue(allRoomsAtom);
   const roomIdsKey = (roomIds ?? joinedRoomIds).join('\0');
   const targetRoomIds = useMemo(() => (roomIdsKey ? roomIdsKey.split('\0') : []), [roomIdsKey]);
-  const older =
-    allPages && (withinDays === null || (withinDays ?? 0) > IOS_SDK_THREAD_DAYS)
-      ? readOlder
-      : undefined;
+  const older = allPages ? readOlder : undefined;
   const attemptsRef = useRef<{
     client: typeof mx;
     rooms: Set<string>;
@@ -102,10 +96,8 @@ export const useJoinedRoomThreadLists = (
     const { rooms: attempted, initialRevisions } = attemptsRef.current;
     const background = mode === 'background';
     const breadthFirst = allPages && mode === 'all-threads';
-    const resume = breadthFirst || withinDays !== undefined;
-    const now = Date.now();
-    const cutoff = typeof withinDays === 'number' ? now - withinDays * DAY_MS : undefined;
-    const sdkCutoff = older ? now - IOS_SDK_THREAD_DAYS * DAY_MS : cutoff;
+    const resume = breadthFirst || withinDays !== undefined || !!older;
+    const cutoff = typeof withinDays === 'number' ? Date.now() - withinDays * DAY_MS : undefined;
     const needsList = (room: Room) =>
       !attempted.has(room.roomId) && (!background || !roomThreadListHasFirstPage(room));
     const waiting = targetRooms.filter(needsList);
@@ -184,7 +176,9 @@ export const useJoinedRoomThreadLists = (
           room,
           allPages ? (resumeRoom ? onResumePage(room) : onPage) : leave,
           page.signal,
-          resumeRoom ? { resume: true, cutoff: sdkCutoff } : undefined
+          resumeRoom
+            ? { resume: true, cutoff: older || withinDays === 0 ? Infinity : cutoff }
+            : undefined
         );
         if (
           !visit.signal.aborted &&
@@ -195,7 +189,8 @@ export const useJoinedRoomThreadLists = (
           initialRevisions.set(room, roomThreadListRevision(room));
           onListed(room);
         }
-        if (older && !page.signal.aborted) await older(room, page.signal, cutoff);
+        if (older && withinDays !== 0 && !page.signal.aborted)
+          await older(room, page.signal, cutoff);
         if ((allPages || page.signal.aborted) && !visit.signal.aborted) attempted.add(room.roomId);
       } catch {
         // A room whose list fails keeps the threads it knows; the others go on.

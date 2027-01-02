@@ -33,6 +33,8 @@ import { useOptionalSyncEngine } from '../../event-store/engine/engineContext';
 import { useLatestRef } from '../../lib/hooks/useLatestRef';
 import { onSyncedEdit } from '../../matrix/client/syncedEdits';
 import { isReplayingActiveRuns, onActiveRunsLive } from '../../matrix/protocol/activeRunsContract';
+import { DAY_MS } from '../../event-store/threads/threadTimeFilter';
+import { hasWaitingThreadCard } from '../overview/useThreadRootReady';
 import { parseThreadSnooze } from '../../event-store/threads/threadSnooze';
 import { SNOOZED_TAG } from '../../event-store/threads/threadTags';
 import { QUIET_AFTER_MS } from '../../event-store/threads/threadWorkflow';
@@ -84,6 +86,8 @@ import {
   roomThreadListHasFirstPage,
 } from '../../event-store/threads/roomThreadList';
 import { THREAD_OVERVIEW_PAGE_SIZE } from '../../event-store/timeline/roomTimelineViewState';
+// The sidebar, Activity and the command palette only know loaded threads.
+const IOS_LOADED_THREAD_DAYS = 7;
 const CHECKPOINT_INTERVAL_MS = 250;
 const NO_PRIORITY: readonly string[] = [];
 
@@ -162,16 +166,12 @@ export function useAllThreadsCheckpoint({
     (room: Room, signal: AbortSignal, cutoff?: number) => {
       void olderVersion;
       const held = visit.rooms.get(room.roomId);
-      if (
-        !visit.placement ||
-        held?.room !== room ||
-        room.hasEncryptionStateEvent() ||
-        !held.hasRestoredRows()
-      )
+      if (room.hasEncryptionStateEvent())
         return loadRoomThreads(room, refreshWindow, signal, { resume: true, cutoff });
+      const rows = held?.room === room ? held : undefined;
+      const recent = Date.now() - IOS_LOADED_THREAD_DAYS * DAY_MS;
       const discover = createThreadDiscoveryReader(room);
       const sidebar = makeThreadSidebarPreferencesAtom(room.myUserId);
-      // The sidebar reads the SDK index, not the saved rows.
       const needsLiveIndex = (id: string) => {
         const tag = getRoomThreadTagSnapshotMap(room).get(id)?.content.tags?.[SNOOZED_TAG];
         const { pinnedThreadKeys } = store.get(sidebar);
@@ -181,19 +181,23 @@ export function useAllThreadsCheckpoint({
         );
       };
       return readOlderThreads(room, {
-        scope: held.fence,
+        scope: rows?.fence ?? room,
         signal,
         cutoff,
         onLoaded: refreshWindow,
         isSaved: (raw) => {
           const id = raw.event_id;
-          const saved = id ? held.read().get(id)?.fact : undefined;
-          if (!saved || needsLiveIndex(saved.id)) return false;
+          const saved = id ? rows?.read().get(id)?.fact : undefined;
+          if (
+            !saved ||
+            saved.activity >= recent ||
+            hasWaitingThreadCard(room, saved.id) ||
+            needsLiveIndex(saved.id)
+          )
+            return false;
           const event = new MatrixEvent({ ...raw, room_id: room.roomId });
           return savedThreadMatchesListing(saved, discover(event, null, true));
         },
-      }).finally(() => {
-        if (!signal.aborted) refreshWindow();
       });
     },
     [olderVersion, store, visit]

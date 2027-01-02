@@ -329,7 +329,7 @@ const reportToConsumers = (room: Room, load: RoomThreadListLoad) => {
   });
   const activity = committedPageActivity(room);
   load.consumers.forEach(({ cutoff, covered }) => {
-    if (cutoff !== undefined && activity < cutoff) covered?.();
+    if (cutoff === Infinity || (cutoff !== undefined && activity < cutoff)) covered?.();
   });
 };
 
@@ -476,7 +476,7 @@ export const loadRoomThreads = (
     resume &&
     cutoff !== undefined &&
     !load?.firstPagePending &&
-    committedPageActivity(room) < cutoff
+    (cutoff === Infinity ? roomThreadListHasFirstPage(room) : committedPageActivity(room) < cutoff)
   )
     return Promise.resolve();
   if (!load) {
@@ -605,10 +605,8 @@ export const readOlderThreads = async (
       });
       state.next = page.end ?? null;
       state.activity = fullPageActivity(page.chunk, 30) ?? Infinity;
-      if (roots.length) {
-        processListedRoots(room, roots);
-        onLoaded?.();
-      }
+      if (roots.length) processListedRoots(room, roots);
+      if (roots.length || state.next === null) onLoaded?.();
       if (state.next === from) return;
     }
   } finally {

@@ -4968,7 +4968,7 @@ const coldVisit = (children = [ORCHARD], roomIds?: string[], serveLists = false)
   return { room, space, multi, compact, store, wrapper };
 };
 
-const olderIOS = () => {
+const olderIOS = (firstSize = 30) => {
   vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('ios');
   vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
   const { hasServerSideSupport, hasServerSideListSupport } = Thread;
@@ -5001,7 +5001,7 @@ const olderIOS = () => {
       },
     },
   });
-  const first = Array.from({ length: 30 }, (_, i) => raw(`$sample-${i}`, recent - i));
+  const first = Array.from({ length: firstSize }, (_, i) => raw(`$sample-${i}`, recent - i));
   const kept = raw('$kept', recent - 100);
   const omitted = raw('$omitted', recent - 200);
   const tokens: (string | null | undefined)[] = [];
@@ -5033,6 +5033,32 @@ const olderIOS = () => {
   };
   return { ...visit, raw, recent, kept, omitted, tokens, pages, saveRows, open };
 };
+
+it('loads an already mounted card and matching rows from the last seven days', async () => {
+  const { room, raw, recent, kept, pages, saveRows, wrapper } = olderIOS();
+  stubResizeObserver();
+  stubCompactLayout({ viewAttr: 'data-space-threads-list' });
+  const mounted = raw('$mounted', recent - 20);
+  const newRow = raw('$new-row', Date.now() - 6 * DAY_MS);
+  await saveRows(kept, mounted, newRow);
+  const http = pages([kept, mounted, newRow]);
+  const list = http.getMockImplementation()!;
+  const older = deferred<void>();
+  http.mockImplementation(async (...args) => {
+    if (args[2]?.from === 'older') await older.promise;
+    return list(...args);
+  });
+  const view = render(<AllThreadsView scope={ALL_THREADS_SCOPE} />, { wrapper });
+  fireEvent.click(screen.getByRole('button', { name: 'Time: Last 14 days' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Any time' }));
+  await waitFor(() =>
+    expect(view.container.querySelector('[data-thread-root-id="$mounted"]')).not.toBeNull()
+  );
+  expect(room.getThread(mounted.event_id)).toBeNull();
+  await act(async () => older.resolve());
+  await waitFor(() => expect(room.getThread(mounted.event_id)?.id).toBe(mounted.event_id));
+  expect(room.getThread(newRow.event_id)?.id).toBe(newRow.event_id);
+});
 
 it('skips a saved thread after its complete SDK history was projected', async () => {
   const { room, raw, recent, pages, open } = olderIOS();
@@ -5278,10 +5304,10 @@ it('loads old sidebar pins and snoozes, but not quiet rows', async () => {
   ]);
 });
 
-it.each([14, 30, null, undefined])(
-  'uses the older reader only for an extended range (%s)',
+it.each([7, 14, null, undefined])(
+  'uses the older reader after only the first SDK page (%s)',
   async (days) => {
-    const { room, kept, tokens, pages } = olderIOS();
+    const { room, kept, tokens, pages } = olderIOS(1);
     pages([kept]);
     const client = room.client;
     const gate = deferred<void>();
@@ -5301,30 +5327,28 @@ it.each([14, 30, null, undefined])(
         ),
       { wrapper: controllerWrapper({ mx: client, store: createStore() }) }
     );
-    if (days === 30 || days === null) {
-      await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
-      expect(read).toHaveBeenCalledWith(
-        room,
-        expect.any(AbortSignal),
-        days === null ? undefined : expect.any(Number)
-      );
-      expect(result.current).toBe(false);
-      expect(tokens).toEqual([null]);
-      await act(async () => gate.resolve());
-    }
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+    expect(read).toHaveBeenCalledWith(
+      room,
+      expect.any(AbortSignal),
+      typeof days === 'number' ? expect.any(Number) : undefined
+    );
+    expect(result.current).toBe(false);
+    expect(tokens).toEqual([null]);
+    expect(room.getThread(kept.event_id)).toBeNull();
+    await act(async () => gate.resolve());
     await waitFor(() => expect(result.current).toBe(true));
-    if (days === 14 || days === undefined) expect(read).not.toHaveBeenCalled();
-    expect(tokens).toEqual(days === undefined ? [null, 'older'] : [null]);
   }
 );
 
-it.each(['empty cache', 'disabled cache'])('loads the SDK list with %s', async (cache) => {
+it.each(['empty cache', 'disabled cache'])('loads unknown threads with %s', async (cache) => {
   const { room, kept, pages, open } = olderIOS();
   if (cache === 'disabled cache') vi.stubGlobal('indexedDB', undefined);
   pages([kept]);
   const view = open('all');
   await waitFor(() => expect(view.result.current.isSettled).toBe(true));
-  expect(roomThreadListIsListed(room)).toBe(true);
+  expect(hasReadWholeThreadList(room)).toBe(true);
+  expect(roomThreadListIsListed(room)).toBe(false);
   expect(room.getThread(kept.event_id)?.serverThreadSummary?.count).toBe(2);
 });
 
