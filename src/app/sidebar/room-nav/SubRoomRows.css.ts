@@ -4,6 +4,7 @@ import { navItemMinBlockSize } from '../../ui/nav/NavItem.css';
 import {
   RoomGlyph,
   RoomRow,
+  roomContentGapVar,
   roomGlyphSize,
   roomNotchInset,
   roomRowSpacing,
@@ -45,7 +46,7 @@ export const SubRoomBranch = style({
 export const SubRoomItem = style({
   position: 'relative',
   paddingInlineStart: bend,
-  vars: { [roomNotchInset]: '0px' },
+  vars: { [roomNotchInset]: '0px', [roomContentGapVar]: roomRowSpacing },
   selectors: {
     [`&:not(:has(> ${RoomRow} ${RoomGlyph}))`]: { vars: { [bend]: iconlessBend } },
     '&::after, &:not(:last-child)::before': {

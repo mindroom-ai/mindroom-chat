@@ -27,7 +27,7 @@ export const SpaceSectionStack = style({
 
 /** Top-level expanded spaces breathe below while collapsed spaces stay compact. */
 export const SpaceSectionNode = style({
-  vars: { [spaceJoint]: toRem(13) },
+  vars: { [spaceJoint]: toRem(12) },
   selectors: {
     '&[data-depth="0"][data-expanded="true"]': {
       marginBlockEnd: config.space.S200,
