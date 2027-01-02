@@ -426,6 +426,36 @@ describe('buildCommandPaletteThreadItems', () => {
     expect(onOpenRecentThread).toHaveBeenCalledWith(encrypted.roomId, '$encrypted');
   });
 
+  it('does not show a saved visit title for a root known to be deleted', () => {
+    const userId = '@me:example.org';
+    const roomId = '!garden:example.org';
+    const room = new Room(roomId, createClient({ baseUrl: 'https://example.org', userId }), userId);
+    room.name = 'Garden';
+    room.updateMyMembership('join');
+    const root = room.addKnownEvent(
+      new MatrixEvent({
+        event_id: '$root',
+        room_id: roomId,
+        type: EventType.RoomMessage,
+        content: {},
+        sender: userId,
+      })
+    );
+    room.tryApplyRedaction(
+      new MatrixEvent({ type: EventType.RoomRedaction, sender: userId, redacts: root.getId()! })
+    );
+    const items = buildCommandPaletteThreadItems({
+      index: new Map(),
+      t: translateFromEn as unknown as TFunction,
+      visits: [{ roomId, threadId: root.getId()!, openedAt: 1, summaryText: 'Sow the poppies' }],
+      getRoom: () => room,
+      isVisible: () => true,
+      onOpenThread: vi.fn(),
+      onOpenRecentThread: vi.fn(),
+    });
+    expect(items[0]).toMatchObject({ summaryText: 'Thread in Garden', isFallbackSummary: true });
+  });
+
   it('uses an in-memory encrypted root title and canonical thread ID when available', () => {
     const roomId = '!encrypted:example.org';
     const root = new MatrixEvent({

@@ -17,6 +17,8 @@ import { RelationType } from 'matrix-js-sdk/lib/@types/event';
 import { MatrixEventEvent, type MatrixEvent } from 'matrix-js-sdk/lib/models/event';
 import {
   createClient,
+  EventStatus,
+  PendingEventOrdering,
   ReceiptType,
   RoomEvent,
   Room as SdkRoom,
@@ -427,6 +429,73 @@ const makeSdkReceiptRoom = () => {
       { thread_id: threadId }
     );
   return { mx, room, userId, roomId, requests, expectReceiptPost };
+};
+
+const startRedactionIndex = async () => {
+  const userId = '@bob:example.org';
+  const roomId = '!deletions:example.org';
+  const mx = createClient({ baseUrl: 'https://example.org', userId });
+  vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+  const room = new SdkRoom(roomId, mx, userId, {
+    timelineSupport: true,
+    pendingEventOrdering: PendingEventOrdering.Detached,
+  });
+  room.updateMyMembership('join');
+  mx.store.storeRoom(room);
+  mx.reEmitter.reEmit(room.currentState, [RoomStateEvent.Events]);
+  const entry = await mountIndex(mx, roomId);
+  const mapEvent = mx.getEventMapper();
+  const add = async (...events: MatrixEvent[]) => {
+    await act(async () =>
+      room.addLiveEvents(
+        events.map((event) => mapEvent(event.event)),
+        { addToState: false }
+      )
+    );
+    await flushScheduledWork();
+  };
+  const redaction = (target: string, id = `$delete-${target}`) =>
+    new StateMatrixEvent({
+      event_id: id,
+      room_id: roomId,
+      sender: userId,
+      type: 'm.room.redaction',
+      redacts: target,
+      content: { redacts: target },
+    });
+  const tag = async () => {
+    const event = new StateMatrixEvent({
+      event_id: '$planning-tag',
+      room_id: roomId,
+      sender: userId,
+      type: MINDROOM_THREAD_TAGS_EVENT,
+      state_key: buildPerTagStateKey('$root', 'planning'),
+      content: { set_by: userId, set_at: '2026-11-20T00:00:00Z' },
+    });
+    act(() => room.currentState.setStateEvents([event]));
+    await flushScheduledWork();
+  };
+  const pendingDelete = async (target: string) => {
+    const pending = redaction(target, `~delete-${target}`);
+    pending.setStatus(EventStatus.SENDING);
+    act(() => room.addPendingEvent(pending, target));
+    await flushScheduledWork();
+    return async () => {
+      act(() => {
+        room.updatePendingEvent(pending, EventStatus.NOT_SENT);
+        room.updatePendingEvent(pending, EventStatus.CANCELLED);
+      });
+      await flushScheduledWork();
+    };
+  };
+  const edit = (id: string, target: string, body: string, ts = 300) =>
+    sdkMessage(roomId, id, ts, {
+      body: `* ${body}`,
+      'm.new_content': { msgtype: 'm.text', body },
+      'm.relates_to': { rel_type: RelationType.Replace, event_id: target },
+    });
+  const root = sdkMessage(roomId, '$root', 100, { body: 'Check the seed tray' });
+  return { add, edit, entry, pendingDelete, redaction, room, roomId, root, tag };
 };
 
 describe('useCrossRoomThreadIndex', () => {
@@ -1670,6 +1739,96 @@ describe('useCrossRoomThreadIndex', () => {
     await flushScheduledWork();
 
     expect(room.getThread.mock.calls.length).toBeLessThanOrEqual(20);
+  });
+
+  it('drops a deleted tagged root without an SDK thread', async () => {
+    const { add, entry, redaction, room, root, tag } = await startRedactionIndex();
+    await add(root);
+    await tag();
+    expect(room.getThread('$root')).toBeNull();
+    expect(entry('$root')?.rootPreviewText).toBe('Check the seed tray');
+
+    await add(redaction('$root'));
+    expect(entry('$root')).toBeUndefined();
+  });
+
+  it('restores the original text when only the edit of a tagged root is deleted', async () => {
+    const { add, edit, entry, redaction, room, root, tag } = await startRedactionIndex();
+    await add(root);
+    await tag();
+    await add(edit('$first-edit', '$root', 'Check the seedlings'));
+    await add(edit('$edit', '$root', 'Check the greenhouse', 400));
+    expect(entry('$root')?.rootPreviewText).toBe('Check the greenhouse');
+
+    await add(redaction('$edit'));
+    expect(entry('$root')?.rootPreviewText).toBe('Check the seedlings');
+    await add(redaction('$first-edit'));
+    expect(room.findEventById('$root')?.getContent().body).toBe('Check the seed tray');
+    expect(entry('$root')?.rootPreviewText).toBe('Check the seed tray');
+  });
+
+  it('restores a tagged root after a failed local delete, but does not index an untagged message', async () => {
+    const { add, entry, pendingDelete, roomId, root, tag } = await startRedactionIndex();
+    await add(root, sdkMessage(roomId, '$ordinary', 200));
+    await tag();
+    expect(entry('$root')?.rootPreviewText).toBe('Check the seed tray');
+
+    const cancelRootDelete = await pendingDelete('$root');
+    expect(entry('$root')).toBeUndefined();
+    await cancelRootDelete();
+    expect(entry('$root')?.rootPreviewText).toBe('Check the seed tray');
+
+    const cancelOrdinaryDelete = await pendingDelete('$ordinary');
+    await cancelOrdinaryDelete();
+    expect(entry('$ordinary')).toBeUndefined();
+  });
+
+  it('keeps the replies when their root is deleted and drops text when a reply edit is deleted', async () => {
+    const { add, edit, entry, redaction, roomId, root } = await startRedactionIndex();
+    await add(
+      root,
+      sdkMessage(roomId, '$reply', 200, {
+        body: 'The seeds have sprouted',
+        'm.relates_to': { rel_type: RelationType.Thread, event_id: '$root' },
+      })
+    );
+    await add(edit('$edit', '$reply', 'The sprouts need water'));
+    expect(entrySearchText(entry('$root')!)).toContain('the sprouts need water');
+
+    await add(redaction('$root'));
+    expect(entry('$root')?.rootPreviewText).toBe('');
+    expect(entrySearchText(entry('$root')!)).toContain('the sprouts need water');
+    await add(redaction('$edit'));
+    expect(entrySearchText(entry('$root')!)).not.toContain('the sprouts need water');
+    expect(entrySearchText(entry('$root')!)).toContain('the seeds have sprouted');
+
+    await add(redaction('$reply'));
+    expect(entry('$root')).toBeUndefined();
+  });
+
+  it('keeps a deleted root in an unopened thread with an unloaded reply', async () => {
+    const previousSupport = Thread.hasServerSideSupport;
+    Thread.hasServerSideSupport = FeatureSupport.Stable;
+    onTestFinished(() => {
+      Thread.hasServerSideSupport = previousSupport;
+    });
+    const { add, entry, redaction, room, roomId, root } = await startRedactionIndex();
+    const reply = sdkMessage(roomId, '$reply', 200, {
+      'm.relates_to': { rel_type: RelationType.Thread, event_id: '$root' },
+    });
+    root.setUnsigned({
+      'm.relations': { [RelationType.Thread]: { count: 1, latest_event: reply.event } },
+    });
+    await add(root);
+    const thread = room.getThread('$root');
+    expect(thread?.length).toBe(1);
+    expect(thread?.initialEventsFetched).toBe(false);
+    expect(thread?.events.map((event) => event.getId())).toEqual(['$root']);
+    expect(entry('$root')?.rootPreviewText).toBe('Check the seed tray');
+
+    await add(redaction('$root'));
+    expect(entry('$root')?.rootPreviewText).toBe('');
+    expect(entry('$root')?.threadRecord.status.replyCount).toBe(1);
   });
 
   it('refreshes an edited thread root from a filtered timeline replace event', async () => {

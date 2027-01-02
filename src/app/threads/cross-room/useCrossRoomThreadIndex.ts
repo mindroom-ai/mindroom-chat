@@ -36,7 +36,10 @@ import { allRoomsAtom } from '../../matrix/state/roomList';
 import { makeRecentThreadsAtom } from '../../event-store/threads/recentThreads';
 import { loadCachedThreadRootsByIds } from '../../event-store/cache/eventRepository';
 import { isConfirmedMatrixEventId } from '../../event-store/threads/threadRouteUtils';
-import { isNestedThreadReplyEvent } from '../../event-store/threads/compactThreadRootData';
+import {
+  hasCompactThreadActivity,
+  isNestedThreadReplyEvent,
+} from '../../event-store/threads/compactThreadRootData';
 import {
   ensureThreadSummaryStateLoaded,
   getThreadSummaryStateSnapshot,
@@ -56,6 +59,7 @@ import {
   subscribePendingThreadTags,
 } from '../tags/threadTagPending';
 import { getRoomThreadTagSnapshotMap } from '../tags/threadTagSnapshots';
+import { changedThreadIds } from '../overview/threadOverviewRefreshCounter';
 import {
   applyCrossRoomThreadIndexBatch,
   buildCrossRoomThreadIndexEntry,
@@ -226,6 +230,8 @@ export const useCrossRoomThreadIndex = () => {
       (mx.getUserId() ?? effectUserId) === effectUserId;
     const roomDisposers = new Map<string, { room: Room; dispose: () => void }>();
     const cachedOwnRoots = new WeakSet<Thread>();
+    const localRedactionRoots = new WeakMap<MatrixEvent, string[]>();
+    const revertingEdits = new WeakSet<MatrixEvent>();
 
     const buildEntry = (
       roomId: string,
@@ -245,6 +251,12 @@ export const useCrossRoomThreadIndex = () => {
       // skip them here too so they don't linger in the sidebar. Nothing creates
       // new ones (backend #1340 removed that notice).
       if (isNestedThreadReplyEvent(rootEvent)) return undefined;
+      if (rootEvent?.isRedacted() && (!thread || !hasCompactThreadActivity(thread, rootEvent))) {
+        const local = rootEvent.localRedactionEvent();
+        if (local && !localRedactionRoots.has(local))
+          localRedactionRoots.set(local, [threadRootId]);
+        return undefined;
+      }
 
       const sessionId = sessionIdRef.current;
       const summaryMap = getThreadSummaryStateSnapshot(sessionId, roomId);
@@ -347,6 +359,12 @@ export const useCrossRoomThreadIndex = () => {
 
     const enqueueTrackedEntriesContainingEvent = (room: Room, event: MatrixEvent) => {
       enqueueTrackedEntriesContainingEventId(room, event.getId?.());
+    };
+
+    const trackedThreadChanges = (room: Room, event: MatrixEvent, threadRootId?: string) => {
+      const snapshot = store.get(crossRoomThreadIndexAtom);
+      const ids = threadRootId ? [threadRootId] : changedThreadIds(room, event);
+      return ids.flatMap((id) => getCrossRoomThreadRootsForEvent(snapshot, room.roomId, id));
     };
 
     const sortRoomsByActivity = (rooms: Room[]) => {
@@ -623,9 +641,39 @@ export const useCrossRoomThreadIndex = () => {
         },
       });
       const handleActiveRunsRoomChange = () => syncActiveRuns();
+      const trackRedactionTarget = (event: MatrixEvent | undefined, redaction?: MatrixEvent) => {
+        const targetId = getReplaceRelationTargetId(event);
+        const target = targetId ? room.findEventById(targetId) : undefined;
+        if (target) revertingEdits.add(target);
+        // Remember the roots before a Thread.Delete or rebuild drops them from the index.
+        if (event && redaction?.status) {
+          const roots = trackedThreadChanges(room, target ?? event);
+          if (roots.length) localRedactionRoots.set(redaction, roots);
+        }
+        return target;
+      };
+      const handleRedaction: RoomEventHandlerMap[RoomEvent.Redaction] = (
+        event,
+        _,
+        threadRootId
+      ) => {
+        syncActiveRuns();
+        trackedThreadChanges(room, event, threadRootId).forEach((id) =>
+          enqueueThread(room.roomId, id)
+        );
+      };
+      const handleRedactionCancelled = (event: MatrixEvent) => {
+        const targetId = event.getAssociatedId();
+        const edited = targetId ? trackRedactionTarget(room.findEventById(targetId)) : undefined;
+        const roots = localRedactionRoots.get(event) ?? trackedThreadChanges(room, edited ?? event);
+        localRedactionRoots.delete(event);
+        roots.forEach((id) => enqueueThread(room.roomId, id));
+      };
       activeRunsRefreshers.set(room.roomId, syncActiveRuns);
       room.on(RoomEvent.CurrentStateUpdated, handleActiveRunsRoomChange);
-      room.on(RoomEvent.Redaction, handleActiveRunsRoomChange);
+      room.on(MatrixEventEvent.BeforeRedaction, trackRedactionTarget);
+      room.on(RoomEvent.Redaction, handleRedaction);
+      room.on(RoomEvent.RedactionCancelled, handleRedactionCancelled);
       room.on(RoomEvent.Receipt, handleReceipt);
       room.on(RoomEvent.Timeline, handleTimelineEvent);
       room.on(RoomEvent.LocalEchoUpdated, handleTimeline);
@@ -671,7 +719,9 @@ export const useCrossRoomThreadIndex = () => {
           scheduleWatchers.delete(room.roomId);
           activeRunsRefreshers.delete(room.roomId);
           room.removeListener(RoomEvent.CurrentStateUpdated, handleActiveRunsRoomChange);
-          room.removeListener(RoomEvent.Redaction, handleActiveRunsRoomChange);
+          room.removeListener(MatrixEventEvent.BeforeRedaction, trackRedactionTarget);
+          room.removeListener(RoomEvent.Redaction, handleRedaction);
+          room.removeListener(RoomEvent.RedactionCancelled, handleRedactionCancelled);
           room.removeListener(RoomEvent.Receipt, handleReceipt);
           room.removeListener(RoomEvent.Timeline, handleTimelineEvent);
           room.removeListener(RoomEvent.LocalEchoUpdated, handleTimeline);
@@ -880,6 +930,14 @@ export const useCrossRoomThreadIndex = () => {
       enqueueTrackedEntriesContainingEvent(room, event);
     };
 
+    const handleReplaced = (event: MatrixEvent) => {
+      // An edit's relation is pruned on redaction, and the SDK may choose its fallback later.
+      // Keep the marker through a clear followed by a fallback, but leave new edits to Timeline.
+      if (event.replacingEvent() && !revertingEdits.delete(event)) return;
+      const room = mx.getRoom(event.getRoomId());
+      if (room) trackedThreadChanges(room, event).forEach((id) => enqueueThread(room.roomId, id));
+    };
+
     const refreshTrustWatchers = (roomId: string) => {
       const room = mx.getRoom(roomId);
       if (!room || !roomDisposers.has(roomId)) return;
@@ -906,6 +964,7 @@ export const useCrossRoomThreadIndex = () => {
     // Members fires after the SDK updates getMember(); Events fires before it.
     mx.on(RoomStateEvent.Members, handleMembers);
     mx.on(MatrixEventEvent.Decrypted, handleDecrypted);
+    mx.on(MatrixEventEvent.Replaced, handleReplaced);
 
     return () => {
       disposed = true;
@@ -927,6 +986,7 @@ export const useCrossRoomThreadIndex = () => {
       mx.removeListener(RoomStateEvent.Events, handleStateEvent);
       mx.removeListener(RoomStateEvent.Members, handleMembers);
       mx.removeListener(MatrixEventEvent.Decrypted, handleDecrypted);
+      mx.removeListener(MatrixEventEvent.Replaced, handleReplaced);
     };
   }, [activeSession?.sessionId, mx, setSnapshot, store, userId]);
 
