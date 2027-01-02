@@ -8,25 +8,20 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
-import { Provider as JotaiProvider, useSetAtom } from 'jotai';
+import { Provider as JotaiProvider } from 'jotai';
 import { RouterProvider } from 'react-router-dom';
 import { ErrorBoundary } from 'react-error-boundary';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { SplashScreen } from '@capacitor/splash-screen';
 import { ClientConfigLoader } from '../config/ClientConfigLoader';
-import type { ClientConfig } from '../config/useClientConfig';
+import { useClientConfig } from '../config/useClientConfig';
 import { ScreenSizeProvider, useScreenSize } from '../lib/hooks/useScreenSize';
 import { getActiveSession } from '../matrix/session/sessions';
 import { getOriginBaseUrl } from '../routes/pathUtils';
 import { useActiveSession } from '../matrix/session/useSessionStore';
 import { watchComposerAccount } from '../composer/roomInputDrafts';
 import { parkLiveCapture } from '../composer/capture/liveCapture';
-import {
-  ThemeContextProvider,
-  deploymentThemesAtom,
-  resolveDeploymentThemes,
-  useAppTheme,
-} from '../theme/useTheme';
+import { ThemeContextProvider, useAppTheme } from '../theme/useTheme';
 import { usePageZoom } from '../theme/usePageZoom';
 import { useGlassBlur } from '../theme/useGlassBlur';
 import { useMobileKeyboardViewportFix } from '../native/useMobileKeyboardViewportFix';
@@ -54,7 +49,6 @@ import { isInitialBrandedRoute } from '../theme/themeBootstrap';
 import { usesDeploymentBranding } from '../routes/brandedRoutes';
 import { skipActiveLiveSlide } from '../navigation/phonePageSlide';
 import { PersistentParticleBackgroundProvider } from '../ui/particle-background/PersistentParticleBackground';
-import { deploymentBranding } from '../ui/branding/deploymentBranding';
 import '../ui/particle-background/particleCanvasReveal.css';
 
 const ProfilesHost = lazy(() => import('../desktop-profiles/ProfilesHost'));
@@ -136,22 +130,16 @@ export function AppTheme({ children, router }: { children: ReactNode; router?: R
   return <ThemeContextProvider value={theme}>{children}</ThemeContextProvider>;
 }
 
-function AppRouter({
-  clientConfig,
-  onRouter,
-}: {
-  clientConfig: ClientConfig;
-  onRouter: (router: RouterInstance) => void;
-}) {
+function AppRouter({ onRouter }: { onRouter: (router: RouterInstance) => void }) {
+  const clientConfig = useClientConfig();
   const screenSize = useScreenSize();
   // One router while the app is mounted: a refreshed configuration replaces this one only when it
   // routes the same (ClientConfigLoader), so pages keep their state. Screen size reaches pages by context.
   const [router] = useState(() => {
     const previous = takePreviousTabSession();
-    const active = getActiveSession();
-    if (previous && active && previous !== active.sessionId) {
+    const active = getActiveSession()?.sessionId;
+    if (previous && active && previous !== active)
       window.history.replaceState(null, '', `${getOriginBaseUrl(clientConfig.hashRouter)}/`);
-    }
     return createRouter(clientConfig);
   });
   useLayoutEffect(() => onRouter(router), [onRouter, router]);
@@ -172,27 +160,6 @@ function AppRouter({
           every router update a transition. */}
       <RouterProvider router={router} useTransitions={false} />
     </ScreenSizeProvider>
-  );
-}
-
-function ConfiguredApp(props: Parameters<typeof AppRouter>[0]) {
-  const { clientConfig } = props;
-  // A configured brand names the browser tab too. A layout effect, so the unread count's title
-  // (UnreadTitle, a passive effect) starts from it.
-  const { pageTitle } = deploymentBranding(clientConfig);
-  useLayoutEffect(() => {
-    if (pageTitle !== undefined) document.title = pageTitle;
-  }, [pageTitle]);
-  // Replace the last configuration's default and Custom choice together.
-  const setDeploymentThemes = useSetAtom(deploymentThemesAtom);
-  const deploymentThemes = resolveDeploymentThemes(clientConfig);
-  useLayoutEffect(() => {
-    setDeploymentThemes(deploymentThemes);
-  }, [setDeploymentThemes, deploymentThemes]);
-  return (
-    <LiveTabGate>
-      <AppRouter {...props} />
-    </LiveTabGate>
   );
 }
 
@@ -274,8 +241,10 @@ function App() {
                     />
                   )}
                 >
-                  {(clientConfig) => (
-                    <ConfiguredApp clientConfig={clientConfig} onRouter={setRouter} />
+                  {() => (
+                    <LiveTabGate>
+                      <AppRouter onRouter={setRouter} />
+                    </LiveTabGate>
                   )}
                 </ClientConfigLoader>
               </AppErrorBoundary>

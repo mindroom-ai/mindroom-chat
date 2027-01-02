@@ -164,19 +164,6 @@ describe('one live tab', () => {
     }
   );
 
-  it('keeps ownership and does not retry a throwing onLive callback', async () => {
-    vi.stubGlobal('reportError', vi.fn());
-    const tab = start(
-      vi.fn(() => {
-        throw new Error('Startup failed');
-      })
-    );
-    await settleLocks();
-    expect(tab.getSnapshot()).toBe('live');
-    expect(tab.onLive).toHaveBeenCalledOnce();
-    expect((await locks.query()).held).toEqual([{ name: LIVE_TAB_LOCK }]);
-  });
-
   it('honors later asks if the original reload did not happen', async () => {
     const tab = start();
     await settleLocks();

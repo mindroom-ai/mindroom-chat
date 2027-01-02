@@ -329,6 +329,14 @@ describe('application bootstrap', () => {
     }
   );
 
+  it('continues boot when IndexedDB loss recovery setup throws', async () => {
+    mocks.installIndexedDbLossRecovery.mockImplementationOnce(() => {
+      throw new Error('IndexedDB unavailable');
+    });
+    await import('./index');
+    expect(mocks.createRoot).toHaveBeenCalledOnce();
+  });
+
   it('records a recovery reload after the deep trace recorder starts', async () => {
     mocks.isNativeApp.mockReturnValue(true);
     mocks.readRecoveryReloadAge.mockReturnValueOnce(1_500);

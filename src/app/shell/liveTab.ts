@@ -6,8 +6,9 @@ export const LIVE_TAB_LOCK = 'mindroom-live-tab';
 export const PAUSED_TAB_KEY = 'mindroom.pausedTab';
 
 type Status = 'starting' | 'paused' | 'busy' | 'waiting' | 'live';
-type Message = { type: 'ask'; id: string; force: boolean } | { type: 'busy'; id: string };
-type Bid = { id: string; force: boolean; controller: AbortController; timer: number };
+type Ask = { type: 'ask'; id: string; force: boolean };
+type Message = Ask | { type: 'busy'; id: string };
+type Bid = { ask: Ask; controller: AbortController; timer: number };
 
 const withTabStorage = <T>(action: (storage: Storage) => T): T | undefined => {
   try {
@@ -32,12 +33,10 @@ export const createLiveTab = (
       : undefined;
   const marked = locks && withTabStorage((store) => store.getItem(PAUSED_TAB_KEY));
   let previousSessionId = locks ? (marked ?? activeSessionId()) : undefined;
-  const visible = () => document.visibilityState === 'visible';
 
   const mark = (sessionId: string | undefined) =>
     withTabStorage((store) => store.setItem(PAUSED_TAB_KEY, sessionId ?? ''));
   const update = (next: Status) => {
-    if (next === 'paused' || next === 'busy') mark(previousSessionId);
     status = next;
     listeners.forEach((listener) => listener());
   };
@@ -46,15 +45,13 @@ export const createLiveTab = (
     window.clearTimeout(pending?.timer);
     pending = undefined;
   };
-  const goLive = () => {
+  const settle = (next: 'paused' | 'busy' | 'live') => {
     cancelBid();
-    withTabStorage((store) => store.removeItem(PAUSED_TAB_KEY));
-    try {
+    if (next === 'live') {
+      withTabStorage((store) => store.removeItem(PAUSED_TAB_KEY));
       onLive();
-    } catch (error) {
-      globalThis.reportError?.(error);
-    }
-    update('live');
+    } else mark(previousSessionId);
+    update(next);
   };
   const yieldTab = (sessionId: string | undefined) => {
     mark(sessionId);
@@ -66,43 +63,39 @@ export const createLiveTab = (
     void locks
       ?.request(LIVE_TAB_LOCK, signal ? { signal } : { ifAvailable: true }, (lock) => {
         if (obsolete()) return;
-        if (!lock) return update('paused');
+        if (!lock) return settle('paused');
         if (superseded) {
           cancelBid();
           // This document never opened an account. Its address still belongs to the old one.
           yieldTab(previousSessionId);
-        } else goLive();
+        } else settle('live');
         return new Promise<never>(() => undefined);
       })
       .catch(() => {
-        if (!obsolete()) goLive();
+        if (!obsolete()) settle('live');
       });
   };
 
   const bid = (force = false) => {
     if (!locks || status === 'live') return;
-    const forced = force || pending?.force === true;
+    const ask: Ask = {
+      type: 'ask',
+      id: crypto.randomUUID(),
+      force: force || pending?.ask.force === true,
+    };
     cancelBid();
     superseded = false;
     const controller = new AbortController();
-    const id = crypto.randomUUID();
-    pending = {
-      id,
-      force: forced,
-      controller,
-      timer: window.setTimeout(() => update('waiting'), 5_000),
-    };
+    pending = { ask, controller, timer: window.setTimeout(() => update('waiting'), 5_000) };
     request(controller.signal);
     update('starting');
-    channel?.postMessage({ type: 'ask', id, force: forced });
+    channel?.postMessage(ask);
   };
 
   channel?.addEventListener('message', (event: MessageEvent<Message | null>) => {
     const message = event.data;
-    if (message?.type === 'busy' && pending?.id === message.id && !pending.force) {
-      cancelBid();
-      update('busy');
-    }
+    if (message?.type === 'busy' && pending?.ask.id === message.id && !pending.ask.force)
+      settle('busy');
     if (message?.type !== 'ask') return;
     if (status !== 'live') superseded = true;
     else if (!message.force && (accountOperationInFlight() || liveTabWouldLoseWork()))
@@ -112,18 +105,15 @@ export const createLiveTab = (
 
   if (locks) {
     document.addEventListener('visibilitychange', () => {
-      if (visible()) bid();
-      else if (pending) {
-        cancelBid();
-        update('paused');
-      }
+      if (document.visibilityState === 'visible') bid();
+      else if (pending) settle('paused');
     });
     window.addEventListener('pageshow', (event) => {
       if (event.persisted && status === 'live') leavePage(undefined, { tabHandoff: true });
     });
-    if (visible() && marked == null) bid();
+    if (document.visibilityState === 'visible' && marked == null) bid();
     else request();
-  } else goLive();
+  } else settle('live');
 
   return {
     getSnapshot: () => status,

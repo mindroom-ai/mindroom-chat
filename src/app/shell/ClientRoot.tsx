@@ -1,6 +1,6 @@
 import React, { ReactNode, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { Box, Icon, Icons, Spinner, Text, config, toRem, type RectCords } from 'folds';
-import { KitButton } from '../ui/kit/Button';
+import { KitButton, type KitButtonProps } from '../ui/kit/Button';
 import { PopOut } from '../ui/directional';
 import { Dialog, Menu, MenuItem, IconButton } from '../ui/glass/GlassPrimitives';
 import { FocusTrap } from 'focus-trap-react';
@@ -267,6 +267,55 @@ const startupFailureReason = (
   return { reason: describeKnownError(t, error) ?? '', showDetail: true };
 };
 
+function RecoveryButton({ children, ...props }: KitButtonProps) {
+  return (
+    <KitButton size="lg" fullWidth {...props}>
+      <Text as="span" size="B400">
+        {children}
+      </Text>
+    </KitButton>
+  );
+}
+
+function ClientRecoveryDialog({
+  recovery,
+  children,
+}: {
+  recovery: ReturnType<typeof useRecoveryActions>;
+  children: ReactNode;
+}) {
+  const { t } = useTranslation();
+  return (
+    <SplashScreen>
+      <Box
+        grow="Yes"
+        direction="Column"
+        alignItems="Center"
+        justifyContent="Center"
+        style={{ padding: config.space.S400 }}
+      >
+        <Dialog>
+          <Box
+            direction="Column"
+            gap="300"
+            style={{ padding: config.space.S400, maxWidth: toRem(440) }}
+          >
+            {children}
+            <RecoveryButton
+              tone="critical"
+              fill="None"
+              disabled={recovery.busy}
+              onClick={recovery.removeAccount}
+            >
+              {t('sharedUi.clientRoot.removeAccount')}
+            </RecoveryButton>
+          </Box>
+        </Dialog>
+      </Box>
+    </SplashScreen>
+  );
+}
+
 /**
  * The device's encryption keys are gone from this browser, and its homeserver keeps the old ones:
  * no retry can help, so the way on is a new sign-in (a new device) on the same homeserver.
@@ -285,57 +334,23 @@ function EncryptionKeysLost({ session }: { session: StoredSession }) {
   )}`;
 
   return (
-    <SplashScreen>
-      <Box
-        grow="Yes"
-        direction="Column"
-        alignItems="Center"
-        justifyContent="Center"
-        style={{ padding: config.space.S400 }}
+    <ClientRecoveryDialog recovery={recovery}>
+      <Text as="h2" size="H4">
+        {t('sharedUi.clientRoot.keysLostTitle')}
+      </Text>
+      {/* A user ID has no spaces, and a long one must still wrap on a phone. */}
+      <Text role="alert" size="T300" style={{ overflowWrap: 'anywhere' }}>
+        {t('sharedUi.clientRoot.keysLost', { userId: session.userId })}
+      </Text>
+      <RecoveryButton
+        tone="primary"
+        disabled={busy}
+        before={recovery.signingInAgain ? <Spinner size="100" variant="Primary" /> : undefined}
+        onClick={() => recovery.signInAgain(loginHref)}
       >
-        <Dialog>
-          <Box
-            direction="Column"
-            gap="300"
-            style={{ padding: config.space.S400, maxWidth: toRem(440) }}
-          >
-            <Text as="h2" size="H4">
-              {t('sharedUi.clientRoot.keysLostTitle')}
-            </Text>
-            {/* A user ID has no spaces, and a long one must still wrap on a phone. */}
-            <Text role="alert" size="T300" style={{ overflowWrap: 'anywhere' }}>
-              {t('sharedUi.clientRoot.keysLost', { userId: session.userId })}
-            </Text>
-            <KitButton
-              size="lg"
-              fullWidth
-              tone="primary"
-              disabled={busy}
-              before={
-                recovery.signingInAgain ? <Spinner size="100" variant="Primary" /> : undefined
-              }
-              onClick={() => recovery.signInAgain(loginHref)}
-            >
-              <Text as="span" size="B400">
-                {t('sharedUi.clientRoot.signInAgain')}
-              </Text>
-            </KitButton>
-            <KitButton
-              size="lg"
-              fullWidth
-              tone="critical"
-              fill="None"
-              disabled={busy}
-              onClick={recovery.removeAccount}
-            >
-              <Text as="span" size="B400">
-                {t('sharedUi.clientRoot.removeAccount')}
-              </Text>
-            </KitButton>
-          </Box>
-        </Dialog>
-      </Box>
-    </SplashScreen>
+        {t('sharedUi.clientRoot.signInAgain')}
+      </RecoveryButton>
+    </ClientRecoveryDialog>
   );
 }
 
@@ -349,61 +364,25 @@ function StartupFailure({ session, mx, error, onRetry }: StartupFailureProps) {
   const retryOrReload = needsReload ? () => leavePage() : onRetry;
 
   return (
-    <SplashScreen>
-      <Box
-        grow="Yes"
-        direction="Column"
-        alignItems="Center"
-        justifyContent="Center"
-        style={{ padding: config.space.S400 }}
+    <ClientRecoveryDialog recovery={recovery}>
+      <Text role="alert" size="T300">
+        {t('sharedUi.clientRoot.failedToStartAccountValue1Value2', {
+          value1: session.userId,
+          value2: reason,
+        })}
+        {showDetail && <ErrorDetail error={error} />}
+      </Text>
+      <RecoveryButton tone="primary" disabled={busy} onClick={retryOrReload}>
+        {needsReload ? t('sharedUi.partUnavailable.reload') : t('sharedUi.clientRoot.retry')}
+      </RecoveryButton>
+      <RecoveryButton
+        disabled={busy}
+        before={recovery.clearing ? <Spinner size="100" variant="Secondary" /> : undefined}
+        onClick={recovery.clearCache}
       >
-        <Dialog>
-          <Box
-            direction="Column"
-            gap="300"
-            style={{ padding: config.space.S400, maxWidth: toRem(440) }}
-          >
-            <Text role="alert" size="T300">
-              {t('sharedUi.clientRoot.failedToStartAccountValue1Value2', {
-                value1: session.userId,
-                value2: reason,
-              })}
-              {showDetail && <ErrorDetail error={error} />}
-            </Text>
-            <KitButton size="lg" fullWidth tone="primary" disabled={busy} onClick={retryOrReload}>
-              <Text as="span" size="B400">
-                {needsReload
-                  ? t('sharedUi.partUnavailable.reload')
-                  : t('sharedUi.clientRoot.retry')}
-              </Text>
-            </KitButton>
-            <KitButton
-              size="lg"
-              fullWidth
-              disabled={busy}
-              before={recovery.clearing ? <Spinner size="100" variant="Secondary" /> : undefined}
-              onClick={recovery.clearCache}
-            >
-              <Text as="span" size="B400">
-                {recovery.clearCacheLabel}
-              </Text>
-            </KitButton>
-            <KitButton
-              size="lg"
-              fullWidth
-              tone="critical"
-              fill="None"
-              disabled={busy}
-              onClick={recovery.removeAccount}
-            >
-              <Text as="span" size="B400">
-                {t('sharedUi.clientRoot.removeAccount')}
-              </Text>
-            </KitButton>
-          </Box>
-        </Dialog>
-      </Box>
-    </SplashScreen>
+        {recovery.clearCacheLabel}
+      </RecoveryButton>
+    </ClientRecoveryDialog>
   );
 }
 

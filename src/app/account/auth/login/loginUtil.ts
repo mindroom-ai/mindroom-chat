@@ -81,21 +81,20 @@ const resolveLoginBaseUrl = (baseUrl: string, wellKnownBaseUrl: unknown): string
  * the server's well-known answer when it is safe to follow, `baseUrl` otherwise. Always asks for
  * a refresh token.
  */
-export const login = trackAccountOperation(
-  async (baseUrl: string, data: LoginRequest): Promise<CustomLoginResponse> => {
-    const mx = createMatrixClient({ baseUrl });
-    let response: LoginResponse;
-    try {
-      response = await mx.loginRequest({ ...data, refresh_token: true });
-    } catch (error) {
-      throw toLoginError(error);
-    }
-    return {
-      baseUrl: resolveLoginBaseUrl(baseUrl, response.well_known?.['m.homeserver']?.base_url),
-      response,
-    };
+const requestLogin = async (baseUrl: string, data: LoginRequest): Promise<CustomLoginResponse> => {
+  const mx = createMatrixClient({ baseUrl });
+  let response: LoginResponse;
+  try {
+    response = await mx.loginRequest({ ...data, refresh_token: true });
+  } catch (error) {
+    throw toLoginError(error);
   }
-);
+  return {
+    baseUrl: resolveLoginBaseUrl(baseUrl, response.well_known?.['m.homeserver']?.base_url),
+    response,
+  };
+};
+export const login = trackAccountOperation(requestLogin);
 
 /** Finishes a login: stores the session and leaves the login page. */
 export const useLoginComplete = (data?: CustomLoginResponse): boolean => useCompleteSession(data);
