@@ -125,7 +125,7 @@ test('stepping and a cancelled swipe keep an unsent workflow answer', async ({
   await expect(draft).toHaveText(DRAFT);
 });
 
-test('the kept thread retains its work when the main thread changes and stays the only pin', async ({
+test('unfinished kept-thread work survives main-thread changes and blocks replacement', async ({
   page,
 }) => {
   test.setTimeout(180_000);

@@ -124,7 +124,10 @@ All and Space restore up to 5,000 distinct roots across their eligible rooms, sa
 
 ### Unfinished conversation work when navigating
 
-Full-thread Previous and Next preserve a recoverable composer draft but wait for a workflow answer to be cleared or a media edit to be cancelled or saved.
+Full-thread Previous and Next preserve a recoverable composer draft but wait for a media edit to be cancelled or saved.
+An open workflow question with a nonblank unsent answer holds stepping.
+Closing the question or clearing the answer lifts that hold.
+Unsent workflow answers are local to the mounted editor and are not restored as composer drafts after it unmounts.
 An in-flight attachment preparation can still hold stepping, and stepping is unavailable while a side thread is kept.
 Back and a committed phone swipe explicitly leave the thread; returning restores the composer draft.
 A cancelled swipe leaves both editors in place.
