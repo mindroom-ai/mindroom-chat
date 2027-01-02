@@ -4,14 +4,12 @@ import { act, create, ReactTestRenderer } from 'react-test-renderer';
 import { createEditor, Editor, Transforms } from 'slate';
 import { withHistory } from 'slate-history';
 import { afterEach, onTestFinished, describe, expect, it, vi } from 'vitest';
-import { Room } from 'matrix-js-sdk';
+import { MsgType, Room } from 'matrix-js-sdk';
 import { createLinkElement, resetEditor, withInlineElements } from '../editor/utils';
 import { withWordUndo } from '../editor/history';
 import { toPlainText } from '../editor/output';
-import {
-  estimateTextMessageContentBytes,
-  MINDROOM_PASTE_EVENT_CONTENT_BUDGET_BYTES,
-} from './pasteAttachment';
+import { MINDROOM_PASTE_EVENT_CONTENT_BUDGET_BYTES } from './pasteAttachment';
+import { contentBytes } from '../matrix/protocol/longText';
 import * as dom from '../lib/dom';
 import { DEFAULT_SETTINGS, settingsAtom } from '../preferences/settings';
 import {
@@ -751,7 +749,12 @@ describe('smart paste routing', () => {
     );
     const harness = renderHarness(prepare);
     Transforms.select(harness.editor, Editor.start(harness.editor, []));
-    const overhead = estimateTextMessageContentBytes({ body: '', formattedBody: '' });
+    const overhead = contentBytes({
+      msgtype: MsgType.Text,
+      body: '',
+      format: 'org.matrix.custom.html',
+      formatted_body: '',
+    });
     const text = 'x'.repeat(Math.floor((MINDROOM_PASTE_EVENT_CONTENT_BUDGET_BYTES - overhead) / 2));
     const event = paste(text);
     await act(async () => harness.feature.onPaste(event as never));

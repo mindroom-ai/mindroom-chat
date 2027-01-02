@@ -59,8 +59,8 @@ describe('queued decryption', () => {
     expect(original).toHaveBeenCalledTimes(272);
     await expect(arrived).resolves.toBe(clear);
     const order = original.mock.calls.slice(1).map(([event]) => event.getTs());
-    // Oldest first within each.
-    expect(order.filter((ts) => ts < 140)).toEqual(Array.from({ length: 140 }, (_, i) => i));
+    // Newest first on screen, oldest first within a batch.
+    expect(order.filter((ts) => ts < 140)).toEqual(Array.from({ length: 140 }, (_, i) => 139 - i));
     expect(order.filter((ts) => ts >= 140)).toEqual([
       ...Array.from({ length: 128 }, (_, i) => 142 + i),
       140,
@@ -91,6 +91,22 @@ describe('queued decryption', () => {
     await vi.runAllTimersAsync();
     await Promise.all(backlog);
     expect(original).toHaveBeenCalledTimes(202);
+  });
+
+  it('starts news in order, then the screen newest first, then the rest', async () => {
+    const { backend, original } = setup(() => Promise.resolve(clear));
+    const now = Date.now();
+    const shown = [8, now, 9].map((ts) => message(ts));
+    shown.forEach(prioritizeDecryption);
+    await vi.runAllTimersAsync();
+    // The others ask first, as when a key arrives and the SDK retries all that waited for it.
+    const asked = [2, now - 1000, 1].map((ts) => message(ts)).concat(shown);
+    const waiting = asked.map((event) => backend.decryptEvent(event));
+    expect(original).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(0);
+    await Promise.all(waiting);
+    const order = original.mock.calls.map(([event]) => event.getTs());
+    expect(order).toEqual([now - 1000, now, 9, 8, 1, 2]);
   });
 
   it('decrypts only what the screen waits for while the rest is paused', async () => {

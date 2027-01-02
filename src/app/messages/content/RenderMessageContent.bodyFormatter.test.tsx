@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ClientPlugin, MessageBodyFormatter } from '../../../client-sdk/core';
 import { ClientConfigProvider } from '../../config/useClientConfig';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
+import * as customHtmlCss from '../../rich-text/CustomHtml.css';
+import { getReactCustomHtmlParser, LINKIFY_OPTS } from '../html/react-custom-html-parser';
 import { Clamp } from '../url-preview/UrlPreview.css';
 import { UrlPreviewHolderScroll } from '../url-preview/UrlPreviewCard.css';
 import { clearUrlPreviewCache } from '../url-preview/urlPreviewCache';
@@ -54,7 +56,12 @@ const getUrlPreview = vi.fn(async () => ({
   'og:title': 'Example article',
   'og:description': DESCRIPTION,
 }));
-const client = { getUserId: () => '@reader:example.org', getUrlPreview } as unknown as MatrixClient;
+const client = {
+  getUserId: () => '@reader:example.org',
+  getHomeserverUrl: () => 'https://example.org',
+  mxcUrlToHttp: () => 'https://example.org/_matrix/media/v3/download/example.org/example',
+  getUrlPreview,
+} as unknown as MatrixClient;
 
 const show = (
   content: Record<string, unknown> & { msgtype: string },
@@ -68,6 +75,7 @@ const show = (
     sender: '@person:example.org',
     content,
   });
+  const highlightRegex = /Matched/gi;
   const config = { messageRendering: { additionalAllowedUriSchemes: ['example-app'] }, plugins };
   return render(
     <MatrixClientProvider value={client}>
@@ -80,9 +88,12 @@ const show = (
           ts={42}
           edited
           urlPreview
-          highlightRegex={/Matched/}
-          htmlReactParserOptions={{}}
-          linkifyOpts={{}}
+          highlightRegex={highlightRegex}
+          htmlReactParserOptions={getReactCustomHtmlParser(client, mEvent.getRoomId(), {
+            linkifyOpts: LINKIFY_OPTS,
+            highlightRegex,
+          })}
+          linkifyOpts={LINKIFY_OPTS}
         />
       </ClientConfigProvider>
     </MatrixClientProvider>
@@ -112,7 +123,7 @@ describe('RenderMessageContent with a message body formatter', () => {
     // The direction and URL are from the plain body, not the HTML the plugin supplies.
     const { container } = show({ msgtype: 'm.text', body: `مرحبا ${ARTICLE_URL}` });
     const body = container.querySelector('[data-body-direction="rtl"]');
-    const highlight = body?.querySelector('strong > span');
+    const highlight = body?.querySelector(`strong > .${customHtmlCss.highlightText}`);
     expect(highlight?.textContent).toBe('Matched');
     expect(body?.textContent).toContain('(edited)');
     expect(screen.getByRole('link', { name: 'Open guide' }).getAttribute('href')).toBe(

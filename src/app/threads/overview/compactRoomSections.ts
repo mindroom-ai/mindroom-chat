@@ -31,6 +31,17 @@ export type CompactRoomSections = {
 
 export type CompactThreadLayout = 'list' | 'group' | 'columns';
 
+export const effectiveCompactThreadLayout = (
+  choice: CompactRoomSections,
+  sectionsOffered: boolean,
+  columnsAvailable: boolean
+): CompactThreadLayout =>
+  !sectionsOffered || !choice.on
+    ? 'list'
+    : choice.columns && columnsAvailable
+      ? 'columns'
+      : 'group';
+
 export type CompactRoomSectionsAction =
   | { type: 'SET_LAYOUT'; layout: CompactThreadLayout }
   | { type: 'TOGGLE_FOLD'; id: CompactThreadSectionId }

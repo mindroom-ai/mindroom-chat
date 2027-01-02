@@ -50,12 +50,15 @@ it('does not turn an undecrypted room audit into a zero-reply thread in All Thre
     state(MINDROOM_ACCOUNTS_STATE_EVENT, router, { accounts: [rosteredAgent] }),
     state('m.room.member', rosteredAgent, { membership: 'join' }, rosteredAgent),
   ]);
-  room.getLiveTimeline().getEvents().push(
-    encrypted('$silent-audit', 'io.mindroom.silent_scheduled', '@mindroom_helper:example.org'),
-    encrypted('$rostered-audit', 'io.mindroom.silent_scheduled', rosteredAgent),
-    encrypted('$member-message', 'io.mindroom.silent_scheduled'),
-    encrypted('$quiet-message', 'io.mindroom.suppress_push')
-  );
+  room
+    .getLiveTimeline()
+    .getEvents()
+    .push(
+      encrypted('$silent-audit', 'io.mindroom.silent_scheduled', '@mindroom_helper:example.org'),
+      encrypted('$rostered-audit', 'io.mindroom.silent_scheduled', rosteredAgent),
+      encrypted('$member-message', 'io.mindroom.silent_scheduled'),
+      encrypted('$quiet-message', 'io.mindroom.suppress_push')
+    );
   expect(
     scanStandaloneThreadEntries(room, sender).entries.map((entry) => entry.threadRootId)
   ).toEqual(['$member-message', '$quiet-message']);
@@ -94,8 +97,7 @@ it('counts ignored threads separately and hides them even when pinned in grouped
       filterState,
       snoozeNow: 0,
       hasMindroomAgents: true,
-      groupSections: true,
-      pinnedKeys: [hidden.key],
+      groupSections: { laterSort: 'nextUp', pinnedKeys: [hidden.key] },
       isThreadIgnored: (entry) => entry === hidden,
     });
   const defaults = createDefaultThreadFilterState();
@@ -121,6 +123,43 @@ it('counts ignored threads separately and hides them even when pinned in grouped
 const NOW = new Date(2026, 4, 20, 15, 23).getTime();
 const DAY = 86400e3;
 
+it.each(['lastReply', 'nextUp'] as const)(
+  'uses index activity and room-qualified ties in Later (%s)',
+  (laterSort) => {
+    const entries = (
+      [
+        ['!garden', '$a', NOW - 10, 10],
+        ['!orchard', '$a', NOW - 10, 0],
+        ['!orchard', '$b', NOW - 1, 100],
+      ] as const
+    ).map(([roomId, threadRootId, lastActivityTs, absoluteIndex]) => {
+      const entry = makeSpaceThreadEntry({
+        roomId,
+        threadRootId,
+        lastActivityTs,
+        snoozedUntilTs: NOW + DAY,
+      });
+      entry.threadRecord.absoluteIndex = absoluteIndex;
+      entry.threadRecord.status.lastActivityTs = undefined;
+      return entry;
+    });
+    const result = filterAndSortMultiRoomThreads({
+      entries: entries.toReversed(),
+      roomsById: new Map(entries.map(({ roomId }) => [roomId, { name: roomId }])),
+      allowedRoomIds: new Set(entries.map(({ roomId }) => roomId)),
+      filterState: createDefaultThreadFilterState(),
+      snoozeNow: NOW,
+      hasMindroomAgents: true,
+      groupSections: { laterSort },
+    });
+    expect(result.sections.find(({ id }) => id === 'later')?.rootIds).toEqual([
+      entries[2]!.key,
+      entries[0]!.key,
+      entries[1]!.key,
+    ]);
+  }
+);
+
 it('moves a read scheduled thread from Later to Needs you until its question is answered, unless snoozed', () => {
   const roomId = '!paper:example.org';
   const entryOptions = {
@@ -144,7 +183,7 @@ it('moves a read scheduled thread from Later to Needs you until its question is 
       allowedRoomIds: new Set([roomId]),
       filterState: createDefaultThreadFilterState(),
       hasMindroomAgents: true,
-      groupSections: true,
+      groupSections: { laterSort: 'nextUp' },
       snoozeNow: NOW,
       signalsOf: () => ({
         mentionedMe: false,
@@ -222,7 +261,7 @@ it('treats triggers as Later, not scheduled, for indexed and zero-reply roots al
       allowedRoomIds: new Set([roomId]),
       filterState,
       hasMindroomAgents: true,
-      groupSections: true,
+      groupSections: { laterSort: 'nextUp' },
       snoozeNow: now,
       signalsOf: (entry) => ({
         mentionedMe: false,
@@ -337,7 +376,10 @@ it('lifts List exclusions in groups without changing the stored visibility or Ti
     hasMindroomAgents: true,
   };
   expect(filterAndSortMultiRoomThreads(options).orderedKeys).toEqual([]);
-  const grouped = filterAndSortMultiRoomThreads({ ...options, groupSections: true });
+  const grouped = filterAndSortMultiRoomThreads({
+    ...options,
+    groupSections: { laterSort: 'nextUp' },
+  });
   expect(grouped.effectiveFilterState).toBe(filterState);
   expect(grouped.sections).toEqual([
     { id: 'needsYou', rootIds: [] },
@@ -347,7 +389,7 @@ it('lifts List exclusions in groups without changing the stored visibility or Ti
   const runGrouped = (filters: Partial<ThreadFilterState>) =>
     filterAndSortMultiRoomThreads({
       ...options,
-      groupSections: true,
+      groupSections: { laterSort: 'nextUp' },
       filterState: { ...filterState, ...filters },
     });
   expect(runGrouped({ resolved: 'include' }).sections).toEqual([grouped.sections[2]]);
@@ -473,7 +515,7 @@ it('returns needsYouActivityTs for grouped sections regardless of List sort dire
     allowedRoomIds: new Set([roomId]),
     filterState: { ...createDefaultThreadFilterState(), sortDirection: 'asc' },
     hasMindroomAgents: true,
-    groupSections: true,
+    groupSections: { laterSort: 'nextUp' },
     snoozeNow: NOW,
   });
   expect(result.needsYouActivityTs).toEqual(

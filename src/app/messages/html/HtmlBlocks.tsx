@@ -1033,7 +1033,7 @@ export const useToolTraceMarkerParserOptions = (
   const hasMarkers = contentHasMarkerCandidate(content);
   const toolTrace = content[MINDROOM_TOOL_TRACE_KEY];
   const replyEnded = hasReplyEnded(content);
-  // The markers that reasoning or a compaction shows after (withReasoning in Reasoning.tsx), where
+  // The markers that reasoning or a compaction shows after (ReplyReasoning in Reasoning.tsx), where
   // a run of calls ends so that the thinking or the compaction between two calls shows between
   // them; none while none shows after a call, and runs then group as they do without them.
   // Compactions always show. As text, which stays the same while they do.

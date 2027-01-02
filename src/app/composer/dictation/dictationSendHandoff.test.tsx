@@ -68,7 +68,7 @@ import {
 } from '../roomInputDrafts';
 import { roomUploadAtomFamily } from '../roomInputAttachmentState';
 import { useDetachedDictationCapsule } from './DictationCapsule';
-import { createBrowserCaptureFactory } from './dictationAudioCapture';
+import { startBrowserDictationCapture } from './dictationAudioCapture';
 import { DictationSendErrorNotice } from './DictationSendErrorNotice';
 import {
   handoffComposerDictationSend,
@@ -525,6 +525,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   listSessions().forEach(({ sessionId }) => removeSession(sessionId));
+  vi.unstubAllGlobals();
 });
 
 describe('dictationAudioCapture immediate mic release', () => {
@@ -562,11 +563,7 @@ describe('dictationAudioCapture immediate mic release', () => {
       connect = vi.fn();
       disconnect = vi.fn();
     }
-    const prevWorklet = globalThis.AudioWorkletNode;
-    Object.defineProperty(globalThis, 'AudioWorkletNode', {
-      configurable: true,
-      value: FakeWorkletNode,
-    });
+    vi.stubGlobal('AudioWorkletNode', FakeWorkletNode);
     const fakeContext = {
       state: 'running',
       resume: vi.fn(async () => undefined),
@@ -580,25 +577,31 @@ describe('dictationAudioCapture immediate mic release', () => {
       audioWorklet: { addModule: vi.fn(async () => undefined) },
     } as unknown as AudioContext;
 
+    vi.stubGlobal('navigator', { mediaDevices: { getUserMedia: async () => fakeStream } });
+    vi.stubGlobal('AudioContext', function AudioContext() {
+      return fakeContext;
+    });
     try {
       if (mode === 'stalled startup') vi.useFakeTimers();
-      const factory = createBrowserCaptureFactory({
-        getUserMedia: async () => fakeStream,
-        createAudioContext: () => fakeContext,
-        workletUrl: '/worklet.js',
-      });
-      const opening = factory({
-        onFrame: vi.fn(),
+      const onFrame = vi.fn();
+      const opening = startBrowserDictationCapture({
+        onFrame,
         onTrackEnded: vi.fn(),
         onFirstBrowserFrame: mode === 'flush' ? undefined : vi.fn(),
       });
       if (mode === 'flush') {
         const handle = await opening;
+        expect(fakeContext.audioWorklet.addModule).toHaveBeenCalledWith(
+          expect.stringMatching(/\/dictationCaptureWorklet\.js$/)
+        );
         const stopPromise = handle.stopAndFlush();
         expect(track.stop).toHaveBeenCalledOnce();
         expect(postMessage).toHaveBeenCalledWith({ type: 'stop' });
+        const tail = new Float32Array([0.25]);
+        handlers.message?.(new MessageEvent('message', { data: tail }));
         handlers.message?.(new MessageEvent('message', { data: { type: 'stopped' } }));
         await stopPromise;
+        expect(onFrame).toHaveBeenCalledExactlyOnceWith(tail);
       } else {
         const failed = expect(opening).rejects.toThrow(
           mode === 'stalled startup'
@@ -616,10 +619,6 @@ describe('dictationAudioCapture immediate mic release', () => {
       expect(fakeContext.close).toHaveBeenCalledOnce();
     } finally {
       vi.useRealTimers();
-      Object.defineProperty(globalThis, 'AudioWorkletNode', {
-        configurable: true,
-        value: prevWorklet,
-      });
     }
   });
 });

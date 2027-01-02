@@ -50,7 +50,8 @@ import {
   getThreadSignalChangeReader,
   getThreadSignalsReader,
 } from '../../threads/cross-room/threadSignalsReader';
-import { getCompactRoomSectionsAtom } from '../../threads/overview/compactRoomSections';
+import { effectiveCompactThreadLayout } from '../overview/compactRoomSections';
+import { useCompactSectionControls } from '../overview/useCompactSectionControls';
 import { roomThreadFilterAtomFamily } from '../../threads/overview/roomThreadFilterState';
 import { useDebouncedThreadSearch } from '../../threads/overview/useDebouncedThreadSearch';
 import { useQuietClock, useQuietClockDeadline } from '../../threads/overview/useQuietClock';
@@ -90,7 +91,11 @@ const getSessionMemory = (mx: MatrixClient): AllThreadsSessionMemory => {
   return memory;
 };
 
-export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?: string) {
+export function useAllThreadsController(
+  scope: AllThreadsScope,
+  needsYouOutside?: string,
+  columnsAvailable = false
+) {
   const outsideView = needsYouOutside !== undefined;
   const scopeKey = getAllThreadsScopeKey(scope);
   const global = !outsideView && scope.kind === 'all';
@@ -161,10 +166,12 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     () => (outsideView ? defaultFilterState : resolveFilterState(storedFilterState)),
     [outsideView, defaultFilterState, resolveFilterState, storedFilterState]
   );
-  const [compactSections, updateCompactSections] = useAtom(
-    useMemo(() => getCompactRoomSectionsAtom(myUserId), [myUserId])
+  const { layout, laterSort, sectionControls, onSelectLayout } = useCompactSectionControls(
+    myUserId,
+    (choice) =>
+      effectiveCompactThreadLayout(choice, !outsideView && hasMindroomAgents, columnsAvailable)
   );
-  const sectionsEnabled = !outsideView && hasMindroomAgents && compactSections.on;
+  const sectionsEnabled = layout !== 'list';
   const outsidePinRoomIds = useMemo(
     () => [...new Set(outsideNeedsYou.map(({ roomId }) => roomId))].sort().join('\0'),
     [outsideNeedsYou]
@@ -189,7 +196,13 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     });
     return keys;
   }, [pinnedByRoom]);
-  const sectionPinnedKeys = sectionsEnabled ? pinnedKeys : EMPTY_PINNED_KEYS;
+  const groupSections = useMemo(
+    () =>
+      sectionsEnabled
+        ? { laterSort, sectionOrder: sectionControls.sectionOrder, pinnedKeys }
+        : undefined,
+    [sectionsEnabled, laterSort, sectionControls.sectionOrder, pinnedKeys]
+  );
   const quietClock = useQuietClock(sectionsEnabled);
 
   const scopeGroups = useMemo(
@@ -397,9 +410,7 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
         viewerUserId: myUserId,
         userDisplayName: (id) => mx.getUser?.(id)?.displayName,
         hasMindroomAgents,
-        groupSections: sectionsEnabled,
-        sectionOrder: compactSections.order,
-        pinnedKeys: sectionPinnedKeys,
+        groupSections,
         isThreadIgnored: ({ roomId, threadRootId, threadRecord }) =>
           isThreadIgnoredIn(mx, ignoredThreads, roomId, threadRootId, threadRecord),
         signalsOf: (entry, forGrouping) => {
@@ -424,15 +435,13 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     allowedRoomIds,
     filterSignalsVersion,
     filterState,
+    groupSections,
     hasMindroomAgents,
     ignoredThreads,
     mx,
     myUserId,
-    sectionPinnedKeys,
     quietNow,
-    compactSections.order,
     roomsById,
-    sectionsEnabled,
     highlightSignal,
     searchMemberVersion,
     searchMetaVersion,
@@ -586,9 +595,9 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     displayKeys,
     matchedRoomIds,
     roomLatestActivityTs,
-    compactSections,
+    layout,
+    sectionControls,
     pinnedKeys,
-    sectionsEnabled,
     snoozeNow,
     metaVersion,
     isSettled,
@@ -602,7 +611,7 @@ export function useAllThreadsController(scope: AllThreadsScope, needsYouOutside?
     sortControlSignature,
     setThreadSortFreezeState,
     updateFilter,
-    updateCompactSections,
+    onSelectLayout,
     resetFilters,
     applyView,
     getCurrentViewState,

@@ -27,6 +27,10 @@ import { createStore, Provider } from 'jotai';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ClientConfigProvider } from '../../config/useClientConfig';
+import {
+  clearCompactLaterSortStore,
+  getCompactLaterSortAtom,
+} from '../../preferences/compactLaterSort';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { PaneCollapsedContext } from '../../lib/hooks/usePaneCollapsed';
 import { allRoomsAtom } from '../../matrix/state/roomList';
@@ -141,7 +145,11 @@ import { getThreadSignalsReader } from '../cross-room/threadSignalsReader';
 import { createInitializedThreadForRoot } from '../../event-store/sdk/threadBootstrapSdk';
 import { restoreCachedRoomThreads } from '../../event-store/sdk/roomTimelineSdk';
 import { setRoomEventPinned } from '../../event-store/threads/threadPinning';
-import { MINDROOM_THREAD_TAGS_EVENT, RESOLVED_TAG } from '../../event-store/threads/threadTags';
+import {
+  MINDROOM_THREAD_TAGS_EVENT,
+  RESOLVED_TAG,
+  SNOOZED_TAG,
+} from '../../event-store/threads/threadTags';
 import { StateEvent } from '../../matrix/types/room';
 import * as detached from '../../matrix/client/detachedEventDecryption';
 import * as eventRepository from '../../event-store/cache/eventRepository';
@@ -426,6 +434,7 @@ afterEach(() => {
   cleanup();
   clearThreadSummarySharedState(SESSION);
   clearCompactRoomSectionsStore(ME);
+  clearCompactLaterSortStore(ME);
   clearRoomThreadFiltersStore(ME);
   resetCacheStoreForTesting();
   vi.unstubAllGlobals();
@@ -1597,7 +1606,7 @@ it('matches the original live list on cold reopen, resync and a second restart',
         filterState: { ...createDefaultThreadFilterState(), ...filter },
         viewerUserId: ME,
         hasMindroomAgents: true,
-        groupSections: true,
+        groupSections: { laterSort: 'nextUp' },
         snoozeNow: now,
         signalsOf: (entry) =>
           getThreadSignalsReader(mx).read(roomById.get(entry.roomId)!, entry, ME, now),
@@ -6018,7 +6027,7 @@ it('bounds live All Threads work with 6000 rows across 200 rooms', async () => {
   const originalSibling = untouched();
   expect(card().isUnread).toBe(true);
   expect(current().displayKeys).toHaveLength(6000);
-  expect(current().sectionsEnabled).toBe(true);
+  expect(current().layout).toBe('group');
   const profile = async (name: string, change: () => void) => {
     const before = current().checkpoint;
     projected.length = frames.length = 0;
@@ -7229,6 +7238,97 @@ it.each(['all', 'space'] as const)(
     expect(firstReads.list).toEqual(['64px', '108px']);
   }
 );
+
+it('shares the Later sort between All threads and Space Group layouts', async () => {
+  stubResizeObserver();
+  const { room, space, store, wrapper } = coldVisit([ORCHARD, GARDEN]);
+  sectionAgentMember(room);
+  const columnsAvailable = vi.spyOn(compactColumnsAvailable, 'useCompactColumnsAvailable');
+  columnsAvailable.mockReturnValue(false);
+  onTestFinished(stubColumnLayout());
+  store.set(getCompactRoomSectionsAtom(ME), { type: 'SET_LAYOUT', layout: 'columns' });
+  const now = Date.now();
+  const addLater = (target: Room, id: string, title: string, activity: number, until: number) => {
+    target.currentState.setStateEvents([
+      new MatrixEvent({
+        room_id: target.roomId,
+        type: MINDROOM_THREAD_TAGS_EVENT,
+        sender: ME,
+        state_key: JSON.stringify([id, SNOOZED_TAG]),
+        content: { set_by: ME, set_at: now, data: { until: new Date(until).toISOString() } },
+      }),
+    ]);
+    return liveBench(target, id, title, activity);
+  };
+  const pinned = addLater(room, '$pinned', 'Pinned orchard note', now - 3_000, now + 180_000);
+  room.currentState.setStateEvents([
+    new MatrixEvent({
+      room_id: room.roomId,
+      type: StateEvent.RoomPinnedEvents,
+      sender: ME,
+      state_key: '',
+      content: { pinned: [pinned.threadRootId] },
+    }),
+  ]);
+  const newest = addLater(room, '$newest', 'Orchard bench', now - 1_000, now + 120_000);
+  const soonest = addLater(
+    room.client.getRoom(GARDEN)!,
+    '$soonest',
+    'Garden gate',
+    now - 2_000,
+    now + 60_000
+  );
+  store.set(crossRoomThreadIndexAtom, (snapshot) => ({
+    ...snapshot,
+    entries: new Map([pinned, newest, soonest].map((entry) => [entry.key, entry])),
+  }));
+
+  const { container, rerender } = render(<AllThreadsView scope={ALL_THREADS_SCOPE} />, { wrapper });
+  const order = () =>
+    [...container.querySelectorAll('[data-thread-root-id]')].map((node) =>
+      node.getAttribute('data-thread-root-id')
+    );
+  const picker = () => screen.getByRole('button', { name: 'Sort Later' });
+  const orderHeld = () => container.querySelector('[data-order-held="true"]');
+  const mouse = { pointerType: 'mouse' };
+  const lastReply = ['$pinned', '$newest', '$soonest'];
+  const nextUp = ['$pinned', '$soonest', '$newest'];
+  await screen.findByText('Orchard bench');
+  expect(order()).toEqual(lastReply);
+
+  const sort = picker();
+  const bounds = new DOMRect(80, 30, 110, 28);
+  vi.spyOn(sort, 'getClientRects').mockReturnValue([bounds] as unknown as DOMRectList);
+  vi.spyOn(sort, 'getBoundingClientRect').mockReturnValue(bounds);
+  act(() => sort.focus());
+  fireEvent.pointerMove(picker(), mouse);
+  expect(orderHeld()).not.toBeNull();
+  fireEvent.keyDown(sort, { key: 'ArrowUp' });
+  const nextOption = screen.getByRole('menuitemradio', { name: 'Next up' });
+  expect(document.activeElement).toBe(nextOption);
+  fireEvent.click(nextOption);
+  expect(order()).toEqual(nextUp);
+  expect(orderHeld()).not.toBeNull();
+  await waitFor(() => expect(document.activeElement).toBe(sort));
+
+  const spacePage = <AllThreadsView scope={{ kind: 'space', space }} />;
+  rerender(spacePage);
+  await screen.findByText('Garden gate');
+  expect(order()).toEqual(nextUp);
+  expect(picker().textContent).toBe('Next up');
+  fireEvent.pointerMove(picker(), mouse);
+  const preference = getCompactLaterSortAtom(ME);
+  act(() => store.set(preference, 'lastReply'));
+  expect(order()).toEqual(nextUp);
+  fireEvent.pointerLeave(picker(), mouse);
+  expect(order()).toEqual(lastReply);
+
+  columnsAvailable.mockReturnValue(true);
+  rerender(<AllThreadsView scope={{ kind: 'space', space }} />);
+  expect(order()).toEqual(nextUp);
+  expect(container.querySelector('[data-compact-columns-board]')).not.toBeNull();
+  expect(screen.queryByRole('button', { name: 'Sort Later' })).toBeNull();
+});
 
 it.each(['list', 'group', 'columns'] as const)(
   'offers live Space %s cards on cold entry and immediate Back without partial counts',

@@ -34,7 +34,6 @@ import { findCompactCard, isVisibleCompactCard } from './compactCardKeys';
 import type { CompactFocusRequest } from './compactFocusRequest';
 import { CompactRoomColumnsBody } from './CompactRoomColumnsBody';
 import { CompactRoomVerticalBody } from './CompactRoomVerticalBody';
-import type { CompactSectionHeaderProps } from './CompactSectionHeader';
 import * as css from './CompactRoomView.css';
 import { holdCompactRowOrder, sectionRowKey, step } from './compactShownOrder';
 import { type ThreadActionsMenuState, useThreadActionsMenu } from './useThreadActionsMenu';
@@ -43,11 +42,11 @@ import {
   COMPACT_THREAD_SECTION_ORDER,
   compareCompactLaterIds,
   type CompactThreadSection,
-  type CompactThreadSectionId,
 } from './compactThreadSections';
 import { ThreadCardDetails } from './ThreadCardDetails';
 import type { CompactBodyCards } from './useCompactBodyCards';
 import { useCompactListLayout } from './useCompactListLayout';
+import type { CompactSectionControls } from './useCompactSectionControls';
 import { useThreadListKeys } from './useThreadListKeys';
 import { usePointerPressOverCards } from './useCompactScrollFallback';
 import type { ThreadListFindHandle } from './useThreadListFind';
@@ -68,11 +67,8 @@ type CompactThreadListShellProps = {
   itemIds: readonly string[];
   pinnedIds?: readonly string[];
   sections?: readonly CompactThreadSection[];
-  sectionOrder?: readonly CompactThreadSectionId[];
-  laterSort?: CompactSectionHeaderProps['laterSort'] & {
-    now: number;
-  };
-  foldedSections: readonly CompactThreadSectionId[];
+  sectionControls: CompactSectionControls;
+  sectionsNow: number | undefined;
   expandDone?: boolean;
   columnsMode?: boolean;
   suppressColumns?: boolean;
@@ -117,8 +113,6 @@ type CompactThreadListShellProps = {
     ref: RefObject<HTMLDivElement | null>,
     interaction: CardInteraction
   ) => ReactNode;
-  onToggleFold: (id: CompactThreadSectionId) => void;
-  onReorder: (order: CompactThreadSectionId[]) => void;
   findListRef?: Ref<ThreadListFindHandle>;
   onOpenFindCard?: (id: string) => void;
   onOpenThread: (menu: ThreadActionsMenuState) => void;
@@ -157,9 +151,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
     singleRoom,
     itemIds,
     sections,
-    sectionOrder,
-    laterSort,
-    foldedSections,
+    sectionControls: { sectionOrder, laterSort, foldedSections, onToggleFold, onReorder },
     filterScopeKey = '',
     restorePending = false,
     pinnedIds = NO_PINS,
@@ -279,7 +271,8 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
   }, [getCardId, orderHeld, resolveRoom, room, roomId]);
   // Locally changed cards can move until the hover ends (700 ms rest or leave); others stay held.
   const bypassIds = hoverHeld && !hardHeld && localBypass.size ? localBypass : undefined;
-  const laterSortNow = laterSort?.now;
+  const laterSortNow = laterSort ? props.sectionsNow : undefined;
+  const crossRoomActivityTs = variant === 'page' ? getActivityTs : undefined;
   const shownRef = useRef<ShownOrder>(undefined);
   const getHeldOrder = useCallback(() => {
     const shown = shownRef.current;
@@ -313,13 +306,15 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
                 requestedLaterSort,
                 laterSortNow,
                 pinnedIds,
-                getRecord
+                getRecord,
+                crossRoomActivityTs
               ),
             }
           : undefined,
     });
   }, [
     bypassIds,
+    crossRoomActivityTs,
     deferArrivals,
     getHeldOrder,
     getRecord,
@@ -516,8 +511,8 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
           onViewport={props.onViewport}
           quietStaleAction={quietStaleAction}
           fixedDone={doneForcedOpen}
-          onToggleFold={props.onToggleFold}
-          onReorder={props.onReorder}
+          onToggleFold={onToggleFold}
+          onReorder={onReorder}
         />
       ) : (
         <CompactRoomVerticalBody
@@ -563,7 +558,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
           }
           quietStaleAction={quietStaleAction}
           fixedDone={doneForcedOpen}
-          onToggleFold={props.onToggleFold}
+          onToggleFold={onToggleFold}
         />
       )}
       <ThreadCardDetails

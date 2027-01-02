@@ -82,6 +82,7 @@ import { stripCrossRoomFilters } from '../event-store/threads/savedThreadViews';
 import type { SavedViewsControls } from '../threads/overview/useSavedViewsFacet';
 import { roomThreadFilterAtomFamily } from '../threads/overview/roomThreadFilterState';
 import {
+  effectiveCompactThreadLayout,
   getCompactRoomSectionsAtom,
   type CompactThreadLayout,
 } from '../threads/overview/compactRoomSections';
@@ -234,8 +235,13 @@ export const useRoomViewThreadState = ({
     useMemo(() => getCompactRoomSectionsAtom(userId), [userId])
   );
   // Only agent rooms have the workflow buckets; a room without agents keeps its cards' sort.
-  const threadSections = effectiveViewMode === 'compact' && hasMindroomAgents && compactSections.on;
-  const threadColumns = threadSections && columnsAvailable && compactSections.columns;
+  const layout = effectiveCompactThreadLayout(
+    compactSections,
+    effectiveViewMode === 'compact' && hasMindroomAgents,
+    columnsAvailable
+  );
+  const threadSections = layout !== 'list';
+  const threadColumns = layout === 'columns';
   const lastExitedThread = useAtomValue(lastExitedThreadAtom);
   const setLastExitedThread = useSetAtom(lastExitedThreadAtom);
   const [threadSortFreezeState, setThreadSortFreezeState] = useState<ThreadSortFreezeState | null>(

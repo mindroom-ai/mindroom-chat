@@ -1,6 +1,6 @@
 # Thread filters and workflow sections
 
-Compact rooms, Threads, and Space All threads share a toolbar.
+Compact rooms, Threads, and All threads (including in a Space) share a toolbar.
 The count opens statistics.
 For me, Time, Filters, and search each have their own control.
 Filters contains People, Tags, Visibility, and in Spaces, Rooms.
@@ -78,16 +78,17 @@ Live threads omits Quiet in both layouts.
 List does not split out Quiet, and Thread Board lists these threads in Open when it shows them.
 
 Working goes by when each thread started, Open and Quiet by recent activity, and Done by when it was resolved.
-Later uses the return time (`threadReturnTs`), with unknown times last, except in a Compact room's Group layout.
-There, Later defaults to **Last reply** (newest first), and you can choose **Next up** in the expanded header to use the return time instead.
+In Group, Later defaults to **Last reply** (newest first), and you can choose **Next up** in the expanded header to sort by return time (`threadReturnTs`), with unknown times last.
+Columns always uses **Next up**, but falls back to Group and its Later preference on narrow panes.
 Pins lead each section.
-Layout, section order and folds apply across Compact rooms and are stored on this device per account (`compactRoomSections:<userId>`).
-The Later sort is stored separately on this device per account (`compactLaterSort:<userId>`).
+Layout, section order and folds apply across Compact rooms and All threads and are stored on this device per account (`compactRoomSections:<userId>`).
+The Later sort is stored separately on this device per account (`compactLaterSort:<userId>`) and is shared by Group in Compact rooms, global All threads, and Space All threads.
 Quiet and Done are initially folded.
 All sections can be folded and opened, even if only one is visible.
 A change to the filter scope starts from the live order.
 Moving the mouse over the list holds background reorders until the mouse leaves or rests for 700 ms.
 Your own changes, such as resolving or pinning a thread, can move that card as soon as the click ends or its menu closes, without releasing the rest of the list.
+Choosing a sort in the Later header reorders only that section without releasing the rest of the list.
 Pressing on a card holds its place through the click, and an open card menu holds the order until it closes.
 Keyboard focus alone does not hold it.
 

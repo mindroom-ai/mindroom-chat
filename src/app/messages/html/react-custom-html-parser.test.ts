@@ -31,7 +31,7 @@ import { resolveHtmlReactParserOptions } from '../../rich-text/htmlReactParserOp
 import { ToolCallMessageContext } from '../agent-run/toolCallStatus';
 import { ManualExpansionStateContext } from '../manualExpansionState';
 import { ToolCallsFold } from '../agent-run/ToolCallsFold';
-import { withReasoning } from '../agent-run/Reasoning';
+import { renderReplyReasoning } from '../test-utils/renderReplyReasoning';
 import backendToolMarkerBodies from '../__fixtures__/backendToolMarkerBodies.json';
 import handoff from '../__fixtures__/nested-tool-handoff.json';
 import { getRenderedToolRefs } from '../agent-run/toolRefDom';
@@ -765,7 +765,7 @@ describe('tool call status from approval cards', () => {
               React.createElement(
                 ToolCallsFold,
                 null,
-                withReasoning(content, parse(html, opts), opts)
+                renderReplyReasoning(content, parse(html, opts), opts)
               )
             )
           )
@@ -988,7 +988,7 @@ describe('useToolTraceMarkerParserOptions', () => {
             React.createElement(
               ToolCallsFold,
               null,
-              withReasoning(content, parse(markup, options), options)
+              renderReplyReasoning(content, parse(markup, options), options)
             )
           )
         );
@@ -1151,7 +1151,7 @@ describe('useToolTraceMarkerParserOptions', () => {
               React.createElement(
                 ToolCallsFold,
                 null,
-                withReasoning(content, React.createElement(Body), baseOpts, undefined, html)
+                renderReplyReasoning(content, React.createElement(Body), baseOpts, html)
               )
             )
           )
@@ -1591,7 +1591,7 @@ describe('useToolTraceMarkerParserOptions', () => {
         React.createElement(
           React.Fragment,
           null,
-          withReasoning(content, React.createElement(Body), baseOpts, undefined, html)
+          renderReplyReasoning(content, React.createElement(Body), baseOpts, html)
         )
       );
     });
@@ -1659,7 +1659,7 @@ describe('useToolTraceMarkerParserOptions', () => {
           React.createElement(
             React.Fragment,
             null,
-            withReasoning(content, React.createElement(Body), baseOpts, undefined, html)
+            renderReplyReasoning(content, React.createElement(Body), baseOpts, html)
           )
         );
       });

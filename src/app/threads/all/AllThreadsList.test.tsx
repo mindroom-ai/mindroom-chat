@@ -46,7 +46,7 @@ import {
 import { ALL_THREADS_TEST_USER_ID as ME, makeSpaceThreadEntry } from './allThreads.test.shared';
 import { checkpointLocation, scrollSnapshot } from './allThreadsCheckpointWindow';
 import type { AllThreadsListProps } from './AllThreadsList';
-import { renderAllThreadsList } from './test-utils/renderAllThreadsList';
+import { renderAllThreadsList, stubSectionControls } from './test-utils/renderAllThreadsList';
 
 const ROOM_A = '!eng:example.org';
 const ROOM_B = '!des:example.org';
@@ -1342,7 +1342,7 @@ describe('AllThreadsList', () => {
         sections,
         needsYouActivityTs,
         pinnedKeys: [getCrossRoomThreadIndexKey(ROOM_A, '$pin')],
-        foldedSections: ['needsYou'],
+        sectionControls: stubSectionControls(['needsYou']),
       });
       expect(container.querySelectorAll('[data-time-band]')).toHaveLength(0);
     }
@@ -1356,7 +1356,7 @@ describe('AllThreadsList', () => {
       const { rerenderProps } = renderList([entry], {
         columns,
         sections: [{ id: 'needsYou', rootIds: [entry.key] }],
-        foldedSections: ['done'],
+        sectionControls: stubSectionControls(['done']),
         ...pendingRestore,
       });
       const pointer = { pointerType: 'mouse' };
@@ -1379,16 +1379,16 @@ describe('AllThreadsList', () => {
     (columns) => {
       const done = makeEntry(ROOM_A, '$done', 'Done thread', NOW, { isResolved: true });
       const sections: CompactThreadSection[] = [{ id: 'done', rootIds: [done.key] }];
-      const foldedSections = ['done'] as const;
+      const sectionControls = stubSectionControls(['done']);
       const { container, rerenderProps } = renderList([done], {
         columns,
         sections,
-        foldedSections,
+        sectionControls,
       });
 
       expect(screen.queryByText('Done thread')).toBeNull();
 
-      rerenderProps({ columns, sections, foldedSections, expandDone: true });
+      rerenderProps({ columns, sections, sectionControls, expandDone: true });
       expect(screen.getByText('Done thread')).toBeTruthy();
       expect(
         container.querySelector(
@@ -1396,7 +1396,7 @@ describe('AllThreadsList', () => {
         )
       ).toBeNull();
 
-      rerenderProps({ columns, sections, foldedSections, expandDone: false });
+      rerenderProps({ columns, sections, sectionControls, expandDone: false });
       expect(screen.queryByText('Done thread')).toBeNull();
     }
   );

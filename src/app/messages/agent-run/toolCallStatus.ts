@@ -85,13 +85,13 @@ export type ToolCallsFoldState = {
 export const ToolCallsFoldContext = createContext<ToolCallsFoldState | undefined>(undefined);
 
 /**
- * The reply's cog as ToolCallsFold draws it, for the top of the reply to show (withReasoning in
+ * The reply's cog as ToolCallsFold draws it, for the top of the reply to show (ReplyReasoning in
  * Reasoning.tsx); nothing while the reply has no hidden tool calls.
  */
 export const ToolCallsCogContext = createContext<ReactNode>(null);
 
 /**
- * A reply's reasoning segments and compactions, and where each shows (withReasoning in
+ * A reply's reasoning segments and compactions, and where each shows (ReplyReasoning in
  * Reasoning.tsx): under the reply's header, or after the run of tool calls that ends at a marker.
  */
 export type ReasoningSegmentsState = {

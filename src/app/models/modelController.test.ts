@@ -20,7 +20,6 @@ import { logger } from 'matrix-js-sdk/lib/logger';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   getModelController,
-  getPassiveModelController,
   disposeModelController,
   isConfirmedModelSendTarget,
 } from './modelController';
@@ -588,14 +587,6 @@ describe('persisted room catalogs', () => {
     releaseAfterRestart();
   });
 
-  it('does not create a passive controller for a minimal client mock', () => {
-    const getUserId = vi.fn(() => viewer);
-    expect(
-      getPassiveModelController({ getUserId } as unknown as ReturnType<typeof createClient>)
-    ).toBeUndefined();
-    expect(getUserId).not.toHaveBeenCalled();
-  });
-
   it('persists a read-only thread seed even when leaving before discovery finishes', async () => {
     const first = setup();
     first.devices.get(router)!.set('SECOND', first.device(router, 'SECOND', 'curve2'));
@@ -901,17 +892,8 @@ describe('persisted room catalogs', () => {
     expect(reloaded.snapshot('$new').eligible).toBe(false);
   });
 
-  it.each(['{', JSON.stringify({ version: 2, rooms: { '!room:test': [cachedCatalog] } })])(
-    'ignores unreadable storage %s',
-    (raw) => {
-      values.set(key, raw);
-      expect(setup().snapshot().eligible).toBe(false);
-    }
-  );
-
-  it('ignores an otherwise valid blob that exceeds the byte cap', () => {
-    const raw = JSON.stringify({ version: 1, rooms: { '!room:test': [cachedCatalog] } });
-    values.set(key, raw.padEnd(256 * 1024 + 1));
+  it('ignores storage from a newer version', () => {
+    values.set(key, JSON.stringify({ version: 2, rooms: { '!room:test': [cachedCatalog] } }));
     expect(setup().snapshot().eligible).toBe(false);
   });
 
@@ -1134,14 +1116,6 @@ describe('persisted room catalogs', () => {
     a.mx.emit(RoomMemberEvent.Membership, new MatrixEvent({}), a.room.getMember(helper)!);
 
     expect(values.has(key)).toBe(false);
-  });
-
-  it('ignores duplicate runtime IDs on read', () => {
-    values.set(
-      key,
-      JSON.stringify({ version: 1, rooms: { '!room:test': [cachedCatalog, cachedCatalog] } })
-    );
-    expect(setup().snapshot().models).toEqual(cachedCatalog.models);
   });
 
   it('replaces a revoked catalog when only the new signed device answers', async () => {

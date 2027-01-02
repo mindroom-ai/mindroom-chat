@@ -11,12 +11,14 @@ const BATCH = 128;
 /** A missing key can wait for the server's backup details: stop waiting for that batch. */
 const SLOW_BATCH_MS = 250;
 const PAUSE_CHECK_MS = 20;
+/** How recent a message must be to notify: `MESSAGE_NOTIFY_MAX_AGE_MS`, from a higher layer. */
+const NEWS_MS = 2 * 60 * 1000;
 const onScreen = new WeakSet<MatrixEvent>();
 const pauses = new Set<symbol>();
 /** For each open client: starts what the screen waits for. */
 const visibleStarts = new Set<() => void>();
 
-/** Decrypt this event now: a row on screen waits for it. */
+/** Decrypt this event next: a row on screen waits for it. */
 export const prioritizeDecryption = (event: MatrixEvent): void => {
   if (onScreen.has(event)) return;
   onScreen.add(event);
@@ -42,10 +44,12 @@ type Request = {
 const oldestFirst = ({ event: a }: Request, { event: b }: Request) => a.getTs() - b.getTs();
 
 /**
- * Decrypts what is on screen at once, and the rest in batches, newest first. Opening a room asks
+ * Decrypts what is on screen first, and the rest in batches, newest first. Opening a room asks
  * for thousands of decryptions, and crypto works through them in order: a batch starts only after
  * the last one, so what the screen asks for later waits for one at most, and the page paints in
- * between. Within a batch the oldest goes first: a room's newest notification must come last.
+ * between. Of what starts together, messages that can notify go first, oldest first: a room's
+ * newest notification must come last. Older ones on screen go newest first, because a thread opens
+ * at its end, where a row that gets its text late moves all the rows above it.
  */
 export const queueDecryption = (
   client: MatrixClient,
@@ -57,9 +61,25 @@ export const queueDecryption = (
   let timer: ReturnType<typeof setTimeout> | undefined;
   let visibleTimer: ReturnType<typeof setTimeout> | undefined;
 
-  const start = (batch: Request[]) =>
-    Promise.allSettled(
-      batch.sort(oldestFirst).map(({ event, resolve }) => {
+  /** Starts what the screen waits for, and with it up to `count` others, the newest. */
+  const startNext = (count: number) => {
+    clearTimeout(visibleTimer);
+    visibleTimer = undefined;
+    const isShown = ({ event }: Request) => onScreen.has(event);
+    const shown = queued.filter(isShown).sort(oldestFirst);
+    queued = queued.filter((request) => !isShown(request)).sort(oldestFirst);
+    const others = queued.splice(Math.max(0, queued.length - count));
+    const newsStart = Date.now() - NEWS_MS;
+    const isNews = ({ event }: Request) => event.getTs() >= newsStart;
+    const isOlder = (request: Request) => !isNews(request);
+    const batch = [
+      ...[...shown, ...others].filter(isNews).sort(oldestFirst),
+      ...shown.filter(isOlder).reverse(),
+      ...others.filter(isOlder),
+    ];
+    if (!batch.length) return undefined;
+    return Promise.allSettled(
+      batch.map(({ event, resolve }) => {
         const result = event.isRedacted()
           ? { clearEvent: { type: event.getWireType(), content: {} } }
           : decrypt(event);
@@ -67,47 +87,41 @@ export const queueDecryption = (
         return result;
       })
     );
+  };
 
   const pump = () => {
     if (queued.length > 0 && pauses.size > 0 && !isPageHidden()) {
       timer = setTimeout(pump, PAUSE_CHECK_MS);
       return;
     }
-    const batch = queued.sort(oldestFirst).splice(isPageHidden() ? 0 : -BATCH);
-    if (!batch.length) {
+    const batch = startNext(isPageHidden() ? Infinity : BATCH);
+    if (!batch) {
       timer = undefined;
       return;
     }
     const slow = setTimeout(pump, SLOW_BATCH_MS);
     timer = slow;
-    void start(batch).then(() => {
+    void batch.then(() => {
       if (timer !== slow) return;
       clearTimeout(slow);
       timer = setTimeout(pump, 0);
     });
   };
 
-  const startVisible = () => {
-    visibleTimer = undefined;
-    const visible = queued.filter(({ event }) => onScreen.has(event));
-    if (!visible.length) return;
-    queued = queued.filter(({ event }) => !onScreen.has(event));
-    void start(visible);
-  };
   // A commit asks for one row after another: start them together.
   const visibleSoon = () => {
-    visibleTimer ??= setTimeout(startVisible, 0);
+    visibleTimer ??= setTimeout(() => void startNext(0), 0);
   };
   visibleStarts.add(visibleSoon);
 
   crypto.decryptEvent = (event) => {
     if (isClientClosed(client)) return Promise.reject(new ClientStoppedError());
     // A hidden page paints nothing, and its late timers would hold back notifications.
-    if (isPageHidden() || onScreen.has(event) || event.getId()?.startsWith('$io.mindroom.live.'))
-      return decrypt(event);
+    if (isPageHidden() || event.getId()?.startsWith('$io.mindroom.live.')) return decrypt(event);
     return new Promise((resolve, reject) => {
       queued.push({ event, resolve, reject });
-      timer ??= setTimeout(pump, 0);
+      if (onScreen.has(event)) visibleSoon();
+      else timer ??= setTimeout(pump, 0);
     });
   };
 
