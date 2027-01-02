@@ -1,6 +1,6 @@
 import { EventType, RelationType, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import { isTrustedMindroomAgent } from './agentTrustStore';
-import { getReadableContent } from '../room';
+import { getDisplayedContent } from '../room';
 
 import { INTERACTIVE_QUESTION_KEY } from './metadata';
 /** The line MindRoom writes under a question's options in the reply's text. */
@@ -136,7 +136,7 @@ export const questionOptionReactionKeys = (
     return NO_KEYS;
   }
   const question = readInteractiveQuestion(
-    getReadableContent(targetEvent),
+    getDisplayedContent(targetEvent),
     targetEvent.getOriginalContent()
   );
   return question ? new Set(question.options.map((option) => option.key)) : NO_KEYS;

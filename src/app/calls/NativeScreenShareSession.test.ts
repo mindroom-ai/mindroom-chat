@@ -2,15 +2,25 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SyncState, type MatrixClient, type Room } from 'matrix-js-sdk';
 import type { CallMembership, MatrixRTCSession } from 'matrix-js-sdk/lib/matrixrtc';
 import { NativeScreenShareSession, companionMembershipStateKey } from './NativeScreenShareSession';
-import type {
-  NativeScreenSharePlugin,
-  NativeScreenShareSheetStrings,
-  NativeScreenShareStateEvent,
+import {
+  nativeScreenShare,
+  type NativeScreenShareSheetStrings,
+  type NativeScreenShareStateEvent,
 } from './nativeScreenShare';
 import { SCREEN_ONLY_MEMBER_KEY, SCREEN_PARENT_DEVICE_KEY } from './callMemberships';
 
 vi.mock('./rtcFocus', () => ({ requestSfuGrant: vi.fn() }));
 vi.mock('./callKeyProvider', () => ({ sendCallKey: vi.fn() }));
+vi.mock('./nativeScreenShare', () => ({
+  nativeScreenShare: {
+    start: vi.fn(),
+    setKey: vi.fn(),
+    updateAllowedParticipants: vi.fn(),
+    heartbeat: vi.fn(),
+    stop: vi.fn(),
+    addListener: vi.fn(),
+  },
+}));
 
 import { requestSfuGrant } from './rtcFocus';
 import { sendCallKey } from './callKeyProvider';
@@ -86,17 +96,16 @@ const makeFixture = ({
 
   let listener: ((event: NativeScreenShareStateEvent) => void) | undefined;
   const removeListener = vi.fn();
-  const plugin: NativeScreenSharePlugin = {
-    start: vi.fn().mockResolvedValue({ generation: 1 }),
-    setKey: vi.fn().mockResolvedValue(undefined),
-    updateAllowedParticipants: vi.fn().mockResolvedValue(undefined),
-    heartbeat: vi.fn().mockResolvedValue(undefined),
-    stop: vi.fn().mockResolvedValue(undefined),
-    addListener: vi.fn().mockImplementation((_event, cb) => {
-      listener = cb;
-      return Promise.resolve({ remove: removeListener });
-    }),
-  };
+  const plugin = vi.mocked(nativeScreenShare);
+  plugin.start.mockReset().mockResolvedValue({ generation: 1 });
+  plugin.setKey.mockReset().mockResolvedValue(undefined);
+  plugin.updateAllowedParticipants.mockReset().mockResolvedValue(undefined);
+  plugin.heartbeat.mockReset().mockResolvedValue(undefined);
+  plugin.stop.mockReset().mockResolvedValue(undefined);
+  plugin.addListener.mockReset().mockImplementation(async (_event, cb) => {
+    listener = cb;
+    return { remove: removeListener };
+  });
 
   const onScreenKey = vi.fn();
   const onStateChange = vi.fn();
@@ -110,7 +119,6 @@ const makeFixture = ({
     strings,
     onScreenKey,
     onStateChange,
-    plugin,
   });
 
   return {
@@ -312,7 +320,7 @@ describe('NativeScreenShareSession', () => {
 
     // Post-grace (>10s) joiner: Bob rejoins after 15s -> rotates to keyIndex 2.
     vi.mocked(sendCallKey).mockClear();
-    vi.mocked(fx.plugin.setKey).mockClear();
+    fx.plugin.setKey.mockClear();
     await vi.advanceTimersByTimeAsync(15_000);
     memberships.push(bob(400));
     fx.share.onMembershipsChanged();
@@ -372,13 +380,18 @@ describe('NativeScreenShareSession', () => {
     expect(fx.sendStateEvent).toHaveBeenLastCalledWith(ROOM_ID, CALL_MEMBER, {}, STATE_KEY);
   });
 
-  it('forwards native stop detail, start error detail, and pre-broadcast cancellation cleanly', async () => {
+  it('reports native publish failure, pre-broadcast cancellation, and start failure by reason', async () => {
     const fxDetail = makeFixture();
     await fxDetail.share.start();
-    const detail = 'Track publish timeout';
-    fxDetail.emitNative({ generation: 1, state: 'stopped', reason: 'publish_failed', detail });
+    fxDetail.emitNative({
+      generation: 1,
+      state: 'stopped',
+      reason: 'publish_failed',
+      detail: 'Track publish timeout',
+    });
     await vi.advanceTimersByTimeAsync(0);
-    expect(fxDetail.onStateChange).toHaveBeenCalledWith('stopped', 'publish_failed', detail);
+    expect(fxDetail.onStateChange).toHaveBeenCalledWith('stopped', 'publish_failed');
+    expect(fxDetail.removeListener).toHaveBeenCalledOnce();
 
     const fxCancel = makeFixture();
     await fxCancel.share.start();
@@ -389,10 +402,11 @@ describe('NativeScreenShareSession', () => {
     expect(fxCancel.sendStateEvent).not.toHaveBeenCalled();
 
     const fxStartErr = makeFixture();
-    const msg = 'Failed to connect screen share room: HTTP 401';
-    vi.mocked(fxStartErr.plugin.start).mockRejectedValueOnce(new Error(msg));
-    await expect(fxStartErr.share.start()).rejects.toThrow(msg);
-    expect(fxStartErr.onStateChange).toHaveBeenCalledWith('stopped', 'start_failed', msg);
+    const error = new Error('Failed to connect screen share room: HTTP 401');
+    fxStartErr.plugin.start.mockRejectedValueOnce(error);
+    await expect(fxStartErr.share.start()).rejects.toBe(error);
+    expect(fxStartErr.onStateChange).toHaveBeenCalledWith('stopped', 'start_failed');
+    expect(fxStartErr.removeListener).toHaveBeenCalledOnce();
   });
 
   it('always keeps the primary identity allowed and refreshes heartbeat on membership changes', async () => {
@@ -440,11 +454,8 @@ describe('NativeScreenShareSession', () => {
 
     expect(fx.share.isBroadcasting).toBe(false);
     expect(fx.plugin.stop).toHaveBeenCalledTimes(1);
-    expect(fx.onStateChange).toHaveBeenCalledWith(
-      'stopped',
-      'publish_failed',
-      'M_FORBIDDEN: cannot write call state'
-    );
+    expect(fx.onStateChange).toHaveBeenCalledWith('stopped', 'publish_failed');
+    expect(fx.sendStateEvent).toHaveBeenLastCalledWith(ROOM_ID, CALL_MEMBER, {}, STATE_KEY);
     expect(fx.removeListener).toHaveBeenCalledTimes(1);
   });
 
@@ -508,7 +519,7 @@ describe('NativeScreenShareSession', () => {
   it('removes a late addListener handle when stop() runs mid-start', async () => {
     const fx = makeFixture();
     const listenerGate = deferred<{ remove: () => void | Promise<void> }>();
-    vi.mocked(fx.plugin.addListener).mockReturnValueOnce(listenerGate.promise);
+    fx.plugin.addListener.mockReturnValueOnce(listenerGate.promise);
     const startPromise = fx.share.start();
     await vi.advanceTimersByTimeAsync(0);
     expect(fx.plugin.addListener).toHaveBeenCalledTimes(1);
@@ -522,7 +533,7 @@ describe('NativeScreenShareSession', () => {
   it('ignores stale stopped/replaced events before plugin.start() resolves', async () => {
     const fx = makeFixture();
     const startGate = deferred<{ generation: number }>();
-    vi.mocked(fx.plugin.start).mockReturnValueOnce(startGate.promise);
+    fx.plugin.start.mockReturnValueOnce(startGate.promise);
     const startPromise = fx.share.start();
     await vi.advanceTimersByTimeAsync(0);
     expect(fx.plugin.start).toHaveBeenCalledTimes(1);
@@ -561,7 +572,7 @@ describe('NativeScreenShareSession', () => {
     await startBroadcasting(fxSlow);
     fxSlow.sendStateEvent.mockReturnValueOnce(new Promise(() => undefined));
     const stopGate = deferred();
-    vi.mocked(fxSlow.plugin.stop).mockReturnValueOnce(stopGate.promise);
+    fxSlow.plugin.stop.mockReturnValueOnce(stopGate.promise);
     const slow = trackStop(fxSlow);
     await vi.advanceTimersByTimeAsync(5_000);
     expect(slow.isDone()).toBe(false);

@@ -2239,6 +2239,10 @@
         "earlier_other": "{{count}} pesan sebelumnya",
         "hide_other": "Sembunyikan {{count}} pesan"
       },
+      "threadActivityFold": {
+        "prUpdates_other": "{{count}} pembaruan PR",
+        "workflows_other": "{{count}} alur kerja"
+      },
       "silentRun": {
         "checksOnce": "Diperiksa sekali",
         "checks_other": "Diperiksa {{count, number}} kali",

@@ -23,7 +23,6 @@ import { useStore } from 'jotai';
 import classNames from 'classnames';
 import { AutoDiscoveryAction, autoDiscovery, type AutoDiscoveryInfo } from '../../matrix/cs-api';
 import { AutoDiscoveryInfoProvider } from '../../matrix/hooks/useAutoDiscoveryInfo';
-import { AuthServerProvider } from './useAuthServer';
 import { useClientConfig } from '../../config/useClientConfig';
 import { useActiveSession } from '../../matrix/session/useSessionStore';
 import { useDeploymentBranding } from '../../ui/branding/deploymentBranding';
@@ -311,16 +310,14 @@ export function AuthLayout() {
             <DiscoveryFailure failure={discovery.action} retry={retryDiscovery} />
           )}
           {discovery.status === 'ready' && (
-            <AuthServerProvider value={server}>
-              <AutoDiscoveryInfoProvider value={discovery.info}>
-                <UnlistedServerCheck
-                  server={server}
-                  baseUrl={discovery.info['m.homeserver'].base_url}
-                >
-                  <Outlet context={{ server }} />
-                </UnlistedServerCheck>
-              </AutoDiscoveryInfoProvider>
-            </AuthServerProvider>
+            <AutoDiscoveryInfoProvider value={discovery.info}>
+              <UnlistedServerCheck
+                server={server}
+                baseUrl={discovery.info['m.homeserver'].base_url}
+              >
+                <Outlet context={{ server }} />
+              </UnlistedServerCheck>
+            </AutoDiscoveryInfoProvider>
           )}
           {returnPath && (
             <Text align="Center" size="T300">

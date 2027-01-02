@@ -2780,6 +2780,9 @@
     },
     "threads": {
       "compactRoomView": {
+        "sortLater": "‘Later’ sorteren",
+        "laterLastReply": "Laatste antwoord",
+        "laterNextUp": "Eerstvolgende",
         "noThreads": "Geen threads"
       },
       "compactThreadCard": {

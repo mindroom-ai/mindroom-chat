@@ -177,6 +177,14 @@ export const PassiveSectionLabel = style({
   overflowWrap: 'anywhere',
 });
 
+export const SectionSort = style({
+  display: 'flex',
+  minInlineSize: 0,
+  maxInlineSize: '100%',
+  marginInlineStart: 'auto',
+  color: color.SurfaceVariant.OnContainer,
+});
+
 export const SectionEmptyHint = style({ overflowWrap: 'anywhere' });
 
 const timeBandBase = {

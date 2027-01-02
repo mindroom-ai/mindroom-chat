@@ -8,11 +8,10 @@ import {
   useRef,
 } from 'react';
 import { Box, Text } from 'folds';
-import { useAtom } from 'jotai';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
 import { useTranslation } from 'react-i18next';
 import type { ThreadFilterState } from '../../event-store/threads/roomThreadOverviewModel';
-import { getThreadRecordActivityTs } from '../../event-store/threads/threadRecordOverview';
+import { getThreadRecordActivityTs } from '../../event-store/threads/threadRecordActivity';
 import { getResolvableThreadRootEvent } from '../../event-store/threads/threadResolvableRoot';
 import type { CompactThreadCardViewModel, ThreadRecord } from '../../event-store/threads/types';
 import { useThreadPinning } from '../../event-store/threads/useThreadPinning';
@@ -23,15 +22,11 @@ import { useToggleThreadResolution } from '../tags/useRoomThreadTags';
 import { navigationIn } from './compactCardKeys';
 import type { CompactFocusRequest } from './compactFocusRequest';
 import { CompactRoomEmptyState, type CompactRoomEmptyStateConfig } from './CompactRoomEmptyState';
-import { getCompactRoomSectionsAtom } from './compactRoomSections';
 import * as css from './CompactRoomView.css';
 import { CompactThreadCardRow } from './CompactThreadCardRow';
 import { CompactThreadListShell } from './CompactThreadListShell';
-import {
-  isNeedsYouEmptyFiltered,
-  shouldKeepEmptyNeedsYou,
-  type CompactThreadSectionId,
-} from './compactThreadSections';
+import { isNeedsYouEmptyFiltered, shouldKeepEmptyNeedsYou } from './compactThreadSections';
+import { useCompactSectionControls } from './useCompactSectionControls';
 import { useCompactThreadSections } from './useCompactThreadSections';
 
 export type CompactRoomViewProps = {
@@ -86,6 +81,7 @@ export function CompactRoomView({
   ignoredFilter,
   listTimeBandsEnabled = false,
   sectionsNow,
+  columnsMode,
   emptyState,
   ...shellProps
 }: CompactRoomViewProps) {
@@ -97,8 +93,9 @@ export function CompactRoomView({
     () => threadRootIds.filter((rootId) => pins.has(rootId)),
     [pins, threadRootIds]
   );
-  const [sectionsChoice, updateSectionsChoice] = useAtom(
-    useMemo(() => getCompactRoomSectionsAtom(room.myUserId ?? ''), [room.myUserId])
+  const userId = room.myUserId ?? '';
+  const { sectionControls, laterSort } = useCompactSectionControls(userId, () =>
+    sectionsNow === undefined ? 'list' : columnsMode ? 'columns' : 'group'
   );
   const sectionResult = useCompactThreadSections({
     room,
@@ -106,17 +103,10 @@ export function CompactRoomView({
     threadRootIds,
     threadRecordMap,
     pinnedRootIds,
-    sectionOrder: sectionsChoice.order,
+    sectionOrder: sectionControls.sectionOrder,
+    laterSort,
     keepEmptyNeedsYou: shouldKeepEmptyNeedsYou(effectiveFilterState),
   });
-  const toggleFold = useCallback(
-    (id: CompactThreadSectionId) => updateSectionsChoice({ type: 'TOGGLE_FOLD', id }),
-    [updateSectionsChoice]
-  );
-  const reorderSections = useCallback(
-    (order: CompactThreadSectionId[]) => updateSectionsChoice({ type: 'REORDER_SECTIONS', order }),
-    [updateSectionsChoice]
-  );
   const getRecord = useCallback((id: string) => threadRecordMap.get(id), [threadRecordMap]);
   const getActivityTs = useCallback(
     (id: string) => {
@@ -204,8 +194,9 @@ export function CompactRoomView({
       getActivityTs={getActivityTs}
       sections={sectionResult?.sections}
       needsYouActivityTs={sectionResult?.needsYouActivityTs}
-      sectionOrder={sectionsChoice.order}
-      foldedSections={sectionsChoice.folded}
+      sectionControls={sectionControls}
+      sectionsNow={sectionsNow}
+      columnsMode={columnsMode}
       emptyNeedsYouFiltered={isNeedsYouEmptyFiltered(effectiveFilterState)}
       ignoredFilter={ignoredFilter}
       timeBands={listTimeBandsEnabled}
@@ -217,8 +208,6 @@ export function CompactRoomView({
       centerEmptyContent={showRichEmptyState}
       contentStyle={overlay.overviewInsetStop}
       scrollbarClassName={overlay.Scrollbar}
-      onToggleFold={toggleFold}
-      onReorder={reorderSections}
       prepareResolve={(id) => {
         const model = viewModelByRootRef.current.get(id);
         if (

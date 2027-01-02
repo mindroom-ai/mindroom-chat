@@ -2311,6 +2311,14 @@
         "hide_many": "Nascondi {{count}} messaggi",
         "hide_other": "Nascondi {{count}} messaggi"
       },
+      "threadActivityFold": {
+        "prUpdates_one": "{{count}} aggiornamento di PR",
+        "prUpdates_many": "{{count}} aggiornamenti di PR",
+        "prUpdates_other": "{{count}} aggiornamenti di PR",
+        "workflows_one": "{{count}} flusso di lavoro",
+        "workflows_many": "{{count}} flussi di lavoro",
+        "workflows_other": "{{count}} flussi di lavoro"
+      },
       "silentRun": {
         "checksOnce": "Controllato una volta",
         "checks_many": "Controllato {{count, number}} volte",

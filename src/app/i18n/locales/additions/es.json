@@ -2311,6 +2311,14 @@
         "hide_many": "Ocultar {{count}} mensajes",
         "hide_other": "Ocultar {{count}} mensajes"
       },
+      "threadActivityFold": {
+        "prUpdates_one": "{{count}} actualización de PR",
+        "prUpdates_many": "{{count}} actualizaciones de PR",
+        "prUpdates_other": "{{count}} actualizaciones de PR",
+        "workflows_one": "{{count}} flujo de trabajo",
+        "workflows_many": "{{count}} flujos de trabajo",
+        "workflows_other": "{{count}} flujos de trabajo"
+      },
       "silentRun": {
         "checksOnce": "Se comprobó una vez",
         "checks_many": "Se comprobó {{count, number}} veces",

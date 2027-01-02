@@ -246,7 +246,7 @@ This timing recipe is not an automated performance gate.
 | `scripts/e2e-rtc.sh`                                                                            | Start/stop LiveKit and MatrixRTC auth service per slot (`29200+n`..`29500+n`)                                                      |
 | `scripts/agent-stack/stack.py` (`just agent-stack`)                                             | Run a real MindRoom backend (`stub`, `real`, or `live` model) against a slot's homeserver                                          |
 | `scripts/push-gate.sh`                                                                          | Pre-push verification gate on a commit archive: build + budget, `tsc`, `strict`, `lint`, `vitest`, secret scan, and 15 smoke specs |
-| `scripts/test-e2e-docker-matrix.sh`, `test-e2e-mindroom.sh`                                     | Convenience wrappers that provision accounts, seed the fixture room, and run Playwright                                            |
+| `scripts/test-e2e-docker-matrix.sh`                                                             | Provision disposable Docker accounts, seed the fixture room, and run Playwright                                                    |
 | `scripts/license-check.mjs`, `watch/check_sdk_licenses.py`, `watch/e2e.py`, `reference/seed.py` | License allowlist checks (npm and Watch Rust SDK), Watch simulator E2E runner, and reference screenshot seeder                     |
 
 ### Isolated slots (`scripts/e2e-slot.sh`)
@@ -316,7 +316,7 @@ Runs all checks in parallel against a clean archive of `--rev` (default `HEAD`, 
 ### Convenience wrappers and verification pointers
 
 - **`scripts/test-e2e-docker-matrix.sh`**: starts standalone Docker Tuwunel (`e2e-matrix-up.sh`), registers 4 disposable accounts, seeds the fixture room, builds and serves `dist/` on port `28090` by default (`E2E_ENABLE_DEPLOYED_FIXTURE=1`; set `0` to skip), and runs Playwright.
-- **`scripts/test-e2e-mindroom.sh`**: legacy wrapper targeting lab (`mindroom.lab.mindroom.chat`) by default via SSH (`$MINDROOM_SSH_HOST`, default `mindroom`) and `scripts/with-mindroom-tunnel.sh` using disposable accounts on lab (not a disposable deployment); never use it for live testing, which runs on a fresh throwaway `live.py` deployment per `AGENTS.md`.
+- Run live tests on a fresh throwaway deployment from `~/repos/dev/scripts/live.py up --chat <this checkout>`, never on lab or production (see [AGENTS.md](../AGENTS.md)).
 - **`scripts/license-check.mjs`**: checks installed npm packages (including `MINDROOM_CLIENT_PLUGINS` directories) against the SPDX allowlist and named exceptions (`just license-check`).
 - **`scripts/watch/check_sdk_licenses.py`**: checks linked Rust crates in a `matrix-rust-sdk` checkout for `aarch64-apple-watchos` (called by `just watch-sdk`).
 - **`scripts/watch/e2e.py`**: runs DEBUG Apple Watch app scenarios (`voice`, `approve`, `ask`, `listen`, `resolve`, `long_thread`) in a watchOS simulator on macOS against an agent stack.

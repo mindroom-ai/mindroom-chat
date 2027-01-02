@@ -9,6 +9,7 @@ import { usePanePaused } from '../lib/hooks/usePaneCollapsed';
 import type { ScrollAnchorMemory } from '../ui/scrollAnchorMemory';
 import { CompactRoomView } from '../threads/overview/CompactRoomView';
 import { takeCompactFocusRequest } from '../threads/overview/compactFocusRequest';
+import { shouldExpandCompactDone } from '../threads/overview/compactThreadSections';
 import { useCompactHistoryAtEnd } from '../threads/overview/useCompactHistoryAtEnd';
 import type { RoomTimelineProps } from './RoomTimeline';
 import type { RoomSurfaceState } from './RoomSurface';
@@ -24,7 +25,7 @@ export function CompactRoomSurface({
   state: RoomSurfaceState;
 }) {
   const { room, eventId, focusEventInRoom, threadFilterState } = props;
-  const { resolved, statusMode, sortBy, sortDirection } = threadFilterState;
+  const { sortBy, sortDirection } = threadFilterState;
   const { threadIndex, openThread } = state;
   const paused = usePanePaused();
   const fallbackScrollStateRef = useRef<ScrollAnchorMemory>(new Map());
@@ -79,7 +80,7 @@ export function CompactRoomSurface({
         scopeStaleCleanup={hasChosenThreadFilters(threadFilterState, COMPACT_FILTER_DEFAULTS)}
         sectionsNow={state.threadSectionsShown ? threadIndex.snoozeNow : undefined}
         columnsMode={state.threadColumnsShown}
-        expandDone={resolved === 'include' && statusMode !== 'or'}
+        expandDone={shouldExpandCompactDone(threadFilterState)}
         emptyState={{
           filterState: threadFilterState,
           now: threadIndex.snoozeNow,

@@ -29,6 +29,15 @@ function AllThreadsListWithReturn(props: AllThreadsListProps) {
   );
 }
 
+export const stubSectionControls = (
+  foldedSections: AllThreadsListProps['sectionControls']['foldedSections'] = []
+): AllThreadsListProps['sectionControls'] => ({
+  foldedSections,
+  laterSort: undefined,
+  onToggleFold: vi.fn(),
+  onReorder: vi.fn(),
+});
+
 export const renderAllThreadsList = ({
   mx,
   rooms,
@@ -47,9 +56,7 @@ export const renderAllThreadsList = ({
   const baseProps: AllThreadsListProps = {
     entryKeys: entries.map(({ key }) => key),
     entryByKey: new Map(entries.map((entry) => [entry.key, entry])),
-    foldedSections: [],
-    onToggleSectionFold: vi.fn(),
-    onReorderSections: vi.fn(),
+    sectionControls: stubSectionControls(),
     roomsById: new Map(rooms.map((room) => [room.roomId, { room, name: room.name, kind: 'room' }])),
     showRoomBadge: true,
     snoozeNow: NOW,

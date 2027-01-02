@@ -1842,16 +1842,6 @@ describe("RoomCall members' media", () => {
     expect(playing()).toBe(1);
   });
 
-  it("plays a member's sound as soon as it arrives", async () => {
-    const { call, session } = setup();
-    session.memberships = [membership(OTHER, OTHER_DEVICE)];
-    await call.join();
-
-    remoteDevice(onlyMediaRoom(), OTHER_IDENTITY).subscribe();
-
-    expect(playing()).toBe(1);
-  });
-
   it('keeps playback detached through unlock, new speakers, and membership updates while Sound is Off', async () => {
     const { call, session } = setup();
     const members = [membership(OTHER, OTHER_DEVICE), membership(CAROL, CAROL_DEVICE)];

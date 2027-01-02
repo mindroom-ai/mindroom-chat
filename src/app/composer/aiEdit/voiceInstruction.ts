@@ -2,7 +2,7 @@ import type { createStore } from 'jotai';
 import { untilAborted } from '../../computer/clientSessions';
 import { instructionMicAtom, liveCaptureAtom } from '../capture/liveCapture';
 import {
-  createDefaultDictationCaptureFactory,
+  startDictationAudioCapture,
   type DictationCaptureHandle,
 } from '../dictation/dictationAudioCapture';
 import { DICTATION_SAMPLE_RATE, encodePcm16Wav } from '../dictation/dictationSegmenter';
@@ -41,7 +41,7 @@ export const voiceInstruction = (
     const frames: Float32Array[] = [];
     let samples = 0;
     try {
-      const opening = createDefaultDictationCaptureFactory({})({
+      const opening = startDictationAudioCapture({
         signal,
         onTrackEnded: () => mic.abort(trackEnded),
         onFrame: (frame) => {

@@ -1,5 +1,5 @@
 import type { MatrixEvent } from 'matrix-js-sdk';
-import { getReadableContent } from '../../matrix/room';
+import { getDisplayedContent } from '../../matrix/room';
 import { NO_KEYS, questionOptionReactionKeys } from '../../matrix/protocol/interactiveQuestion';
 import { useMessageRenderer } from '../../plugins/messageRenderers';
 
@@ -22,7 +22,7 @@ export const useHiddenQuestionReactions = (
           roomId,
           type: targetEvent.getType(),
           sender,
-          content: getReadableContent(targetEvent),
+          content: getDisplayedContent(targetEvent),
         }
       : undefined,
     viewerId

@@ -21,6 +21,7 @@ import { ThreadApprovalQueue } from '../approvals/ThreadApprovalControls';
 import { ThreadApprovalProvider } from '../approvals/ThreadApprovalProvider';
 import { BackgroundJobsBar } from '../background-jobs/BackgroundJobsBar';
 import { reportBoundaryError } from '../bug-reports/error-reporting/errorReporting';
+import { crampedReplyDraftCap } from '../editor/Editor.css';
 import {
   isConfirmedMatrixEventId,
   isLocalEchoEventId,
@@ -125,6 +126,21 @@ const measureUploadInset = (
   }
 };
 
+// Only move the draft's own scrollport, leaving the selection and page in place.
+const revealClippedReplyCaret = (port: HTMLElement) => {
+  const { activeElement } = port.ownerDocument;
+  const selection = port.ownerDocument.getSelection();
+  if (!port.contains(activeElement) || !selection?.isCollapsed) return;
+  if (!activeElement?.contains(selection.anchorNode)) return;
+  if (!getComputedStyle(port).getPropertyValue(crampedReplyDraftCap)) return;
+  const caret = selection.getRangeAt(0).getBoundingClientRect();
+  if (caret.height === 0) return;
+  const top = port.getBoundingClientRect().top + port.clientTop;
+  const bottom = top + port.clientHeight;
+  if (caret.bottom > bottom) port.scrollTop += Math.ceil(caret.bottom - bottom);
+  else if (caret.top < top) port.scrollTop -= Math.ceil(top - caret.top);
+};
+
 /**
  * Keeps the physical header, composer and footer heights and any upload clearance on the box.
  * The scroll areas and overlays use them to stay clear of the conversation chrome. Measure anew
@@ -165,6 +181,10 @@ const useOverlayInsets = (
     const area = areaRef.current;
     if (!area || typeof ResizeObserver === 'undefined') return undefined;
     const stack = getUploadStack(footerRef.current);
+    const draft = footerRef.current?.querySelector<HTMLElement>(
+      ':scope[data-footer-of="thread"] [data-composer-editor-scrollport]'
+    );
+    let draftHeight = draft?.clientHeight ?? 0;
     const measure = () =>
       measureOverlayInsets(area, headerRef.current, footerRef.current, dockRef.current);
     let footerHeight = measure();
@@ -172,6 +192,9 @@ const useOverlayInsets = (
     let frame = 0;
     const observer = new ResizeObserver(() => {
       footerHeight = measure();
+      const height = draft?.clientHeight ?? 0;
+      if (draft && height > 0 && height < draftHeight) revealClippedReplyCaret(draft);
+      draftHeight = height;
       // Publish before the next resize delivery so the shallower footer probe can pin the end.
       if (!stack || frame) return;
       frame = requestAnimationFrame(() => {
@@ -184,6 +207,7 @@ const useOverlayInsets = (
       if (ref.current) observer.observe(ref.current, { box: 'border-box' });
     });
     if (stack) observer.observe(stack, { box: 'border-box' });
+    if (draft) observer.observe(draft);
     return () => {
       observer.disconnect();
       cancelAnimationFrame(frame);

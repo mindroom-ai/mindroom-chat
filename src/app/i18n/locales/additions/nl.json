@@ -2275,6 +2275,12 @@
         "hide_one": "{{count}} bericht verbergen",
         "hide_other": "{{count}} berichten verbergen"
       },
+      "threadActivityFold": {
+        "prUpdates_one": "{{count}} pullrequestupdate",
+        "prUpdates_other": "{{count}} pullrequestupdates",
+        "workflows_one": "{{count}} workflow",
+        "workflows_other": "{{count}} workflows"
+      },
       "silentRun": {
         "checksOnce": "Eén keer gecontroleerd",
         "checks_one": "{{count, number}} keer gecontroleerd",

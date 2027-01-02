@@ -2,7 +2,8 @@ import { useState } from 'react';
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Icon, Icons } from 'folds';
-import { THINKING_GLOW_MS, withReasoning } from './Reasoning';
+import { renderReplyReasoning } from '../test-utils/renderReplyReasoning';
+import { THINKING_GLOW_MS } from './Reasoning';
 import { OutlineComet } from './OutlineComet';
 import { ToolCallsCogContext } from './toolCallStatus';
 
@@ -47,7 +48,7 @@ describe('reasoning header', () => {
 
   const toggle = (content: Record<string, unknown>) => {
     act(() => {
-      renderer = create(<>{withReasoning(content, <p>Answer</p>, {})}</>, {
+      renderer = create(<>{renderReplyReasoning(content, <p>Answer</p>)}</>, {
         // Each button records its class when it takes the focus.
         createNodeMock: (element: React.ReactElement<Record<string, unknown>>) =>
           element.type === 'button'
@@ -154,14 +155,13 @@ describe('reasoning header', () => {
     });
 
     const live = (reasoning: string) =>
-      withReasoning(
+      renderReplyReasoning(
         {
           body: 'Thinking...',
           'io.mindroom.stream_status': 'streaming',
           'io.mindroom.live_reasoning': reasoning,
         },
-        <p>Answer</p>,
-        {}
+        <p>Answer</p>
       );
     const comet = () => parts(renderer!.root.findByProps({ className: 'Toggle' }))[0];
 
@@ -200,10 +200,9 @@ describe('reasoning header', () => {
       act(() => {
         renderer = create(
           <>
-            {withReasoning(
+            {renderReplyReasoning(
               { body: 'Thinking...', 'io.mindroom.stream_status': 'streaming' },
-              <p>Answer</p>,
-              {}
+              <p>Answer</p>
             )}
           </>
         );
@@ -226,14 +225,13 @@ describe('reasoning header', () => {
       act(() =>
         renderer!.update(
           <>
-            {withReasoning(
+            {renderReplyReasoning(
               {
                 body: 'Answer',
                 'io.mindroom.stream_status': 'completed',
                 'io.mindroom.reasoning': { text: 'Comparing options', duration_ms: 900 },
               },
-              <p>Answer</p>,
-              {}
+              <p>Answer</p>
             )}
           </>
         )
@@ -287,7 +285,7 @@ describe('reasoning header', () => {
       act(() => {
         renderer = create(
           <ToolCallsCogContext value={cog}>
-            {withReasoning(content, <p>Answer</p>, {})}
+            {renderReplyReasoning(content, <p>Answer</p>)}
           </ToolCallsCogContext>
         );
       });
@@ -340,10 +338,9 @@ describe('reasoning header', () => {
       act(() => {
         renderer = create(
           <>
-            {withReasoning(
+            {renderReplyReasoning(
               { body: 'Answer', 'io.mindroom.stream_status': 'completed' },
-              <p>Answer</p>,
-              {}
+              <p>Answer</p>
             )}
           </>
         );
@@ -360,10 +357,9 @@ describe('reasoning header', () => {
     const body = <Body />;
     const show = ({ cog, ...extra }: Record<string, unknown>) => (
       <ToolCallsCogContext value={cog ? <button>1</button> : null}>
-        {withReasoning(
+        {renderReplyReasoning(
           { body: 'Answer', 'io.mindroom.stream_status': 'streaming', ...extra },
-          body,
-          {}
+          body
         )}
       </ToolCallsCogContext>
     );

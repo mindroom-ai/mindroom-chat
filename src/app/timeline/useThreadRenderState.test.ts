@@ -16,15 +16,23 @@ import {
   ThreadEvent,
 } from 'matrix-js-sdk';
 import { act, create, ReactTestRenderer } from 'react-test-renderer';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useThreadRenderState } from './useThreadRenderState';
 import { useMessageEditDraft } from '../messages/edit/useMessageEditDraft';
 import {
   createThreadFirstPaintGate,
+  THREAD_FIRST_PAINT_CAP_MS,
   getTailLongTextSources,
 } from '../threads/open/threadOpenFirstPaint';
 import { hydrateCachedLongText } from '../event-store/cache/attachmentRepository';
+import { deferred } from '../threads/open/test-utils/deferred';
+import { queueDecryption } from '../matrix/client/decryptionQueue';
+import { getUnreadThreadReply } from '../event-store/threads/roomThreadList';
 
+vi.mock('../event-store/threads/roomThreadList', async (original) => {
+  const actual = await original<typeof import('../event-store/threads/roomThreadList')>();
+  return { ...actual, getUnreadThreadReply: vi.fn(actual.getUnreadThreadReply) };
+});
 vi.mock('../event-store/cache/attachmentRepository', async (original) => ({
   ...(await original<typeof import('../event-store/cache/attachmentRepository')>()),
   hydrateCachedLongText: vi.fn(async () => ({})),
@@ -166,6 +174,7 @@ type HarnessProps = {
   thread: Thread | null;
   threadInitialCacheHydrated: boolean;
   threadFirstPaintHeld?: boolean;
+  decryptOpenKey?: string;
   prefixEvents?: MatrixEvent[];
   forkAt?: string;
   onRender: (snapshot: HookSnapshot) => void;
@@ -606,6 +615,212 @@ describe('useThreadRenderState', () => {
     ]);
 
     renderer.unmount();
+  });
+
+  it('holds an encrypted cached tail until its rows and applied edit settle', async () => {
+    const root = makeMessageEvent('$root', 0);
+    const eventAt = (ts: number) => makeThreadReplyEvent(`$reply-${ts}`, ts, '$root');
+    const replies = Array.from({ length: 22 }, (_, i) => eventAt(i + 1));
+    const pending = replies.slice(2).map(
+      (event) =>
+        new MatrixEvent({
+          ...event.event,
+          type: EventType.RoomMessageEncrypted,
+        })
+    );
+    const edit = new MatrixEvent({
+      ...makeEditEvent('$edit', 25, '$reply-22').event,
+      type: EventType.RoomMessageEncrypted,
+    });
+    pending.at(-1)?.makeReplaced(edit);
+    const thread = makeThread(root, [root, ...replies.slice(0, 2), ...pending]);
+    const room = Object.assign(makeRoom(root), {
+      getThread: () => thread,
+      hasEncryptionStateEvent: () => true,
+    });
+    const unseal = deferred<void>();
+    const unsealEdit = deferred<void>();
+    const attempts = new Map<MatrixEvent, Promise<void>>();
+    const crypto = {
+      decryptEvent: async (event: MatrixEvent) => {
+        await (event === edit
+          ? unsealEdit.promise
+          : pending.includes(event)
+            ? unseal.promise
+            : new Promise(() => undefined));
+        if (event === pending[0]) throw new Error('key unavailable');
+        return { clearEvent: { type: EventType.RoomMessage, content: event.getWireContent() } };
+      },
+    };
+    Object.assign(room.client, {
+      getCrypto: () => crypto,
+      decryptEventIfNeeded: (event: MatrixEvent) => {
+        const attempt = event.attemptDecryption(crypto as never);
+        attempts.set(event, attempt);
+        return attempt;
+      },
+    });
+    const props = {
+      room,
+      roomTimelineSet: makeTimelineSet(),
+      threadId: '$root',
+      thread,
+      threadInitialCacheHydrated: true,
+      decryptOpenKey: 'latest',
+    };
+    vi.useFakeTimers();
+    const { getSnapshot, update, renderer } = renderHookHarness(props);
+    try {
+      expect(getSnapshot()).toMatchObject({
+        threadEvents: [],
+        ownThreadEvents: [],
+        threadInitialRenderMode: 'loading',
+      });
+      expect(getSnapshot().getThreadRenderEvents('$root')).toHaveLength(23);
+      await act(async () => {
+        unseal.resolve();
+        await Promise.all(pending.map((event) => attempts.get(event)));
+      });
+      expect(getSnapshot().threadEvents).toEqual([]);
+      expect(pending[0]?.isDecryptionFailure()).toBe(true);
+      await act(async () => {
+        unsealEdit.resolve();
+        await attempts.get(edit);
+      });
+      expect(getSnapshot().threadEvents).toEqual([root, ...replies.slice(0, 2), ...pending]);
+
+      const newest = new MatrixEvent({
+        ...eventAt(30).event,
+        type: EventType.RoomMessageEncrypted,
+      });
+      act(() => getSnapshot().setSupplementalThreadEvents('$root', [newest]));
+      expect(getSnapshot().threadEvents).toContain(newest);
+      update({ ...props, decryptOpenKey: 'reopened' });
+      expect(getSnapshot().threadEvents).toEqual([]);
+      const decryptOlder = vi.fn((_event: MatrixEvent) => new Promise<never>(() => {}));
+      const queue = { decryptEvent: decryptOlder };
+      queueDecryption(createClient({ baseUrl: 'https://example.org' }), queue);
+      void queue.decryptEvent(eventAt(1));
+      act(() => void vi.advanceTimersByTime(THREAD_FIRST_PAINT_CAP_MS - 1));
+      expect(getSnapshot().threadEvents).toEqual([]);
+      act(() => void vi.advanceTimersByTime(1));
+      expect(getSnapshot().threadEvents).toContain(newest);
+      expect(decryptOlder).not.toHaveBeenCalled();
+      act(() => void vi.runAllTimers());
+      expect(decryptOlder).toHaveBeenCalledOnce();
+      update({ ...props, decryptOpenKey: 'another visit' });
+      expect(getSnapshot().threadEvents).toEqual([]);
+      update({ ...props, decryptOpenKey: undefined });
+      expect(getSnapshot().threadEvents).toContain(newest);
+      expect(newest.listenerCount(MatrixEventEvent.Decrypted)).toBe(0);
+      act(() => void vi.runAllTimers());
+      expect(vi.getTimerCount()).toBe(0);
+      Object.assign(room, { hasEncryptionStateEvent: () => false });
+      update({ ...props, decryptOpenKey: 'unencrypted' });
+      expect(getSnapshot().threadEvents).toContain(newest);
+    } finally {
+      act(() => renderer.unmount());
+      vi.useRealTimers();
+    }
+  });
+
+  describe('of an encrypted thread whose first SDK reply is readable', () => {
+    beforeEach(() => {
+      vi.mocked(getUnreadThreadReply).mockReturnValue(undefined);
+    });
+    afterEach(() => {
+      vi.mocked(getUnreadThreadReply).mockReset();
+    });
+
+    const open = (held: boolean) => {
+      const root = makeMessageEvent('$root', 0);
+      const readable = makeThreadReplyEvent('$readable', 1, '$root');
+      const thread = makeThread(root, [root, readable]);
+      const attempted: MatrixEvent[] = [];
+      const room = Object.assign(makeRoom(root), {
+        getThread: () => thread,
+        hasEncryptionStateEvent: () => true,
+      });
+      Object.assign(room.client, {
+        getCrypto: () => ({}),
+        getUserId: () => '@reader:example.org',
+        decryptEventIfNeeded: (event: MatrixEvent) => {
+          attempted.push(event);
+          return new Promise(() => undefined);
+        },
+      });
+      const props = {
+        room,
+        roomTimelineSet: makeTimelineSet(),
+        threadId: '$root',
+        thread,
+        threadInitialCacheHydrated: false,
+        decryptOpenKey: 'latest',
+      };
+      const harness = renderHookHarness(props);
+      // The open starts in the layout effects of the commit that first has the SDK reply.
+      if (held) harness.update({ ...props, threadFirstPaintHeld: true });
+      const cached = new MatrixEvent({
+        ...makeThreadReplyEvent('$cached', 2, '$root').event,
+        type: EventType.RoomMessageEncrypted,
+      });
+      const append = (...events: MatrixEvent[]) =>
+        act(() => harness.getSnapshot().setSupplementalThreadEvents('$root', events));
+      const release = () => harness.update({ ...props, threadInitialCacheHydrated: true });
+      return { ...harness, readable, cached, attempted, append, release };
+    };
+
+    it('asks for the cached tail while the open holds its rows, then waits for it', () => {
+      const f = open(true);
+      f.append(f.cached);
+      expect(f.attempted).toContain(f.cached);
+      expect(f.getSnapshot().threadEvents).toEqual([]);
+      // A deletion reaches a held row through this index.
+      expect(f.getSnapshot().ownThreadEventIndexMapRef.current.has('$cached')).toBe(true);
+      f.release();
+      expect(f.getSnapshot()).toMatchObject({
+        threadEvents: [],
+        threadInitialRenderMode: 'loading',
+      });
+      f.renderer.unmount();
+    });
+
+    it('does not take an edit or a title notice for a reply newer than the unread one', () => {
+      const f = open(true);
+      vi.mocked(getUnreadThreadReply).mockReturnValue(f.cached);
+      const title = { msgtype: 'm.notice', 'io.mindroom.thread_summary': { summary: 'Title' } };
+      f.append(
+        f.cached,
+        makeEditEvent('$edit', 3, '$readable'),
+        makeThreadReplyEvent('$title', 4, '$root', title)
+      );
+      f.release();
+      expect(f.getSnapshot().threadEvents).toEqual([]);
+      f.renderer.unmount();
+    });
+
+    it('keeps rows that painted when undecrypted ones arrive', () => {
+      const f = open(false);
+      f.append(f.cached);
+      f.release();
+      expect(f.getSnapshot().threadEvents).toContain(f.readable);
+      expect(f.getSnapshot().threadEvents).toContain(f.cached);
+      f.renderer.unmount();
+    });
+
+    it('stops waiting at the limit even when the page renders late', () => {
+      vi.useFakeTimers();
+      try {
+        const f = open(true);
+        f.append(f.cached);
+        f.release();
+        act(() => void vi.advanceTimersByTime(THREAD_FIRST_PAINT_CAP_MS * 2));
+        expect(f.getSnapshot().threadEvents).toContain(f.cached);
+        f.renderer.unmount();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 
   it('reads a thread model made after the last render, so the gate awaits its reply', async () => {

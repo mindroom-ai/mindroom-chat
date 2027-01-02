@@ -8,7 +8,12 @@ import {
 import { color, config } from 'folds';
 import * as approvals from '../approvals/ThreadApprovals.css';
 import { logoRing as rowBackground, logoSize } from '../subagents/RunLogo.css';
-import { compactJumpArea, roomArea } from '../ui/styles/roomArea.css';
+import {
+  compactJumpArea,
+  crampedPhoneReply,
+  phoneThreadReply,
+  roomArea,
+} from '../ui/styles/roomArea.css';
 import { composerStackGap } from '../ui/styles/RoomOverlay.css';
 import { touchTarget } from '../ui/styles/touchTarget';
 import { InlineTyping } from './InlineTyping.css';
@@ -214,6 +219,9 @@ export const Jobs = style({
   overflowX: 'hidden',
   overflowY: 'auto',
 });
+
+// Safari's visual-only keyboard does not shrink vh. Bound the list by the room it can cover.
+globalStyle(`${phoneThreadReply} ${Jobs}`, crampedPhoneReply({ maxHeight: 'min(45cqh, 22rem)' }));
 
 export const JobList = style({ listStyle: 'none', margin: 0, padding: 0 });
 

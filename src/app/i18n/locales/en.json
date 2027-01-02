@@ -2767,6 +2767,9 @@
     },
     "threads": {
       "compactRoomView": {
+        "sortLater": "Sort Later",
+        "laterLastReply": "Last reply",
+        "laterNextUp": "Next up",
         "noThreads": "No threads"
       },
       "compactThreadCard": {

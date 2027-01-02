@@ -117,6 +117,15 @@ type ReadReceiptControllerOptions = {
 const EMPTY_EVENTS: readonly MatrixEvent[] = [];
 type ReadContext = ReadReceiptControllerOptions;
 
+// A remote receipt may close the gap even while the reading divider stays detached.
+const seenMarkerId = (
+  context: ReadContext,
+  currentMarker: ReadContext['unreadInfo']
+): string | undefined =>
+  currentMarker?.inLiveTimeline
+    ? currentMarker.readUptoEventId
+    : context.readUptoEventIdRef?.current;
+
 /**
  * Whether the reader has seen the newest rows of the room: they have no read marker yet, or the
  * loaded chain that holds the marker runs forward into the live timeline. A marker that is not
@@ -214,7 +223,6 @@ export const useTimelineReadReceiptController = (
     latestAtTop = false,
     hideActivity,
     mx,
-    readUptoEventIdRef,
     room,
     setAtBottom,
     threadEventsLength = 0,
@@ -299,7 +307,10 @@ export const useTimelineReadReceiptController = (
     if (!report || !report.isIntersecting || !atLiveEndRef.current || !readerSees()) return;
     const context = contextRef.current;
     if (context.threadId) readThreadOnceLanded(context, stillReading);
-    else readRoomOnNextFrame(context, readUptoEventIdRef?.current, stillReading);
+    else if (context.readsMainTimeline !== false) {
+      const currentMarker = getRoomUnreadInfo(context.room);
+      readRoomOnNextFrame(context, seenMarkerId(context, currentMarker), stillReading);
+    }
   };
   const observer = useIntersectionObserver(handleAnchorReports, getObserverOptions, getAnchor);
   const readEdgeObserver = useIntersectionObserver(
@@ -333,7 +344,8 @@ export const useTimelineReadReceiptController = (
       }
       if (context.readsMainTimeline === false) return;
       const marker = context.unreadInfo;
-      const readUptoEventId = readUptoEventIdRef?.current;
+      const currentMarker = getRoomUnreadInfo(context.room);
+      const readUptoEventId = seenMarkerId(context, currentMarker);
       if (!marker?.inLiveTimeline) {
         if (atBottomRef.current) readRoomOnNextFrame(context, readUptoEventId, stillReading);
         return;
@@ -345,7 +357,7 @@ export const useTimelineReadReceiptController = (
       )
         return;
       // The divider stays after reading. Only jump if it still marks the unread boundary.
-      if (getRoomUnreadInfo(room)?.readUptoEventId !== marker.readUptoEventId) {
+      if (currentMarker?.readUptoEventId !== marker.readUptoEventId) {
         readRoomOnNextFrame(context, readUptoEventId, stillReading);
         return;
       }
@@ -354,7 +366,7 @@ export const useTimelineReadReceiptController = (
       void context.handleOpenEvent(marker.readUptoEventId, false, (accepted) => {
         if (!classicRows) return;
         const read = () =>
-          readRoomOnNextFrame(context, readUptoEventIdRef?.current, stillReading, false);
+          readRoomOnNextFrame(context, context.readUptoEventIdRef?.current, stillReading, false);
         // An accepted jump may stay put, or start after the first rest.
         const readOnceLanded = (rests: number) => {
           void waitForScrollQuiescence(getScrollElement() ?? null).then(() => {
@@ -366,15 +378,7 @@ export const useTimelineReadReceiptController = (
         else read();
       });
     },
-    [
-      atBottomRef,
-      atLiveEndRef,
-      contextRef,
-      getScrollElement,
-      readerSees,
-      readUptoEventIdRef,
-      stillReading,
-    ]
+    [atBottomRef, atLiveEndRef, contextRef, getScrollElement, readerSees, stillReading]
   );
   useDocumentFocusChange(handleWindowFocus);
   // Coming back into sight counts as coming back to the window.

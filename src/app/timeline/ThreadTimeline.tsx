@@ -238,6 +238,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     [finishReadingPlace, restore]
   );
   const visitOpensAtLatest = !eventId && !restore && !isLocalEchoEventId(threadId);
+  const [holdDecryptions] = useViewScopedState(visit, () => visitOpensAtLatest && !forkAt);
   const crossRoomForkTarget =
     props.forkTargetRoom?.roomId !== room.roomId ? props.forkTargetRoom : undefined;
   const env = useTimelineEnvironment();
@@ -391,6 +392,7 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     threadInitialCacheHydrated: session.snapshot.open.initialCacheHydrated,
     threadInitialSdkLoaded: session.snapshot.open.sdkReady,
     threadFirstPaintHeld: session.snapshot.open.firstPaintHeld,
+    decryptOpenKey: holdDecryptions ? visit : undefined,
     timelineRevision: session.snapshot.timelineRevision,
     detachedTarget: session.snapshot.open.detachedTarget,
     debugTraceId: threadDebugTraceId,
@@ -1103,8 +1105,9 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
     ]
   );
   const routeFoldTarget = useMemo(() => ({ eventId }), [eventId]);
-  const quiet = useMemo(
-    () => ({
+  const quiet = useMemo(() => {
+    const { workflowRunShelves, ...protectedRows } = groupRows;
+    return {
       room,
       mx,
       timelineSetFor: groupRows.timelineSetFor,
@@ -1112,13 +1115,16 @@ export function ThreadTimeline(props: Omit<RoomTimelineProps, 'threadId'> & { th
       isSkipped: scheduledTurns.isSkipped,
       breakBefore: (_event: MatrixEvent, index: number) => index - 1 === threadLoadOlderAt,
       audits: silentRuns,
+      activity: {
+        workflows: workflowRunShelves,
+        splitBefore: groupRows.splitGroupBefore,
+      },
       protects: (event: MatrixEvent, id: string) =>
         groupRows.forkPrefixEventIds.has(id) ||
         !!pluginGroups?.byAnchor.has(id) ||
-        keepsGroupedSourceRow(groupRows, event, id),
-    }),
-    [groupRows, mx, pluginGroups, room, scheduledTurns, silentRuns, threadLoadOlderAt]
-  );
+        keepsGroupedSourceRow(protectedRows, event, id),
+    };
+  }, [groupRows, mx, pluginGroups, room, scheduledTurns, silentRuns, threadLoadOlderAt]);
   const turnFolds = useThreadTurnFolds({
     room,
     threadId,

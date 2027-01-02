@@ -12,6 +12,7 @@ import {
   type TodoPokeInfo,
 } from '../../matrix/protocol/todoPoke';
 import * as customHtmlCss from '../../rich-text/CustomHtml.css';
+import { getReactCustomHtmlParser, LINKIFY_OPTS } from '../html/react-custom-html-parser';
 import { RenderMessageContent } from './RenderMessageContent';
 
 const hydrationMocks = vi.hoisted(() => ({
@@ -112,8 +113,11 @@ describe('RenderMessageContent todo poke', () => {
               getContent={(() => content) as never}
               urlPreview={false}
               highlightRegex={highlightRegex}
-              htmlReactParserOptions={{}}
-              linkifyOpts={{}}
+              htmlReactParserOptions={getReactCustomHtmlParser(mx, mEvent.getRoomId(), {
+                linkifyOpts: LINKIFY_OPTS,
+                highlightRegex,
+              })}
+              linkifyOpts={LINKIFY_OPTS}
             />
           </ClientConfigProvider>
         </MatrixClientProvider>
@@ -131,12 +135,9 @@ describe('RenderMessageContent todo poke', () => {
     await renderPoke(AGENT, /changelog/gi);
     expect(container.querySelector('[data-todo-poke-stub]')).toBeNull();
     expect(container.textContent).toContain('Publish API changelog');
-    const highlighted = Array.from(container.querySelectorAll('span')).find(
-      (span) =>
-        span.textContent === 'changelog' &&
-        (span.className === customHtmlCss.highlightText || span.style.borderRadius === '0.2em')
+    expect(container.querySelector(`.${customHtmlCss.highlightText}`)?.textContent).toBe(
+      'changelog'
     );
-    expect(highlighted).toBeDefined();
 
     await renderPoke('@person:example.org');
     expect(container.querySelector('[data-todo-poke-stub]')).toBeNull();

@@ -1,5 +1,6 @@
 import type { ClientSessions } from '../../computer/clientSessions';
 import { abortDeadline } from '../../lib/combineAbortSignals';
+import { abortableDelay } from '../../lib/waitForScheduledWork';
 import {
   TranscriptionApiError,
   TranscriptionClient,
@@ -8,7 +9,7 @@ import {
   type TranscriptCall,
   type TranscriptionRoutes,
 } from './api';
-import { pollLiveCall, sleep } from './liveCallPoll';
+import { pollLiveCall } from './liveCallPoll';
 import { startSpeechCapture, type SpeechCapture, type SpeechStretch } from './speechCapture';
 import type { LiveUpdate } from './transcriptionState';
 
@@ -44,7 +45,6 @@ export type CallTranscriberOptions = {
    * answers each Pause with.
    */
   onUpdate: (update: LiveUpdate) => void;
-  startCapture?: typeof startSpeechCapture;
 };
 
 /** Each room's last leave; a new join there waits for it. */
@@ -62,20 +62,15 @@ export class CallTranscriber {
 
   private readonly client: TranscriptionClient;
 
-  private readonly startCapture: typeof startSpeechCapture;
-
   private readonly stopLeavingAtSignOut: () => void;
 
   private status: TranscriberStatus = 'joining';
 
-  /** The call the last answered check-in named. */
-  private callId?: string;
-
   /**
-   * A check-in succeeded. Until then, failures other than an explicit conflict stay silent:
-   * a server from before this feature refuses these routes (its cross-origin rules), and is not down.
+   * The call the last successful check-in named. Until the first success, failures other than an
+   * explicit conflict stay silent: older servers refuse these routes, and are not down.
    */
-  private answered = false;
+  private callId?: string;
 
   /** No check-in before this time, which MindRoom asked for with `Retry-After`. */
   private notBefore = 0;
@@ -129,7 +124,6 @@ export class CallTranscriber {
   constructor(options: CallTranscriberOptions) {
     this.options = options;
     this.client = new TranscriptionClient(options.sessions);
-    this.startCapture = options.startCapture ?? startSpeechCapture;
     // Sign-out leaves before revoking the session, without waiting for uploads.
     this.stopLeavingAtSignOut = options.sessions.beforeRevoke(() => this.end(true));
   }
@@ -286,7 +280,6 @@ export class CallTranscriber {
     try {
       const call = await this.client.join(this.options.roomId, undefined, REQUEST_TIMEOUT_MS);
       if (this.status === 'off') return;
-      this.answered = true;
       this.callId = call.id;
       this.applyAnswer(call);
       this.setStatus('transcribing');
@@ -296,7 +289,7 @@ export class CallTranscriber {
       else if (error instanceof TranscriptionApiError && error.code === 'too-many-requests') {
         if (!this.ending) this.retryJoin(error.retryAfterMs ?? DEFAULT_RETRY_AFTER_MS);
       } else if (
-        this.answered ||
+        this.callId !== undefined ||
         (error instanceof TranscriptionApiError &&
           error.status === 409 &&
           error.code === 'call-in-progress')
@@ -366,7 +359,7 @@ export class CallTranscriber {
     if (!wanted) return;
     let capture: SpeechCapture;
     try {
-      capture = await this.startCapture(wanted, (stretch) => this.queue(stretch));
+      capture = await startSpeechCapture(wanted, (stretch) => this.queue(stretch));
     } catch {
       // Capture could not start; the next change of microphone tries again.
       return;
@@ -410,7 +403,7 @@ export class CallTranscriber {
             error.code === 'too-many-requests'
           ) {
             const wait = Math.min(error.retryAfterMs ?? DEFAULT_RETRY_AFTER_MS, MAX_RETRY_AFTER_MS);
-            if (!(await sleep(wait, timeout.signal))) return;
+            if (!(await abortableDelay(wait, timeout.signal))) return;
             continue;
           }
           this.routeFailed(error);

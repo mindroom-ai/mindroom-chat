@@ -333,7 +333,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
       });
       renderedListHeight = controller.virtualizer.getTotalSize();
       const rows = controller.virtualizer.getVirtualItems();
-      if (rows.length) firstRows ??= rows.map((row) => row.index);
+      if (keys.length && rows.length) firstRows ??= rows.map((row) => row.index);
 
       const onReaderGesture = useReaderGestureNotification({
         readerScrolledRef,
@@ -550,7 +550,7 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
       bottomFollow,
       paginateBack,
       initialKeys,
-      firstRows,
+      readFirstRows: () => firstRows,
       render,
       clearReaderChoice: () => mounted.clearReaderChoice?.(),
       hasReaderChoice: () => mounted.hasReaderChoice?.(),
@@ -1459,10 +1459,22 @@ describe('thread end-anchoring delegates bottom-following to the thread pin hook
   );
 
   it('starts a long warm thread with the newest virtual rows, before the opening pin', async () => {
-    const { firstRows, initialKeys } = await mountThread(undefined, true);
-    expect(firstRows?.at(-1)).toBe(initialKeys.length - 1);
-    expect(firstRows?.[0]).toBeGreaterThan(100);
+    const { readFirstRows, initialKeys } = await mountThread(undefined, true);
+    expect(readFirstRows()?.at(-1)).toBe(initialKeys.length - 1);
+    expect(readFirstRows()?.[0]).toBeGreaterThan(100);
   });
+
+  it.each(['empty', 'spinner'] as const)(
+    'starts with the newest virtual rows when they follow a loading pane (%s)',
+    async (stub) => {
+      const { readFirstRows, render, scrollElement } = await mountThread(undefined, true, stub);
+      const keys = Array.from({ length: 192 }, (_, index) => `$m-${index}`);
+      render(keys);
+      expect(readFirstRows()?.at(-1)).toBe(keys.length - 1);
+      expect(readFirstRows()?.[0]).toBeGreaterThan(100);
+      expect(scrollElement.scrollTop).toBe(scrollElement.scrollHeight - scrollElement.clientHeight);
+    }
+  );
 
   it.each([false, true])(
     'places a preview after the first-paint hold only if opening still owns it (target: %s)',

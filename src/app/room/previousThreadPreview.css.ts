@@ -1,6 +1,7 @@
 import { style } from '@vanilla-extract/css';
 import { color, config } from 'folds';
 import { ReadingLayout } from '../messages/layout/layout.css';
+import { corner } from '../ui/styles/corners';
 import { composerGutter } from '../ui/styles/RoomOverlay.css';
 import { THREAD_HEADER_BOTTOM_GAP } from '../ui/styles/threadHeaderSpacing';
 
@@ -28,7 +29,7 @@ export const Mark = style({
   blockSize: '0.55rem',
   borderRadius: config.radii.Pill,
   selectors: {
-    '&:first-child': { aspectRatio: '1', blockSize: 'auto', borderRadius: config.radii.R400 },
+    '&:first-child': { aspectRatio: '1', blockSize: 'auto', borderRadius: corner.control },
     '&:nth-child(n+3)': { gridColumn: '1 / -1' },
   },
 });

@@ -16,6 +16,7 @@ import { ClientConfigProvider } from '../config/useClientConfig';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { registerTrustClient, setKnownMindroomAgents } from '../matrix/protocol/agentTrustStore';
 import { trustAgentsOfViewer } from '../matrix/protocol/untrustedContent';
+import * as customHtmlCss from '../rich-text/CustomHtml.css';
 import { OpenDestinationLinkContext } from '../rich-text/messageDestinationLinks';
 import { makeHighlightRegex } from './highlightRegex';
 import { SearchResultBody } from './SearchResultBody';
@@ -97,43 +98,48 @@ describe('SearchResultBody', () => {
     container.remove();
   });
 
-  it.each([false, true])('opens a destination from an edited threaded hit (snippet: %s)', (snippet) => {
-    const href = 'mindroom://ui/room/panel/members';
-    const body = snippet ? `${href} ${'more text '.repeat(80)}` : href;
-    const original: IEventWithRoomId = {
-      type: EventType.RoomMessage,
-      room_id: ROOM_ID,
-      event_id: '$original-reply',
-      sender: VIEWER,
-      origin_server_ts: 1000,
-      content: {
-        msgtype: MsgType.Text,
-        body: 'Original reply',
-        'm.relates_to': { rel_type: RelationType.Thread, event_id: '$thread' },
-      },
-    };
-    const originalReply = new MatrixEvent(original);
-    findEventById.mockImplementation((id) => (id === original.event_id ? originalReply : undefined));
-    renderHit({
-      ...original,
-      event_id: '$edited-reply',
-      origin_server_ts: 2000,
-      content: {
-        msgtype: MsgType.Text,
-        body: `* ${body}`,
-        'm.relates_to': { rel_type: RelationType.Replace, event_id: original.event_id },
-        'm.new_content': { msgtype: MsgType.Text, body },
-      },
-    });
-    const link = container.querySelector<HTMLAnchorElement>(`a[href="${href}"]`);
-    expect(link?.getAttribute('target')).toBeNull();
-    expect(openDestination).not.toHaveBeenCalled();
-    act(() => link?.click());
-    expect(openDestination).toHaveBeenCalledExactlyOnceWith(href, {
-      roomId: ROOM_ID,
-      threadId: '$thread',
-    });
-  });
+  it.each([false, true])(
+    'opens a destination from an edited threaded hit (snippet: %s)',
+    (snippet) => {
+      const href = 'mindroom://ui/room/panel/members';
+      const body = snippet ? `${href} ${'more text '.repeat(80)}` : href;
+      const original: IEventWithRoomId = {
+        type: EventType.RoomMessage,
+        room_id: ROOM_ID,
+        event_id: '$original-reply',
+        sender: VIEWER,
+        origin_server_ts: 1000,
+        content: {
+          msgtype: MsgType.Text,
+          body: 'Original reply',
+          'm.relates_to': { rel_type: RelationType.Thread, event_id: '$thread' },
+        },
+      };
+      const originalReply = new MatrixEvent(original);
+      findEventById.mockImplementation((id) =>
+        id === original.event_id ? originalReply : undefined
+      );
+      renderHit({
+        ...original,
+        event_id: '$edited-reply',
+        origin_server_ts: 2000,
+        content: {
+          msgtype: MsgType.Text,
+          body: `* ${body}`,
+          'm.relates_to': { rel_type: RelationType.Replace, event_id: original.event_id },
+          'm.new_content': { msgtype: MsgType.Text, body },
+        },
+      });
+      const link = container.querySelector<HTMLAnchorElement>(`a[href="${href}"]`);
+      expect(link?.getAttribute('target')).toBeNull();
+      expect(openDestination).not.toHaveBeenCalled();
+      act(() => link?.click());
+      expect(openDestination).toHaveBeenCalledExactlyOnceWith(href, {
+        roomId: ROOM_ID,
+        threadId: '$thread',
+      });
+    }
+  );
 
   it('refreshes an already displayed transcript when discovery grants and revokes trust', () => {
     const sender = '@scribe:example.org';
@@ -221,6 +227,33 @@ describe('SearchResultBody', () => {
     expect(container.textContent).toContain(fallbackErrorText);
   });
 
+  it('highlights formatted prose and code in a lightweight result', () => {
+    const context = 'Previous notes. '.repeat(50);
+    renderHit(
+      {
+        type: EventType.RoomMessage,
+        room_id: ROOM_ID,
+        event_id: '$lightweight-hit',
+        sender: VIEWER,
+        origin_server_ts: 1000,
+        content: {
+          msgtype: MsgType.Text,
+          body: `${context} A formatted answer with example code.`,
+          format: 'org.matrix.custom.html',
+          formatted_body: `<p>${context} A <em>formatted</em> answer with <code>formatted code</code>.</p>`,
+        },
+      },
+      ['formatted']
+    );
+
+    expect(container.querySelector(`em > .${customHtmlCss.highlightText}`)?.textContent).toBe(
+      'formatted'
+    );
+    expect(container.querySelector(`code > .${customHtmlCss.highlightText}`)?.textContent).toBe(
+      'formatted'
+    );
+  });
+
   it('highlights a steered reply in search without the timeline seam', () => {
     renderHit(
       {
@@ -242,7 +275,9 @@ describe('SearchResultBody', () => {
       ['answer']
     );
 
-    expect(container.querySelector('strong > span')?.textContent).toBe('answer');
+    expect(container.querySelector(`strong > .${customHtmlCss.highlightText}`)?.textContent).toBe(
+      'answer'
+    );
     expect(container.querySelector('[data-steered-seam]')).toBeNull();
   });
 });

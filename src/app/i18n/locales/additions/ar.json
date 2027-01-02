@@ -2419,6 +2419,20 @@
         "hide_many": "إخفاء ⁨{{count}}⁩ رسالة",
         "hide_other": "إخفاء ⁨{{count}}⁩ رسالة"
       },
+      "threadActivityFold": {
+        "prUpdates_zero": "⁨{{count}}⁩ تحديثات طلبات الدمج",
+        "prUpdates_one": "⁨{{count}}⁩ تحديث لطلب دمج",
+        "prUpdates_two": "⁨{{count}}⁩ تحديث لطلبات الدمج",
+        "prUpdates_few": "⁨{{count}}⁩ تحديثات لطلبات الدمج",
+        "prUpdates_many": "⁨{{count}}⁩ تحديثًا لطلبات الدمج",
+        "prUpdates_other": "⁨{{count}}⁩ تحديث لطلبات الدمج",
+        "workflows_zero": "⁨{{count}}⁩ سير عمل",
+        "workflows_one": "⁨{{count}}⁩ سير عمل",
+        "workflows_two": "⁨{{count}}⁩ مسار عمل",
+        "workflows_few": "⁨{{count}}⁩ مسارات عمل",
+        "workflows_many": "⁨{{count}}⁩ مسار عمل",
+        "workflows_other": "⁨{{count}}⁩ مسار عمل"
+      },
       "silentRun": {
         "checksOnce": "تم التحقق مرة واحدة",
         "checks_few": "تم التحقق ⁨{{count, number}}⁩ مرات",

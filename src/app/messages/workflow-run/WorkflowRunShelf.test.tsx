@@ -284,9 +284,9 @@ it('keeps confirmation and a pending Resume when the shelf is closed and reopene
   store.clear();
 });
 
-it('forwards a terminal edit to the open Graph panel without mounting the shelf', () => {
-  const first = workflowEvent(1);
+it.each([true, false])('forwards a terminal edit to Graph (shelf=%s)', (withShelf) => {
   const second = workflowEvent(2, { status: 'running' });
+  const rows = withShelf ? [workflowEvent(1), second] : [second];
   const { wrapper, store, jotai } = shelfHarness();
   const original = parseWorkflowRunCard(second.getContent())!;
   store.showCard(ROOM, AGENT, original, second.getTs());
@@ -295,7 +295,7 @@ it('forwards a terminal edit to the open Graph panel without mounting the shelf'
   });
   const showCard = vi.spyOn(store, 'showCard');
   const { result, rerender } = renderHook(useWorkflowRunShelfPlan, {
-    initialProps: shelfRows([first, second]),
+    initialProps: shelfRows(rows),
     wrapper,
   });
   expect(result.current.byAnchor.size).toBe(0);
@@ -315,8 +315,8 @@ it('forwards a terminal edit to the open Graph panel without mounting the shelf'
     { eventId: '$edit-run2', ts: START + 4000 }
   );
   second.makeReplaced(edit);
-  rerender(shelfRows([first, second, edit]));
-  expect([...result.current.hiddenEventIds]).toEqual(['$run2']);
+  rerender(shelfRows([...rows, edit]));
+  expect([...result.current.hiddenEventIds]).toEqual(withShelf ? ['$run2'] : []);
   expect(store.getView(ROOM, original.run)).toMatchObject({
     status: 'completed',
     graph: { log: ['Sample workflow finished'] },

@@ -7,6 +7,7 @@ import {
   REACTIVE_TRIGGER_DEDUPE_KEY,
   REACTIVE_TRIGGER_ID_KEY,
   SOURCE_KIND_KEY,
+  classifyPullRequestWake,
   readTriggerWake,
 } from './triggerWake';
 
@@ -267,5 +268,62 @@ describe('readTriggerWake', () => {
       prompt: 'Large webhook\n\n[Message continues in attached file]',
       rawBody: body,
     });
+  });
+});
+
+describe('classifyPullRequestWake', () => {
+  const payload = {
+    source_type: 'github_pr',
+    data: { items: [{ type: 'review', state: 'approved' }] },
+  };
+  const content = (body: string) => ({
+    msgtype: 'm.text',
+    body,
+    [SOURCE_KIND_KEY]: 'reactive_trigger',
+  });
+  const fenced = (json: unknown) =>
+    `Check whether CI failed or changes were requested.\nReactive trigger context: trigger=sample, source=github_pr\n<untrusted_event_data>\n\`\`\`json\n${JSON.stringify(json)}\n\`\`\`\n</untrusted_event_data>`;
+
+  const failedCheck = { type: 'ci_failure' };
+  it.each([
+    { items: payload.data.items, expected: 'routine' },
+    { items: [failedCheck], expected: 'routine' },
+    { items: [failedCheck, { type: 'comment' }], expected: 'routine' },
+    {
+      items: [failedCheck, { type: 'review', state: 'changes_requested' }],
+      expected: 'non-routine',
+    },
+  ])('uses the structured items, not the wording of the prompt ($items)', ({ items, expected }) => {
+    expect(classifyPullRequestWake(content(fenced({ ...payload, data: { items } })))).toBe(
+      expected
+    );
+    expect(classifyPullRequestWake(content('A pull request was updated.'))).toBeUndefined();
+  });
+
+  it('rejects JSON cut off mid-item and oversized data serialized as a string', () => {
+    const body = fenced(payload);
+    const cutOff = body.slice(0, body.indexOf('"approved"') + 4);
+    expect(classifyPullRequestWake(content(cutOff))).toBe('non-routine');
+    expect(classifyPullRequestWake(content(fenced({ ...payload, data: '[truncated]' })))).toBe(
+      'non-routine'
+    );
+  });
+
+  it.each([{ items: [null] }, { items: [{ type: 'review' }] }, { items: [] }])(
+    'rejects incomplete item lists (%j)',
+    ({ items }) => {
+      const incomplete = { ...payload, data: { ...payload.data, items } };
+      expect(classifyPullRequestWake(content(fenced(incomplete)))).toBe('non-routine');
+    }
+  );
+
+  it('accepts a direct external PR trigger with a complete payload', () => {
+    expect(
+      classifyPullRequestWake({
+        ...content(fenced({ data: payload.data })),
+        [SOURCE_KIND_KEY]: 'external_trigger',
+        [EXTERNAL_TRIGGER_KIND_KEY]: 'github_pr.pulse',
+      })
+    ).toBe('routine');
   });
 });

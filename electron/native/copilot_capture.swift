@@ -440,7 +440,8 @@ struct MouseEdge {
     var held: Bool
     var timestamp: TimeInterval
     var physical: Bool {
-        number > 0 && pid == 0 && state == CGEventSourceStateID.hidSystemState.rawValue && tag == 0 && clicks == 1
+        // Mouse event numbers are opaque signed IDs that must match exactly across both edges.
+        number != 0 && pid == 0 && state == CGEventSourceStateID.hidSystemState.rawValue && tag == 0 && clicks == 1
     }
 }
 

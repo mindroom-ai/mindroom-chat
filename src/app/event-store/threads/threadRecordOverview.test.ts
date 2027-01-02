@@ -1,7 +1,7 @@
 import { RoomMember } from 'matrix-js-sdk';
 import { describe, expect, it } from 'vitest';
 import type { ThreadFilterState, ThreadSortFreezeState } from './roomThreadOverviewModel';
-import type { ThreadRecord } from './types';
+import { getThreadRecordActivityTs } from './threadRecordActivity';
 import {
   computeThreadRecordStatusCounts,
   computeThreadRecordTagCounts,
@@ -9,10 +9,10 @@ import {
   filterThreadRecordRootIds,
   filterThreadRecordsBySearch,
   matchesThreadRecordFilterState,
-  getThreadRecordActivityTs,
   matchesThreadTimeFilter,
   resolveThreadRecordOverviewRootIds,
 } from './threadRecordOverview';
+import type { ThreadRecord } from './types';
 
 const makeResolvedRecord = (threadRootId: string): ThreadRecord => {
   const record = makeRecord(threadRootId);

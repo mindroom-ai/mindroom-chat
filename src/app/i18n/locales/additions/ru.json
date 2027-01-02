@@ -2347,6 +2347,16 @@
         "hide_many": "Скрыть {{count}} сообщений",
         "hide_other": "Скрыть {{count}} сообщения"
       },
+      "threadActivityFold": {
+        "prUpdates_one": "{{count}} обновление PR",
+        "prUpdates_few": "{{count}} обновления PR",
+        "prUpdates_many": "{{count}} обновлений PR",
+        "prUpdates_other": "{{count}} обновления PR",
+        "workflows_one": "{{count}} рабочий процесс",
+        "workflows_few": "{{count}} рабочих процесса",
+        "workflows_many": "{{count}} рабочих процессов",
+        "workflows_other": "{{count}} рабочего процесса"
+      },
       "silentRun": {
         "checksOnce": "Одна проверка",
         "checks_few": "{{count, number}} проверки",

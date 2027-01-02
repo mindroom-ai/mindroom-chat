@@ -739,6 +739,10 @@ vi.mock('../../matrix/matrix', () => ({
 vi.mock('../../matrix/room', async (importOriginal) => ({
   findPlacedEvent: (await importOriginal<typeof import('../../matrix/room')>()).findPlacedEvent,
   isReadableEdit: (await importOriginal<typeof import('../../matrix/room')>()).isReadableEdit,
+  getCurrentReplyPhase: (await importOriginal<typeof import('../../matrix/room')>())
+    .getCurrentReplyPhase,
+  getDisplayedContent: (await importOriginal<typeof import('../../matrix/room')>())
+    .getDisplayedContent,
   getReadableContent: (await importOriginal<typeof import('../../matrix/room')>())
     .getReadableContent,
   splitUserIdSuffix: (await importOriginal<typeof import('../../matrix/room')>()).splitUserIdSuffix,
@@ -1209,10 +1213,6 @@ vi.mock('../useThreadRenderState', () => ({
   }),
 }));
 
-// ISSUE-207 P2.3: eventRepository imports thread APIs directly from
-// `./cacheStore` (the shim modules are gone), so the mock target is
-// the cacheStore barrel. `loadLatestCachedThreadSummaryInfo` was dead
-// code and is no longer exported.
 const readCachedThreadSnapshotMock = vi.hoisted(() =>
   vi.fn(async () => ({ events: [], hasMoreBefore: false }))
 );

@@ -17,7 +17,7 @@ import { DecryptionError } from 'matrix-js-sdk/lib/common-crypto/CryptoBackend';
 import { DecryptionFailureCode } from 'matrix-js-sdk/lib/crypto-api';
 import { SyncAccumulator } from 'matrix-js-sdk/lib/sync-accumulator';
 import type { ISyncResponse } from 'matrix-js-sdk/lib/sync-accumulator';
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { closeClient, onClientClose } from './closeClient';
 import { isRoomMuted, roomMuteRule } from '../hooks/useRoomsNotificationPreferences';
 import { keepEncryptedRoomCounts } from './encryptedRoomCounts';
@@ -195,6 +195,12 @@ const settle = async () => {
 
 const clients: MatrixClient[] = [];
 const stopCounts: (() => void)[] = [];
+
+// A slow recount delays the next one. Without this clock a busy machine would decide which tests see
+// that; the tests of the delay set their own.
+beforeEach(() => {
+  vi.spyOn(performance, 'now').mockReturnValue(0);
+});
 
 /** The server's unread counts for the room: its main timeline's, and each thread's by root. */
 type ServerCounts = { room: number; threads?: Record<string, number> };
@@ -437,6 +443,75 @@ describe('unread counts of an encrypted room', () => {
       expect(onTrust).not.toHaveBeenCalled();
     }
   );
+
+  it('recounts at once for one decrypted event, now and then while more follow, and at once for any other change', async () => {
+    const f = await fixture(true);
+    await f.deliver([encrypted(ROOT, ME, 1), encrypted('$encrypted', CUSTOM_AGENT, 2)]);
+    const event = f.find('$encrypted');
+    // Every recount takes 25 ms.
+    let now = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const threads = f.room().getThreads();
+    const recounts = vi.spyOn(f.room(), 'getThreads').mockImplementation(() => {
+      now += 25;
+      return threads;
+    });
+    f.mx.emit(ClientEvent.Event, event);
+    await Promise.resolve();
+    expect(recounts).toHaveBeenCalledTimes(1);
+
+    f.mx.emit(MatrixEventEvent.Decrypted, event);
+    await Promise.resolve();
+    expect(recounts).toHaveBeenCalledTimes(2);
+    for (let i = 0; i < 5; i += 1) {
+      f.mx.emit(MatrixEventEvent.Decrypted, event);
+      await new Promise((resolve) => {
+        setTimeout(resolve, 0);
+      });
+    }
+    expect(recounts).toHaveBeenCalledTimes(2);
+    await vi.waitFor(() => expect(recounts).toHaveBeenCalledTimes(3));
+
+    f.mx.emit(MatrixEventEvent.Decrypted, event);
+    f.mx.emit(ClientEvent.Event, event);
+    await Promise.resolve();
+    expect(recounts).toHaveBeenCalledTimes(4);
+
+    // The timer that change overtook does not end the wait the next one starts.
+    f.mx.emit(MatrixEventEvent.Decrypted, event);
+    await vi.waitFor(() => expect(recounts).toHaveBeenCalledTimes(5));
+    await new Promise((resolve) => {
+      setTimeout(resolve, 50);
+    });
+    f.mx.emit(MatrixEventEvent.Decrypted, event);
+    await Promise.resolve();
+    expect(recounts).toHaveBeenCalledTimes(5);
+  });
+
+  it('keeps the count of a message that decrypts while a recount waits', async () => {
+    const f = await fixture(true);
+    await f.deliver([encrypted(ROOT, ME, 1), encrypted('$message', CUSTOM_AGENT, 2)]);
+    expect(f.totalCount()).toBe(1);
+    const recounts = vi.spyOn(f.room(), 'getThreads');
+    let now = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => (now += 25));
+    f.mx.emit(MatrixEventEvent.Decrypted, f.find(ROOT));
+    await vi.waitFor(() => expect(recounts).toHaveBeenCalledTimes(1));
+    const shown: unknown[] = [];
+    f.room().on(RoomEvent.UnreadNotifications, (counts) => shown.push(counts));
+    await f.decrypt(f.find('$message'), {
+      msgtype: 'm.text',
+      body: `Sample message for ${ME}`,
+      'm.mentions': { user_ids: [ME] },
+    });
+    expect(recounts).toHaveBeenCalledTimes(1);
+    expect(f.totalCount()).toBe(1);
+    expect(shown).toEqual([]);
+    // The recount that waited adds the mention, which only the decrypted message shows.
+    await vi.waitFor(() => expect(recounts).toHaveBeenCalledTimes(2));
+    expect(f.totalCount()).toBe(1);
+    expect(f.room().getUnreadNotificationCount(NotificationCountType.Highlight)).toBe(1);
+  });
 
   it('count a reply that finished after the reader left it, once', async () => {
     const f = await threadWithReadReply(true);
@@ -2180,6 +2255,35 @@ describe('unloaded encrypted thread mentions', () => {
         initialMention ? regularReply.body : earlierMention.body
       );
       expect(highlight()).toBe(Number(initialMention));
+    }
+  );
+
+  it.each([false, true])(
+    'counts a held reply as first sent when its edit decrypts before the recount (initial mention: %s)',
+    async (initialMention) => {
+      const f = await fixture(true);
+      stopCounts.push(keepUnopenedThreadEditsShown(f.mx));
+      await f.deliver([
+        encrypted(ROOT, ME, 2),
+        encrypted(REPLY, AGENT, 10, inThread),
+        encrypted('$edit', AGENT, 20, editsReply),
+      ]);
+      const recounts = vi.spyOn(f.room(), 'getThreads');
+      let now = 0;
+      vi.spyOn(performance, 'now').mockImplementation(() => (now += 25));
+      f.mx.emit(MatrixEventEvent.Decrypted, f.find(ROOT));
+      await Promise.resolve();
+      recounts.mockClear();
+      await f.decrypt(f.find(REPLY), initialMention ? earlierMention : regularReply);
+      await f.decrypt(f.find('$edit'), ordinaryEdit(!initialMention));
+      expect(recounts).not.toHaveBeenCalled();
+      await vi.waitFor(() => expect(recounts).toHaveBeenCalled());
+      expect(f.find(REPLY).getContent().body).toBe(
+        initialMention ? regularReply.body : earlierMention.body
+      );
+      expect(f.room().getThreadUnreadNotificationCount(ROOT, NotificationCountType.Highlight)).toBe(
+        Number(initialMention)
+      );
     }
   );
 

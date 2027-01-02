@@ -37,6 +37,7 @@ vi.mock('react-router-dom', () => ({
     <a href={to}>{children}</a>
   ),
   useNavigate: () => vi.fn(),
+  useOutletContext: () => ({ server: authServer.name }),
 }));
 vi.mock('../../../matrix/client/matrixClientFactory', () => ({
   createMatrixClient: () => ({
@@ -52,7 +53,6 @@ vi.mock('../../../matrix/client/matrixClientFactory', () => ({
 vi.mock('../../../matrix/hooks/useAutoDiscoveryInfo', () => ({
   useAutoDiscoveryInfo: () => ({ 'm.homeserver': { base_url: 'https://example.test' } }),
 }));
-vi.mock('../useAuthServer', () => ({ useAuthServer: () => authServer.name }));
 vi.mock('../../../lib/hooks/useAsyncCallback', async () => {
   const actual = await vi.importActual<typeof import('../../../lib/hooks/useAsyncCallback')>(
     '../../../lib/hooks/useAsyncCallback'
@@ -127,7 +127,7 @@ describe('PasswordResetForm', () => {
     act(() => {
       renderer = create(
         <I18nextProvider i18n={language}>
-          <PasswordResetForm />
+          <PasswordResetForm loginLink="/login/example.test/" />
         </I18nextProvider>
       );
     });
@@ -180,7 +180,7 @@ describe('PasswordResetForm', () => {
 
     const alert = renderer.root.findByProps({ role: 'alert' });
     expect(textOf(alert)).toBe('No email resets. If you used Example ID, sign in with Example ID.');
-    expect(alert.findByType('a')).toBeDefined();
+    expect(alert.findByType('a').props.href).toBe('/login/example.test/');
     expect(renderer.root.findAll((node) => node.props['data-field-error'])).toHaveLength(0);
   });
 });
@@ -216,7 +216,7 @@ describe('PasswordResetForm with names from the server', () => {
     // A server name, read from the page's address, that would add an inline handler to the
     // bold name it fills, read as markup.
     authServer.name = '<strong is onclick="alert(1)">example.test</strong>';
-    const renderer = await render(<PasswordResetForm />);
+    const renderer = await render(<PasswordResetForm loginLink="/login/example.test/" />);
 
     const strong = renderer.root.findAll((node) => node.type === 'strong');
     expect(strong).toHaveLength(1);
@@ -229,34 +229,28 @@ describe('PasswordResetForm with names from the server', () => {
     );
   });
 
-  it.each([
-    ['the sign-in link', '/login/example.test/', [Link, 'a'], ['children', 'to']],
-    ['the plain name without a sign-in page', undefined, ['span'], ['children']],
-  ])(
-    'shows a provider name that holds markup as text, around %s',
-    async (_case, loginLink, elements, authLinkProps) => {
-      // A provider name from the server's sign-in flows that would add an inline handler to the
-      // sign-in link it fills, read as markup.
-      const name = '<authLink is onclick="alert(1)">Example</authLink>';
-      identityProviders.list = [{ id: 'idp', name }];
-      resetError.errcode = 'M_THREEPID_DENIED';
-      requestEmail.fn = () => Promise.reject({ errcode: 'M_THREEPID_DENIED' });
-      const renderer = await render(<PasswordResetForm loginLink={loginLink} />);
-      await submitResetRequest(renderer);
+  it('shows a provider name that holds markup as text around the sign-in link', async () => {
+    // A provider name from the server's sign-in flows that would add an inline handler to the
+    // sign-in link it fills, read as markup.
+    const name = '<authLink is onclick="alert(1)">Example</authLink>';
+    identityProviders.list = [{ id: 'idp', name }];
+    resetError.errcode = 'M_THREEPID_DENIED';
+    requestEmail.fn = () => Promise.reject({ errcode: 'M_THREEPID_DENIED' });
+    const renderer = await render(<PasswordResetForm loginLink="/login/example.test/" />);
+    await submitResetRequest(renderer);
 
-      // Inside the alert's line, only the sign-in element and what it renders.
-      const alert = renderer.root.findByProps({ role: 'alert' });
-      const inside = elementsIn(alert).filter((node) => node.props.role !== 'alert');
-      expect(inside.map((node) => node.type)).toEqual(elements);
-      expect(
-        Object.keys(inside[0]?.props ?? {})
-          .filter((key) => key !== 'ref')
-          .sort()
-      ).toEqual(authLinkProps);
-      expect(inside[0] && textOf(inside[0])).toBe(`sign in with ${name}`);
-      expect(textOf(alert)).toBe(
-        `This server can't reset passwords by email. If you signed up with ${name}, sign in with ${name} instead.`
-      );
-    }
-  );
+    // Inside the alert's line, only the sign-in element and what it renders.
+    const alert = renderer.root.findByProps({ role: 'alert' });
+    const inside = elementsIn(alert).filter((node) => node.props.role !== 'alert');
+    expect(inside.map((node) => node.type)).toEqual([Link, 'a']);
+    expect(
+      Object.keys(inside[0]?.props ?? {})
+        .filter((key) => key !== 'ref')
+        .sort()
+    ).toEqual(['children', 'to']);
+    expect(inside[0] && textOf(inside[0])).toBe(`sign in with ${name}`);
+    expect(textOf(alert)).toBe(
+      `This server can't reset passwords by email. If you signed up with ${name}, sign in with ${name} instead.`
+    );
+  });
 });

@@ -17,6 +17,7 @@ import { RESOLVED_TAG } from '../../event-store/threads/threadTags';
 import { useIOSThreadTap } from '../../lib/hooks/useIOSThreadTap';
 import { useLatestRef } from '../../lib/hooks/useLatestRef';
 import { isIOS } from '../../lib/user-agent';
+import type { CompactLaterSort } from '../../preferences/compactLaterSort';
 import { motionAllowed } from '../../ui/listMotion';
 import { cueListFold } from '../../ui/listMotionFold';
 import type { ReportScrollViewport, ScrollAnchorMemory } from '../../ui/scrollAnchorMemory';
@@ -39,12 +40,13 @@ import { type ThreadActionsMenuState, useThreadActionsMenu } from './useThreadAc
 import { LazyThreadActionsMenu } from '../LazyThreadActionsMenu';
 import {
   COMPACT_THREAD_SECTION_ORDER,
+  compareCompactLaterIds,
   type CompactThreadSection,
-  type CompactThreadSectionId,
 } from './compactThreadSections';
 import { ThreadCardDetails } from './ThreadCardDetails';
 import type { CompactBodyCards } from './useCompactBodyCards';
 import { useCompactListLayout } from './useCompactListLayout';
+import type { CompactSectionControls } from './useCompactSectionControls';
 import { useThreadListKeys } from './useThreadListKeys';
 import { usePointerPressOverCards } from './useCompactScrollFallback';
 import type { ThreadListFindHandle } from './useThreadListFind';
@@ -65,8 +67,8 @@ type CompactThreadListShellProps = {
   itemIds: readonly string[];
   pinnedIds?: readonly string[];
   sections?: readonly CompactThreadSection[];
-  sectionOrder?: readonly CompactThreadSectionId[];
-  foldedSections: readonly CompactThreadSectionId[];
+  sectionControls: CompactSectionControls;
+  sectionsNow: number | undefined;
   expandDone?: boolean;
   columnsMode?: boolean;
   suppressColumns?: boolean;
@@ -111,8 +113,6 @@ type CompactThreadListShellProps = {
     ref: RefObject<HTMLDivElement | null>,
     interaction: CardInteraction
   ) => ReactNode;
-  onToggleFold: (id: CompactThreadSectionId) => void;
-  onReorder: (order: CompactThreadSectionId[]) => void;
   findListRef?: Ref<ThreadListFindHandle>;
   onOpenFindCard?: (id: string) => void;
   onOpenThread: (menu: ThreadActionsMenuState) => void;
@@ -136,6 +136,7 @@ type ShownOrder = {
   scopeKey: string;
   filterScopeKey: string;
   sections?: readonly CompactThreadSection[];
+  requestedLaterSort?: CompactLaterSort;
   needsYouActivityTs?: ReadonlyMap<string, number>;
   rows: readonly string[];
   provisional: boolean;
@@ -150,8 +151,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
     singleRoom,
     itemIds,
     sections,
-    sectionOrder,
-    foldedSections,
+    sectionControls: { sectionOrder, laterSort, foldedSections, onToggleFold, onReorder },
     filterScopeKey = '',
     restorePending = false,
     pinnedIds = NO_PINS,
@@ -159,6 +159,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
     resolveRoom,
     getActivityTs,
     getCardId,
+    getRecord,
   } = props;
   const internalHostRef = useRef<HTMLDivElement>(null);
   const resolvedHostRef = props.hostRef ?? internalHostRef;
@@ -179,7 +180,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
   const threadTap = useIOSThreadTap('button[data-thread-root-id]', scopeKey, {
     enabled: !passive && !menu,
   });
-  const menuRecord = menuKey === undefined ? undefined : props.getRecord(menuKey);
+  const menuRecord = menuKey === undefined ? undefined : getRecord(menuKey);
   useLayoutEffect(() => {
     if (menu && !menuTarget) clearMenu(menu);
   }, [clearMenu, menu, menuTarget]);
@@ -270,6 +271,8 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
   }, [getCardId, orderHeld, resolveRoom, room, roomId]);
   // Locally changed cards can move until the hover ends (700 ms rest or leave); others stay held.
   const bypassIds = hoverHeld && !hardHeld && localBypass.size ? localBypass : undefined;
+  const laterSortNow = laterSort ? props.sectionsNow : undefined;
+  const crossRoomActivityTs = variant === 'page' ? getActivityTs : undefined;
   const shownRef = useRef<ShownOrder>(undefined);
   const getHeldOrder = useCallback(() => {
     const shown = shownRef.current;
@@ -278,11 +281,13 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
       : undefined;
   }, [filterScopeKey, orderHeld, scopeKey]);
   const held = getHeldOrder();
+  const requestedLaterSort = held?.requestedLaterSort;
   // Defer discoveries until release, even if the catalogue finishes during this hold.
   const deferArrivals = held && (held.provisional || (restorePending && held.rows.length > 0));
   const heldSections = useMemo(() => {
-    const shown = getHeldOrder()?.sections;
-    if (!shown || !sections?.length) return sections;
+    const snapshot = getHeldOrder();
+    if (!snapshot?.sections || !sections?.length) return sections;
+    const shown = snapshot.sections;
     let live = [...sections];
     if (deferArrivals) {
       const known = new Set(shown.flatMap(({ rootIds }) => rootIds));
@@ -291,8 +296,34 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
         return kept.length ? [{ id, rootIds: kept }] : [];
       });
     }
-    return step(shown, live, true, sectionOrder ?? COMPACT_THREAD_SECTION_ORDER, bypassIds);
-  }, [bypassIds, deferArrivals, getHeldOrder, sectionOrder, sections]);
+    return step(shown, live, true, sectionOrder ?? COMPACT_THREAD_SECTION_ORDER, {
+      bypassIds,
+      sortGroup:
+        requestedLaterSort && laterSortNow !== undefined
+          ? {
+              id: 'later',
+              compare: compareCompactLaterIds(
+                requestedLaterSort,
+                laterSortNow,
+                pinnedIds,
+                getRecord,
+                crossRoomActivityTs
+              ),
+            }
+          : undefined,
+    });
+  }, [
+    bypassIds,
+    crossRoomActivityTs,
+    deferArrivals,
+    getHeldOrder,
+    getRecord,
+    laterSortNow,
+    pinnedIds,
+    requestedLaterSort,
+    sectionOrder,
+    sections,
+  ]);
   const doneForcedOpen = Boolean(heldSections && props.expandDone);
   const folded = useMemo(
     () => (doneForcedOpen ? foldedSections.filter((id) => id !== 'done') : foldedSections),
@@ -319,9 +350,11 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
             live,
             true,
             COMPACT_LIST_TIER_ORDER,
-            bypassIds,
-            // A changed pin joins its destination tier as a new arrival, not in a reserved slot.
-            NO_BYPASS
+            {
+              bypassIds,
+              // A changed pin joins its destination tier as a new arrival, not in a reserved slot.
+              orderBypassIds: NO_BYPASS,
+            }
           )
         : live;
       return { rows: displayed.flatMap((tier) => tier.rootIds), tiers: displayed };
@@ -367,6 +400,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
     deferArrivals,
     filterScopeKey,
     heldSections,
+    requestedLaterSort,
     restorePending,
     scopeKey,
     shownRows,
@@ -459,7 +493,7 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
           scopeKey={scopeKey}
           cards={cards}
           getRowId={props.getRowId}
-          getRecord={props.getRecord}
+          getRecord={getRecord}
           memory={props.memory}
           focusRequest={props.focusRequest}
           pinError={props.pinError}
@@ -477,8 +511,8 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
           onViewport={props.onViewport}
           quietStaleAction={quietStaleAction}
           fixedDone={doneForcedOpen}
-          onToggleFold={props.onToggleFold}
-          onReorder={props.onReorder}
+          onToggleFold={onToggleFold}
+          onReorder={onReorder}
         />
       ) : (
         <CompactRoomVerticalBody
@@ -511,9 +545,20 @@ export function CompactThreadListShell(props: CompactThreadListShellProps) {
           notice={notice}
           listProps={sharedInteractionProps}
           scrollbarClassName={props.scrollbarClassName}
+          laterSort={
+            laterSort && {
+              value: laterSort.value,
+              onChange: (sort) => {
+                // Only this picker can bypass the hold. The next snapshot drops the request.
+                const snapshot = getHeldOrder();
+                if (snapshot) snapshot.requestedLaterSort = sort;
+                laterSort.onChange(sort);
+              },
+            }
+          }
           quietStaleAction={quietStaleAction}
           fixedDone={doneForcedOpen}
-          onToggleFold={props.onToggleFold}
+          onToggleFold={onToggleFold}
         />
       )}
       <ThreadCardDetails

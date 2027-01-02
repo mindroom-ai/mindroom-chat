@@ -3,6 +3,10 @@ import {
   THREAD_FILTER_KEYS,
   type ThreadFilterState,
 } from '../../event-store/threads/roomThreadOverviewModel';
+import {
+  compareThreadRecordsByLastReply,
+  getThreadRecordActivityTs,
+} from '../../event-store/threads/threadRecordActivity';
 import type { ThreadRecord } from '../../event-store/threads/types';
 import {
   classifyThreadWorkflow,
@@ -13,6 +17,7 @@ import {
   type ThreadWorkflowBucket,
 } from '../../event-store/threads/threadWorkflow';
 import { listedThreadFilterState } from '../../event-store/timeline/roomTimelineViewState';
+import type { CompactLaterSort } from '../../preferences/compactLaterSort';
 import type { CrossRoomThreadIndexEntry } from '../cross-room/crossRoomThreadIndex';
 import type { ThreadSignals } from '../cross-room/threadSignals';
 
@@ -33,6 +38,9 @@ export const shouldKeepEmptyNeedsYou = (state: ThreadFilterState | undefined): b
   }
   return !NON_NEEDS_YOU_STATUS_KEYS.some((key) => state[key] === 'include');
 };
+
+export const shouldExpandCompactDone = (state: ThreadFilterState): boolean =>
+  state.resolved === 'include' && state.statusMode !== 'or';
 
 export const isNeedsYouEmptyFiltered = (state: ThreadFilterState | undefined): boolean =>
   Boolean(
@@ -93,9 +101,64 @@ type BuildCompactThreadSectionsInput = {
   quietNow?: number;
   sectionOrder?: readonly CompactThreadSectionId[];
   keepEmpty?: readonly CompactThreadSectionId[];
+  laterSort: CompactLaterSort;
+  crossRoomActivityTs?: (key: string) => number | undefined;
 };
 
 type Compare = (left: ThreadRecord, right: ThreadRecord) => number;
+
+const activityOf = (item: ThreadRecord) => item.status.lastActivityTs ?? 0;
+const byActivity: Compare = (left, right) =>
+  activityOf(right) - activityOf(left) || left.threadRootId.localeCompare(right.threadRootId);
+
+const ranksOf = (pinnedRootIds: readonly string[]) =>
+  new Map(pinnedRootIds.map((rootId, index) => [rootId, index] as const));
+
+const byPinRank = (pinRanks: ReadonlyMap<string, number>, leftId: string, rightId: string) =>
+  (pinRanks.get(leftId) ?? Infinity) - (pinRanks.get(rightId) ?? Infinity);
+
+const pinnedFirst =
+  (pinRanks: ReadonlyMap<string, number>, compare: Compare): Compare =>
+  (left, right) =>
+    byPinRank(pinRanks, left.threadRootId, right.threadRootId) || compare(left, right);
+
+const byLater = (
+  sort: CompactLaterSort,
+  now: number,
+  crossRoomActivityTs?: (key: string) => number | undefined
+) => {
+  const byRoomActivity = sort === 'lastReply' ? compareThreadRecordsByLastReply : byActivity;
+  return (
+    left: ThreadRecord,
+    right: ThreadRecord,
+    leftId = left.threadRootId,
+    rightId = right.threadRootId
+  ) => {
+    const byReturn =
+      sort === 'nextUp' ? threadReturnTs(left.status, now) - threadReturnTs(right.status, now) : 0;
+    if (byReturn) return byReturn;
+    // Across rooms, index activity includes fallbacks and timeline offsets are not comparable.
+    return crossRoomActivityTs
+      ? (crossRoomActivityTs(rightId) ?? getThreadRecordActivityTs(right) ?? 0) -
+          (crossRoomActivityTs(leftId) ?? getThreadRecordActivityTs(left) ?? 0) ||
+          leftId.localeCompare(rightId)
+      : byRoomActivity(left, right);
+  };
+};
+
+/** Compare held Later IDs, which still have live records even if they now belong to Open. */
+export const compareCompactLaterIds = (
+  sort: CompactLaterSort,
+  now: number,
+  pinnedRootIds: readonly string[],
+  getRecord: (id: string) => ThreadRecord | undefined,
+  crossRoomActivityTs?: (key: string) => number | undefined
+) => {
+  const ranks = ranksOf(pinnedRootIds);
+  const compare = byLater(sort, now, crossRoomActivityTs);
+  return (left: string, right: string) =>
+    byPinRank(ranks, left, right) || compare(getRecord(left)!, getRecord(right)!, left, right);
+};
 
 /**
  * The Compact room's listed threads in workflow buckets (`classifyThreadWorkflow` at `now`),
@@ -115,6 +178,8 @@ export const buildCompactThreadSections = ({
   quietNow = now,
   sectionOrder,
   keepEmpty,
+  laterSort,
+  crossRoomActivityTs,
 }: BuildCompactThreadSectionsInput): {
   sections: CompactThreadSection[];
   needsYouActivityTs: ReadonlyMap<string, number>;
@@ -127,7 +192,7 @@ export const buildCompactThreadSections = ({
     quiet: [],
     done: [],
   };
-  const pinRanks = new Map(pinnedRootIds.map((rootId, index) => [rootId, index] as const));
+  const pinRanks = ranksOf(pinnedRootIds);
   const finishedTs = new Map<ThreadRecord, number>();
   let nextQuietWakeTs: number | undefined;
 
@@ -161,9 +226,6 @@ export const buildCompactThreadSections = ({
     }
   });
 
-  const activityOf = (item: ThreadRecord) => item.status.lastActivityTs ?? 0;
-  const byActivity: Compare = (left, right) =>
-    activityOf(right) - activityOf(left) || left.threadRootId.localeCompare(right.threadRootId);
   const newestFirst =
     (tsOf: (item: ThreadRecord) => number): Compare =>
     (left, right) =>
@@ -174,26 +236,13 @@ export const buildCompactThreadSections = ({
       (item) => entryOf(item.threadRootId)?.rootTs ?? item.eventBounds?.oldestTs ?? activityOf(item)
     ),
     needsYou: byFinished,
-    later: (left, right) =>
-      threadReturnTs(left.status, now) - threadReturnTs(right.status, now) ||
-      byActivity(left, right),
+    later: byLater(laterSort, now, crossRoomActivityTs),
     quiet: byFinished,
     done: newestFirst((item) => {
       const id = item.threadRootId;
       return entryOf(id)?.resolvedTs ?? resolvedTsOf?.(id) ?? activityOf(item);
     }),
   };
-
-  const pinnedFirst =
-    (compare: Compare): Compare =>
-    (left, right) => {
-      const leftRank = pinRanks.get(left.threadRootId);
-      const rightRank = pinRanks.get(right.threadRootId);
-      if (leftRank !== undefined && rightRank !== undefined) return leftRank - rightRank;
-      if (leftRank !== undefined) return -1;
-      if (rightRank !== undefined) return 1;
-      return compare(left, right);
-    };
 
   const orderedIds = sectionOrder
     ? normalizeCompactSectionOrder(sectionOrder)
@@ -204,7 +253,9 @@ export const buildCompactThreadSections = ({
       ? [
           {
             id,
-            rootIds: grouped[id].sort(pinnedFirst(compares[id])).map((item) => item.threadRootId),
+            rootIds: grouped[id]
+              .sort(pinnedFirst(pinRanks, compares[id]))
+              .map((item) => item.threadRootId),
           },
         ]
       : []

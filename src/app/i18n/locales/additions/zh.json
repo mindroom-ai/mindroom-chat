@@ -2239,6 +2239,10 @@
         "earlier_other": "{{count}} 条较早的消息",
         "hide_other": "隐藏 {{count}} 条消息"
       },
+      "threadActivityFold": {
+        "prUpdates_other": "{{count}}条拉取请求更新",
+        "workflows_other": "{{count}}个工作流"
+      },
       "silentRun": {
         "checksOnce": "已检查一次",
         "checks_other": "已检查 {{count, number}} 次",

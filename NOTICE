@@ -9,8 +9,8 @@ Some files began as code and artwork that Bas Nijholt wrote for an earlier
 MindRoom client. He licenses his lines in them, his MindRoom artwork, and the
 Android icons and splash screens that scripts/generate-android-icons.sh draws
 from it under the Apache License, Version 2.0 for this project. Third-party
-material among those files (the Capacitor templates, the Gradle wrapper
-scripts, the T3 Code minimap port, the sign-in marks, the code block icons and
+material among those files (the Capacitor templates, the Gradle wrapper,
+the T3 Code minimap port, the sign-in marks, the code block icons and
 the context lines of the dependency patches) keeps the license its entry below
 gives.
 
@@ -54,7 +54,7 @@ matrix-rust-sdk (Apple Watch app)
   binary; matrix-sdk-base needs it through growable-bloom-filter).
 
 Electron (Mac desktop shell)
-  electron 45.6.0, Copyright (c) Electron contributors and GitHub Inc.,
+  electron 45.8.3, Copyright (c) Electron contributors and GitHub Inc.,
   MIT License (https://github.com/electron/electron). Bundles Chromium and
   Node.js; their third-party notices ship alongside the Electron runtime
   (LICENSES.chromium.html and LICENSE in the Electron distribution).
@@ -71,13 +71,13 @@ noVNC
   MIT License, Copyright (C) 2014-2016 Vitaly Puzrin).
 
 Mediabunny
-  mediabunny 1.66.5, Copyright (c) 2026-present, Vanilagy and contributors,
+  mediabunny 1.66.8, Copyright (c) 2026-present, Vanilagy and contributors,
   Mozilla Public License 2.0. The web bundle includes mediabunny unmodified.
   Source: https://github.com/Vanilagy/mediabunny, also published as the npm
-  package mediabunny@1.66.5. The license text is in THIRD_PARTY_NOTICES.txt.
+  package mediabunny@1.66.8. The license text is in THIRD_PARTY_NOTICES.txt.
 
 folds
-  folds 2.7.1, by Ajay Bura, Apache License 2.0 (https://www.npmjs.com/package/folds;
+  folds 2.7.3, by Ajay Bura, Apache License 2.0 (https://www.npmjs.com/package/folds;
   the license text ships in the package as LICENSE). It is the design system
   MindRoom Chat's components are built on, installed from npm as a
   dependency; the web bundle includes its components and styles, patched as
@@ -86,11 +86,11 @@ folds
 Inter
   The Inter typeface, Copyright 2016 The Inter Project Authors
   (https://github.com/rsms/inter), SIL Open Font License 1.1, packaged as
-  @fontsource-variable/inter 5.3.0 (OFL-1.1). The web bundle includes its font
+  @fontsource-variable/inter 5.3.2 (OFL-1.1). The web bundle includes its font
   files unmodified. License text: licenses/Inter-OFL-1.1.txt.
 
 KaTeX fonts
-  The math renderer, katex 0.19.1 (MIT, Copyright (c) 2013-2020 Khan Academy
+  The math renderer, katex 0.19.7 (MIT, Copyright (c) 2013-2020 Khan Academy
   and other contributors), brings its fonts into the web bundle: 20 KaTeX
   typefaces in woff2, woff and ttf, Copyright (c) 2009-2010 Design Science,
   Inc. and Copyright (c) 2014-2018 Khan Academy, SIL Open Font License 1.1,
@@ -107,7 +107,7 @@ ELK in Mermaid
   others, offered under the Eclipse Public License 2.0 or GPL-3.0-or-later. Chat
   takes it under EPL-2.0 and ships it unmodified inside mermaid.min.js. Its
   source is at https://github.com/kieler/elkjs (tag 0.12.0). The license text is
-  in THIRD_PARTY_NOTICES.txt, under the elkjs 0.12.1 that npm installs beside
+  in THIRD_PARTY_NOTICES.txt, under the elkjs 0.12.2 that npm installs beside
   Mermaid, whose license is the same.
 
 Voice-activity detector
@@ -136,13 +136,12 @@ Capacitor native project templates
   android/ and ios/ began as the native project templates of the Capacitor
   CLI (@capacitor/cli 8.5.2, https://capacitorjs.com), Copyright (c)
   2017-present Drifty Co., MIT License. License text:
-  licenses/Capacitor-MIT.txt. The Android Gradle settings and wrapper were
-  subsequently updated against the @capacitor/cli 9.0.0 template.
+  licenses/Capacitor-MIT.txt.
+  The Android Gradle settings were subsequently updated against the
+  @capacitor/cli 9.0.0 template.
   Unchanged from the corresponding templates:
     android/.gitignore, android/app/.gitignore,
     android/app/proguard-rules.pro, android/gradle.properties,
-    android/gradle/wrapper/gradle-wrapper.properties, android/gradlew,
-    android/gradlew.bat, android/gradle/wrapper/gradle-wrapper.jar,
     android/settings.gradle,
     and under android/app/src/main/res/: layout/activity_main.xml,
     mipmap-anydpi-v26/ic_launcher.xml,
@@ -160,14 +159,21 @@ Capacitor native project templates
     App/Base.lproj/LaunchScreen.storyboard,
     App/Assets.xcassets/AppIcon.appiconset/Contents.json,
     App/Assets.xcassets/Splash.imageset/Contents.json.
-  android/gradlew and android/gradlew.bat are the Gradle wrapper scripts,
-  Copyright 2015 the original authors, Apache License 2.0; their
-  headers are kept. The Android launcher icons and launch screens are not
+  The Android launcher icons and launch screens are not
   the template's: scripts/generate-android-icons.sh draws them from the
   MindRoom logo. The iOS launch screen's M is drawn by
   scripts/generate-ios-icons.sh from scripts/branding/mindroom-logo-mark.svgz,
   a copy of assets/logo/logo-mark.svgz from mindroom-ai/mindroom (Apache
   License 2.0).
+
+Gradle wrapper (Android)
+  android/gradlew, android/gradlew.bat, and
+  android/gradle/wrapper/gradle-wrapper.jar come from Gradle 9.9.4
+  (https://github.com/gradle/gradle/tree/v9.9.4), Apache License 2.0.
+  The scripts retain their original 2015 copyright and license headers.
+  android/gradle/wrapper/gradle-wrapper.properties is the Capacitor
+  template's generated wrapper configuration, updated here to pin the
+  Gradle 9.9.4 all distribution and its SHA-256 checksum.
 
 Sign-in marks
   public/res/svg/sso-apple-white.svg and public/res/svg/sso-github.svg are
@@ -258,15 +264,18 @@ Modified dependencies
   folds 2.7.3 (Apache-2.0), patches/folds+2.7.3.patch modifies:
     dist/index.js, dist/style.css.
 
-  @capacitor/android 9.2.0 (MIT), patches/@capacitor+android+9.2.0.patch
+  @capacitor/android 9.2.1 (MIT), patches/@capacitor+android+9.2.1.patch
   modifies, under capacitor/src/main/java/com/getcapacitor/:
     MessageHandler.java, WebViewLocalServer.java,
     plugin/CapacitorCookies.java, plugin/CapacitorHttp.java.
 
-  @capacitor/ios 9.2.0 (MIT), patches/@capacitor+ios+9.2.0.patch modifies,
+  @capacitor/ios 9.2.1 (MIT), patches/@capacitor+ios+9.2.1.patch modifies,
   under Sources/Capacitor/:
     CAPNotifications.swift, CapacitorBridge.swift,
     WebViewAssetHandler.swift, WebViewDelegationHandler.swift.
+
+  livekit-client 2.26.3 (Apache-2.0), patches/livekit-client+2.26.3.patch
+  modifies dist/livekit-client.esm.mjs.
 
   react-dom 19.3.1 (MIT), patches/react-dom+19.3.1.patch modifies:
     cjs/react-dom-client.production.js.
@@ -275,8 +284,8 @@ Modified dependencies
     cjs/scheduler.development.js, cjs/scheduler.production.js, and adds
     cjs/mindroom-wakeup.js.
 
-  @tanstack/virtual-core 3.19.16 (MIT),
-  patches/@tanstack+virtual-core+3.19.16.patch modifies:
+  @tanstack/virtual-core 3.19.18 (MIT),
+  patches/@tanstack+virtual-core+3.19.18.patch modifies:
     dist/cjs/index.cjs, dist/cjs/index.d.cts, dist/esm/index.js, dist/esm/index.d.ts.
 
   unhomoglyph 1.0.6 (MIT, Copyright (c) 2016 Vitaly Puzrin),

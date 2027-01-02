@@ -1,15 +1,18 @@
 import { describe, expect, it } from 'vitest';
-import type { MatrixEvent } from 'matrix-js-sdk';
+import { ClientEvent, createClient, MatrixEvent, Room } from 'matrix-js-sdk';
+import { keepSyncedEdits } from '../client/syncedEdits';
+import { getEditedEvent, getLatestMessageContent } from '../room';
 import type { Relations } from 'matrix-js-sdk/lib/models/relations';
 import {
   STOP_REACTION_KEYS,
   getRenderableAnnotationsByKey,
   isAgentStopButton,
+  isStopReactionCommand,
   isStaleStopReactionKey,
 } from './stopReaction';
 
 const makeTargetEvent = (content: Record<string, unknown>): MatrixEvent =>
-  ({ getContent: () => content }) as MatrixEvent;
+  new MatrixEvent({ sender: '@agent:mindroom.chat', type: 'm.room.message', content });
 
 const makeReactionEvent = (): MatrixEvent =>
   ({
@@ -50,6 +53,115 @@ describe('isStaleStopReactionKey', () => {
       'io.mindroom.ai_run': { version: 1, status: 'completed' },
     });
     expect(isStaleStopReactionKey('🛑', target)).toBe(true);
+  });
+
+  it.each([
+    ['streaming', 'none', 'live'],
+    ['approval_pending', 'none', 'paused'],
+    ['completed', 'none', 'ended'],
+    ['streaming', 'prior', 'live'],
+    ['streaming', 'later', 'ended'],
+    ['running', 'tie-before', 'live'],
+    ['legacy', 'tie-before', 'ended'],
+    ['approval_pending', 'tie-after', 'ended'],
+  ] as const)('reads a corrected %s checkpoint with %s finish', async (status, finish, phase) => {
+    const live = phase === 'live';
+    const stale = phase === 'ended';
+    const roomId = '!room:example.org';
+    const sender = '@agent:mindroom.chat';
+    const mx = createClient({ baseUrl: 'https://example.org', userId: sender });
+    const room = new Room(roomId, mx, sender, { timelineSupport: true });
+    mx.store.storeRoom(room);
+    const raw = { room_id: roomId, sender, type: 'm.room.message' };
+    const reply = new MatrixEvent({
+      ...raw,
+      event_id: '$reply',
+      origin_server_ts: 1,
+      content: { msgtype: 'm.text', body: 'Thinking...', 'io.mindroom.stream_status': 'pending' },
+    });
+    await room.addLiveEvents([reply], { addToState: false });
+    const timeline = room.getUnfilteredTimelineSet();
+    const replace = async (id: string, ts: number, status?: string, extra = {}) => {
+      const edit = new MatrixEvent({
+        ...raw,
+        event_id: id,
+        origin_server_ts: ts,
+        content: {
+          'm.new_content': {
+            msgtype: 'm.text',
+            body: id,
+            ...extra,
+            ...(status && { 'io.mindroom.stream_status': status }),
+          },
+          'm.relates_to': { rel_type: 'm.replace', event_id: '$reply' },
+        },
+      });
+      await room.relations.aggregateChildEvent(edit, timeline, reply);
+      expect(reply.replacingEvent()).toBe(edit);
+      return edit;
+    };
+    const display = () => getLatestMessageContent(reply, getEditedEvent('$reply', reply, timeline));
+    const stop = keepSyncedEdits(mx);
+    try {
+      const finishId = finish === 'tie-before' ? '$a-finish' : '$z-finish';
+      const addFinish = async (ts: number) => {
+        mx.emit(ClientEvent.Event, await replace(finishId, ts, 'completed'));
+      };
+      if (finish === 'prior' || finish === 'tie-before')
+        await addFinish(finish === 'prior' ? 2 : 3);
+      const run = { version: 1, ...(status === 'running' && { status }) };
+      const hasRun = status === 'running' || status === 'legacy';
+      const checkpoint = await replace('$checkpoint', 3, hasRun ? undefined : status, {
+        'io.mindroom.tool_trace': { synthetic: true },
+        ...(hasRun && { 'io.mindroom.ai_run': run }),
+      });
+      if (finish === 'later' || finish === 'tie-after') await addFinish(finish === 'later' ? 4 : 3);
+      await replace('$correction', 5);
+      if (finish !== 'none' && finish !== 'prior') {
+        await room.addLiveEvents(
+          [
+            new MatrixEvent({
+              ...raw,
+              event_id: '$redaction',
+              origin_server_ts: 6,
+              type: 'm.room.redaction',
+              redacts: finishId,
+              content: { redacts: finishId },
+            }),
+          ],
+          { addToState: false }
+        );
+        expect(room.redactedBundledEdits.has(finishId)).toBe(true);
+      }
+      expect(reply.getContent()).not.toHaveProperty(['io.mindroom.stream_status']);
+      const view = display();
+      if (hasRun) expect(view).toHaveProperty(['io.mindroom.ai_run'], run);
+      else expect(view).toHaveProperty(['io.mindroom.stream_status'], status);
+      expect(isStaleStopReactionKey('🛑', reply)).toBe(stale);
+      expect(isStopReactionCommand('🛑', reply)).toBe(live);
+      expect(isAgentStopButton('🛑', [makeReactionEvent()], reply)).toBe(live);
+      expect(
+        getRenderableAnnotationsByKey(makeRelations(['🛑', '👍']), reply).map(([key]) => key)
+      ).toEqual(stale ? ['👍'] : ['🛑', '👍']);
+
+      checkpoint.makeRedacted(
+        new MatrixEvent({ ...raw, type: 'm.room.redaction', redacts: '$checkpoint' }),
+        room,
+        false
+      );
+      const withdrawn = display();
+      expect(withdrawn['io.mindroom.stream_status']).toBe(
+        finish === 'prior' ? 'completed' : undefined
+      );
+      expect(isStopReactionCommand('🛑', reply)).toBe(false);
+      expect(isStaleStopReactionKey('🛑', reply)).toBe(finish !== 'none');
+
+      // An own newer revision stays authoritative while a row still shows the correction.
+      await replace('$newest', 7, live ? 'completed' : 'streaming');
+      expect(isStopReactionCommand('🛑', reply)).toBe(!live);
+    } finally {
+      stop();
+    }
   });
 
   it('keeps the stop chip while the stream is active', () => {
@@ -96,9 +208,7 @@ describe('getRenderableAnnotationsByKey', () => {
 
 describe('isAgentStopButton', () => {
   const reaction = (sender: string) => ({ getSender: () => sender }) as MatrixEvent;
-  const reply = (content: Record<string, unknown>) =>
-    ({ getSender: () => '@agent:mindroom.chat', getContent: () => content }) as MatrixEvent;
-  const streaming = reply({ 'io.mindroom.stream_status': 'streaming' });
+  const streaming = makeTargetEvent({ 'io.mindroom.stream_status': 'streaming' });
 
   it("is the agent's stop reaction on its streaming reply", () => {
     expect(isAgentStopButton('🛑', [reaction('@agent:mindroom.chat')], streaming)).toBe(true);
@@ -107,7 +217,7 @@ describe('isAgentStopButton', () => {
   it.each([
     ['a person reacted', '🛑', '@bas:mindroom.chat', streaming],
     ['another key', '⏹️', '@agent:mindroom.chat', streaming],
-    ['a message without stream metadata', '🛑', '@agent:mindroom.chat', reply({})],
+    ['a message without stream metadata', '🛑', '@agent:mindroom.chat', makeTargetEvent({})],
     ['a missing target', '🛑', '@agent:mindroom.chat', undefined],
   ])('is a plain reaction for %s', (_, key, sender, target) => {
     expect(isAgentStopButton(key, [reaction(sender)], target)).toBe(false);

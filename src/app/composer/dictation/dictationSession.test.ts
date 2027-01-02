@@ -25,6 +25,7 @@ import {
   shouldUseNativeIOSMicrophone,
   startNativeIOSDictationCapture,
 } from '../../native/nativeAudio';
+import { VOICE_RECORDER_AUDIO_CONSTRAINTS } from '../voice/voiceCaptureSession';
 import { DICTATION_TRANSCRIBE_TIMEOUT_MS, DictationApiError, DictationClient } from './api';
 import { createDictationRateBudget } from './dictationRefinement';
 import {
@@ -835,15 +836,24 @@ describe('createDictationSession', () => {
       },
     } as unknown as AudioContext;
 
+    const getUserMedia = vi
+      .fn()
+      .mockRejectedValueOnce(new DOMException('Constraints not supported', 'OverconstrainedError'))
+      .mockResolvedValueOnce({ getAudioTracks: () => [track], getTracks: () => [track] });
+    vi.stubGlobal('navigator', { mediaDevices: { getUserMedia } });
+    vi.stubGlobal('AudioContext', function AudioContext() {
+      return fakeContext;
+    });
     const session = createDictationSession({
       client: { transcribe: vi.fn() },
-      getUserMedia: async () =>
-        ({ getAudioTracks: () => [track], getTracks: () => [track] }) as unknown as MediaStream,
-      createAudioContext: () => fakeContext,
       loadVad: async () => makeVad(),
     });
 
     expect(await session.start()).toBe(false);
+    expect(getUserMedia.mock.calls).toEqual([
+      [{ audio: VOICE_RECORDER_AUDIO_CONSTRAINTS }],
+      [{ audio: true }],
+    ]);
     expect(session.getSnapshot().phase).toBe('idle');
     expect(session.getSnapshot().errorMessage).toBe(
       'Could not initialize dictation audio capture.'
@@ -887,10 +897,12 @@ describe('createDictationSession', () => {
     const mic = new Promise<MediaStream>((resolve) => {
       resolveMic = resolve;
     });
+    vi.stubGlobal('navigator', { mediaDevices: { getUserMedia: () => mic } });
+    vi.stubGlobal('AudioContext', function AudioContext() {
+      return fakeContext;
+    });
     const session = createDictationSession({
       client: { transcribe: vi.fn() },
-      getUserMedia: () => mic,
-      createAudioContext: () => fakeContext,
       loadVad: async () => makeVad(),
     });
 
@@ -921,16 +933,22 @@ describe('createDictationSession', () => {
       close: vi.fn(async () => undefined),
       audioWorklet: { addModule },
     } as unknown as AudioContext;
+    vi.stubGlobal('navigator', {
+      mediaDevices: {
+        getUserMedia: async () => {
+          // Give an unhandled worklet rejection a turn to surface before the mic fails.
+          await new Promise((resolve) => {
+            setTimeout(resolve, 0);
+          });
+          throw new DOMException('Permission denied', 'NotAllowedError');
+        },
+      },
+    });
+    vi.stubGlobal('AudioContext', function AudioContext() {
+      return fakeContext;
+    });
     const session = createDictationSession({
       client: { transcribe: vi.fn() },
-      getUserMedia: async () => {
-        // Give an unhandled worklet rejection a turn to surface before the mic fails.
-        await new Promise((resolve) => {
-          setTimeout(resolve, 0);
-        });
-        throw new DOMException('Permission denied', 'NotAllowedError');
-      },
-      createAudioContext: () => fakeContext,
       loadVad: async () => makeVad(),
     });
     expect(await session.start()).toBe(false);

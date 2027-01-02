@@ -19,6 +19,7 @@ import {
   rememberThreadReceiptTargets,
 } from '../../matrix/threadReceiptTargets';
 import { roomToUnreadAtom } from '../../matrix/state/roomToUnread';
+import type { CompactLaterSort } from '../../preferences/compactLaterSort';
 import {
   crossRoomThreadIndexAtom,
   emptyCrossRoomThreadIndexSnapshot,
@@ -79,6 +80,7 @@ describe('useCompactThreadSections', () => {
           threadRootIds: ['$a'],
           threadRecordMap: recordsOf(record('$a')),
           pinnedRootIds: [],
+          laterSort: 'nextUp',
         }),
       { wrapper: wrapperOf(createStore()) }
     );
@@ -114,6 +116,7 @@ describe('useCompactThreadSections', () => {
       threadRootIds: [rootId],
       threadRecordMap: recordsOf(record(rootId, { lastActivityTs: NOW, replyCount: 2 })),
       pinnedRootIds: [],
+      laterSort: 'nextUp' as const,
     };
     const renders: ReturnType<typeof useCompactThreadSections>[] = [];
     renderHook(
@@ -198,6 +201,7 @@ describe('useCompactThreadSections', () => {
             now: NOW + QUIET_AFTER_MS,
             threadRootIds: ['$root'],
             pinnedRootIds: [],
+            laterSort: 'nextUp',
             threadRecordMap: recordsOf(
               record('$root', {
                 lastActivityTs: 30,
@@ -234,6 +238,7 @@ describe('useCompactThreadSections', () => {
           threadRootIds: [rootId],
           threadRecordMap: recordsOf(record(rootId, { lastActivityTs: NOW, replyCount: 2 })),
           pinnedRootIds: [],
+          laterSort: 'nextUp',
         }),
       { wrapper: wrapperOf(createStore()) }
     );
@@ -257,6 +262,7 @@ describe('useCompactThreadSections', () => {
           threadRootIds: ['$a', '$b', '$c'],
           threadRecordMap,
           pinnedRootIds: [],
+          laterSort: 'nextUp',
         }),
       { wrapper: wrapperOf(createStore()), initialProps: { threadRecordMap: running } }
     );
@@ -310,6 +316,7 @@ describe('useCompactThreadSections', () => {
         threadRecordMap: records,
         keepEmptyNeedsYou,
         pinnedRootIds: [],
+        laterSort: 'nextUp',
       });
     const visible = renderHook(useSections, {
       wrapper,
@@ -345,6 +352,43 @@ describe('useCompactThreadSections', () => {
     expect(peek.result.current?.sections).toEqual([EMPTY_NEEDS_YOU, { id: 'done', rootIds: ids }]);
   });
 
+  it('does not reuse a warm peek when the Later sort changes', () => {
+    const input = {
+      room: room().room,
+      now: NOW,
+      threadRootIds: ['$scheduled', '$trigger'],
+      threadRecordMap: recordsOf(
+        record('$scheduled', {
+          scheduledTaskCount: 1,
+          nextScheduledTs: NOW + 10,
+          lastActivityTs: 1,
+        }),
+        record('$trigger', { activeTriggerCount: 1, lastActivityTs: 2 })
+      ),
+      pinnedRootIds: [],
+    };
+    let paused = false;
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <PassivePeekContext value={paused}>{children}</PassivePeekContext>
+    );
+    const { result, rerender } = renderHook(
+      ({ laterSort }: { laterSort: CompactLaterSort }) =>
+        useCompactThreadSections({ ...input, laterSort }),
+      { wrapper, initialProps: { laterSort: 'lastReply' } }
+    );
+    const lastReply = result.current;
+    expect(lastReply?.sections.at(-1)?.rootIds).toEqual(['$trigger', '$scheduled']);
+    paused = true;
+    rerender({ laterSort: 'lastReply' });
+    expect(result.current).toBe(lastReply);
+    expect(result.current).toStrictEqual({
+      sections: lastReply?.sections,
+      needsYouActivityTs: new Map(),
+    });
+    rerender({ laterSort: 'nextUp' });
+    expect(result.current?.sections.at(-1)?.rootIds).toEqual(['$scheduled', '$trigger']);
+  });
+
   it('orders Done by the resolve time the index holds for the room', () => {
     const store = createStore();
     const entry = (rootId: string, resolvedTs: number) =>
@@ -372,6 +416,7 @@ describe('useCompactThreadSections', () => {
             record('$new', { isResolved: true })
           ),
           pinnedRootIds: [],
+          laterSort: 'nextUp',
         }),
       { wrapper: wrapperOf(store) }
     );
@@ -424,6 +469,7 @@ describe('useCompactThreadSections', () => {
             record('$detached', { isResolved: true, lastActivityTs: yesterday - 2 })
           ),
           pinnedRootIds: [],
+          laterSort: 'nextUp',
         }),
       { wrapper: wrapperOf(store) }
     );
@@ -451,6 +497,7 @@ describe('useCompactThreadSections', () => {
           threadRootIds: ['$aging', '$snoozed'],
           threadRecordMap: records,
           pinnedRootIds: [],
+          laterSort: 'nextUp',
         }),
       { wrapper: wrapperOf(createStore()) }
     );
@@ -506,6 +553,7 @@ describe('useCompactThreadSections', () => {
       threadRootIds: [rootId],
       threadRecordMap: recordsOf(record(rootId, { lastActivityTs: base - QUIET_AFTER_MS })),
       pinnedRootIds: [],
+      laterSort: 'nextUp' as const,
     };
     const { result } = renderHook(() => useCompactThreadSections(input), {
       wrapper: wrapperOf(store),
@@ -542,6 +590,7 @@ describe('useCompactThreadSections', () => {
           threadRootIds: ['$due', '$snoozed'],
           threadRecordMap: records,
           pinnedRootIds: [],
+          laterSort: 'nextUp',
         }),
       { wrapper: wrapperOf(createStore()), initialProps: { now: undefined as number | undefined } }
     );
@@ -581,6 +630,7 @@ describe('useCompactThreadSections', () => {
           threadRootIds: ['$due'],
           threadRecordMap: records,
           pinnedRootIds: [],
+          laterSort: 'nextUp',
         }),
       { wrapper: wrapperOf(createStore()), initialProps: { now: undefined as number | undefined } }
     );
@@ -624,6 +674,7 @@ describe('useCompactThreadSections', () => {
           threadRootIds,
           threadRecordMap,
           pinnedRootIds: [],
+          laterSort: 'nextUp',
         }),
       {
         wrapper: wrapperOf(createStore()),

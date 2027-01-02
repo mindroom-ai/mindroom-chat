@@ -8,7 +8,8 @@ import { renderLive } from '../../rich-text/markdown/markdownCore';
 import { MessageLinkHostContext } from '../../rich-text/messageLinkCards';
 import { parseHtml } from '../../rich-text/parseHtml';
 import { sanitizeCustomHtml } from '../../rich-text/sanitize';
-import { withReasoning } from '../agent-run/Reasoning';
+import { ReplyReasoning } from '../agent-run/Reasoning';
+import { parseRenderedHtml } from '../agent-run/replyDomNodes';
 import { ToolCallMessageContext } from '../agent-run/toolCallStatus';
 import { RenderBody } from '../content/RenderBody';
 import { renderAgentMessageContent } from '../content/renderAgentMessageContent';
@@ -383,6 +384,7 @@ describe('Markdown footnotes rendering and navigation', () => {
     const scrollIntoView = mockScrollIntoView();
     const parserOptions = makeParserOptions();
     const replyHtml = renderLive('Reply[^1].\n\n[^1]: Reply detail.');
+    const parsedDom = parseRenderedHtml(sanitizeCustomHtml(replyHtml), parserOptions);
     const reasoningContent = {
       'io.mindroom.reasoning': {
         text: 'Thinking **\u202eplan\u202c**[^1].\n\n[^1]: Reasoning detail.',
@@ -393,20 +395,25 @@ describe('Markdown footnotes rendering and navigation', () => {
     const { container } = render(
       <ClientConfigProvider value={{}}>
         <FootnoteScopeProvider>
-          {withReasoning(
-            reasoningContent,
-            <div data-testid="reply-body">
-              <RenderBody
-                body="Reply[^1]."
-                customBody={replyHtml}
-                htmlReactParserOptions={parserOptions}
-                linkifyOpts={LINKIFY_OPTS}
-              />
-            </div>,
-            parserOptions,
-            LINKIFY_OPTS,
-            replyHtml
-          )}
+          <ReplyReasoning
+            content={reasoningContent}
+            html={replyHtml}
+            parsedDom={parsedDom}
+            htmlReactParserOptions={parserOptions}
+          >
+            {(wrapBody) =>
+              wrapBody(
+                <div data-testid="reply-body">
+                  <RenderBody
+                    body="Reply[^1]."
+                    parsedDom={parsedDom}
+                    htmlReactParserOptions={parserOptions}
+                    linkifyOpts={LINKIFY_OPTS}
+                  />
+                </div>
+              )
+            }
+          </ReplyReasoning>
         </FootnoteScopeProvider>
       </ClientConfigProvider>
     );

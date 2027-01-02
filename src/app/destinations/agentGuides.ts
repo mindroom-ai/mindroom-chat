@@ -118,7 +118,10 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       'reply-in-thread',
       'threads',
       'How do I reply in a thread?',
-      `Open the thread and send your reply from its composer, not from the room composer. In Compact view, use a thread card to open it.`,
+      `Open the thread and send your reply from its composer, not from the room composer.
+In Compact view, use a thread card to open it.
+If the keyboard leaves little room on your phone, the thread keeps “${t('thread.back')}” and ${threadMenu} at the top and makes more space for replies.
+Dismiss the keyboard to bring the top bars and full title back.`,
       ['respond', 'continue'],
     ],
     title: [
@@ -433,6 +436,16 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       link('page/activity', t('featureUi.reminders.tab'), { tab: 'reminders' })
     ),
     guide(
+      'sort-later',
+      'threads',
+      'How do I sort the Later section?',
+      `Open Compact view in a room with a MindRoom agent, or open “${t('home.recent.allThreads')}” globally or in a Space with an agent room. ` +
+        `If the room filter bar is hidden, use the filter icon in the room header or look for “${t('mindroomUi.threads.roomThreadOverview.threadFilters')}” or “${t('mindroomUi.threads.mindroomRoomViewHeader.threadFiltersActive')}” in the ${roomMenu}. ` +
+        `Select “${t('threadNav.group')}” from the layout picker in the filter bar, then expand “${t('thread.workflow.later')}”. ` +
+        `Open “${t('mindroomUi.threads.compactRoomView.sortLater')}” (the current sort next to the section name), then choose “${t('mindroomUi.threads.compactRoomView.laterLastReply')}” for newest replies first or “${t('mindroomUi.threads.compactRoomView.laterNextUp')}” for soonest snooze end or scheduled run first.`,
+      ['order', 'grouped', 'scheduled', 'snoozed']
+    ),
+    guide(
       'scheduled-tasks',
       'automation',
       'Can I schedule a message to send automatically tomorrow at 9?',
@@ -452,7 +465,7 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       'quiet-agent-replies',
       'automation',
       'How do I see what an agent did when there was nothing to report?',
-      `Press the “${t('mindroomUi.messages.silentRun.nothingToReport')}” disclosure in the room or thread to see the original reply, its tools, and any paired automated prompt.`,
+      `Press the “${t('mindroomUi.messages.silentRun.nothingToReport')}” disclosure in the room or thread to see the original reply, its tools, and any paired automated prompt. In a thread, press the PR updates disclosure to see the original trigger messages and any grouped workflows.`,
       ['quiet check', 'no reply', 'tool work']
     ),
     guide(
@@ -526,7 +539,8 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       'voice-call',
       'rooms-and-spaces',
       'How do I start a voice call?',
-      `Use the phone icon in the room header, shown when calls are available. If it says “${t('featureUi.calls.header.startCall')}” or “Join the call”, it opens the call panel; press “${t('featureUi.call.prescreenControls.join')}” there to enter. During a call it says “${t('featureUi.calls.header.showCall')}” or “${t('featureUi.calls.header.hideCall')}”, and “${t('featureUi.call.callControls.end')}” in the panel leaves the call. If the call view could not load, choose “${t('sharedUi.partUnavailable.retry')}” to try again or “${t('featureUi.calls.panel.dismiss')}” to close the view without leaving. In a room with agents that can take voice calls, the icon can instead say “Call” with an agent’s name, which calls that agent, or “${t('mindroomUi.calls.agentCallHeaderButton.call')}”, which lets you choose one. Separately, on a supported Mac in an eligible unencrypted room, the ${roomMenu} can offer “${t('featureUi.calls.meeting.start')}”; in the Mac prompt, pick the meeting app, microphone, and conversation, then press “Transcribe”. In a regular call, use “${t('featureUi.call.controls.startScreenshare')}” to share your screen when offered, or the gear (“${t('featureUi.call.callControls.settings')}”) to choose a microphone or camera when available.`,
+      `Use the phone icon in the room header, shown when calls are available. If it says “${t('featureUi.calls.header.startCall')}” or “Join the call”, it opens the call panel; press “${t('featureUi.call.prescreenControls.join')}” there to enter. During a call it says “${t('featureUi.calls.header.showCall')}” or “${t('featureUi.calls.header.hideCall')}”, and “${t('featureUi.call.callControls.end')}” in the panel leaves the call. If the call view could not load, choose “${t('sharedUi.partUnavailable.retry')}” to try again or “${t('featureUi.calls.panel.dismiss')}” to close the view without leaving. In a room with agents that can take voice calls, the icon can instead say “Call” with an agent’s name, which calls that agent, or “${t('mindroomUi.calls.agentCallHeaderButton.call')}”, which lets you choose one. Separately, on a supported Mac in an eligible unencrypted room, the ${roomMenu} can offer “${t('featureUi.calls.meeting.start')}”; in the Mac prompt, pick the meeting app, microphone, and conversation, then press “Transcribe”. In a regular call, use “${t('featureUi.call.controls.startScreenshare')}” to share your screen when offered, or the gear (“${t('featureUi.call.callControls.settings')}”) to choose a microphone or camera when available.` +
+        ` On desktop, if an agent call offers “${t('featureUi.call.controls.startCamera')}”, choose it and confirm with “${t('featureUi.calls.visual.confirm')}”. The floating call’s transcript can stay open during camera sharing. Use “${t('featureUi.call.controls.stopCamera')}” to stop sharing without ending the call.`,
       ['talk', 'ring', 'join', 'meeting', 'phone', 'agent']
     ),
     guide(
@@ -535,6 +549,16 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       'How do I attach files to a message?',
       `Choose “${t('composer.attach')}” from the plus menu (“${t('composer.moreActions')}”) by the composer, or press the plus directly if it is labeled “${t('composer.attach')}”. You can also drop files onto the conversation or paste them into the composer before sending.`,
       ['add', 'upload', 'image', 'photo', 'picture', 'pdf', 'document', 'attachment']
+    ),
+    guide(
+      'fit-image',
+      'messages',
+      'How do I swipe to another photo after zooming in?',
+      'Open a photo in a conversation and pinch to zoom. ' +
+        `To swipe between photos again, tap “${t('sharedUi.imageViewer.fit')}” at the top of the viewer, or double-tap the zoomed photo. ` +
+        'If the controls are hidden, tap the photo once to show them. ' +
+        'Then swipe left or right to see another photo.',
+      ['viewer', 'picture', 'gallery', 'pan', 'pinch', 'double tap', 'reset zoom']
     ),
     guide(
       'connect-service',

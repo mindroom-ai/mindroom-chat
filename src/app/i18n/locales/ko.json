@@ -2766,6 +2766,9 @@
     },
     "threads": {
       "compactRoomView": {
+        "sortLater": "‘나중에’ 정렬",
+        "laterLastReply": "마지막 답글",
+        "laterNextUp": "다음 일정",
         "noThreads": "스레드 없음"
       },
       "compactThreadCard": {

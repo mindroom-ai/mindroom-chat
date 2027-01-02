@@ -7594,6 +7594,22 @@
       "question": "How do I filter or sort threads in a room?"
     },
     {
+      "answer": "Open a photo in a conversation and pinch to zoom. To swipe between photos again, tap “Fit image” at the top of the viewer, or double-tap the zoomed photo. If the controls are hidden, tap the photo once to show them. Then swipe left or right to see another photo.",
+      "group": "messages",
+      "id": "fit-image",
+      "keywords": [
+        "viewer",
+        "picture",
+        "gallery",
+        "pan",
+        "pinch",
+        "double tap",
+        "reset zoom"
+      ],
+      "links": [],
+      "question": "How do I swipe to another photo after zooming in?"
+    },
+    {
       "answer": "If you can reply and the agent’s finished diagram has a syntax error, choose “Ask to fix” beside “Diagram unavailable”. This sends the agent the original source and parser details; choose “Undo” before it sends to cancel. If the action isn’t available, open “Diagram unavailable” to see the source and any “Technical details”, or select “Copy code” there to fix the source yourself.",
       "group": "agent-replies",
       "id": "fix-mermaid-diagram",
@@ -7913,7 +7929,7 @@
       "question": "What is the difference between pinning a message and pinning a thread?"
     },
     {
-      "answer": "Press the “nothing to report” disclosure in the room or thread to see the original reply, its tools, and any paired automated prompt.",
+      "answer": "Press the “nothing to report” disclosure in the room or thread to see the original reply, its tools, and any paired automated prompt. In a thread, press the PR updates disclosure to see the original trigger messages and any grouped workflows.",
       "group": "automation",
       "id": "quiet-agent-replies",
       "keywords": [
@@ -7994,7 +8010,7 @@
       "question": "Where can I see what a reply cost, its model, and its tokens?"
     },
     {
-      "answer": "Open the thread and send your reply from its composer, not from the room composer. In Compact view, use a thread card to open it.",
+      "answer": "Open the thread and send your reply from its composer, not from the room composer.\nIn Compact view, use a thread card to open it.\nIf the keyboard leaves little room on your phone, the thread keeps “Back” and “Thread options” (⋯ or ⋮) at the top and makes more space for replies.\nDismiss the keyboard to bring the top bars and full title back.",
       "group": "threads",
       "id": "reply-in-thread",
       "keywords": [
@@ -8324,6 +8340,19 @@
       "question": "Can I hide a thread until tomorrow morning?"
     },
     {
+      "answer": "Open Compact view in a room with a MindRoom agent, or open “All threads” globally or in a Space with an agent room. If the room filter bar is hidden, use the filter icon in the room header or look for “Thread filters” or “Thread filters (active)” in the room menu (“More Options”, ⋮). Select “Group” from the layout picker in the filter bar, then expand “Later”. Open “Sort Later” (the current sort next to the section name), then choose “Last reply” for newest replies first or “Next up” for soonest snooze end or scheduled run first.",
+      "group": "threads",
+      "id": "sort-later",
+      "keywords": [
+        "order",
+        "grouped",
+        "scheduled",
+        "snoozed"
+      ],
+      "links": [],
+      "question": "How do I sort the Later section?"
+    },
+    {
       "answer": "On Home’s “Rooms” tab, use the menu by “Outside spaces” to sort those rooms when offered, or open “Sort rooms” in a space’s menu; choose “Recent activity”, “A to Z”, or “Custom order”. Toggle “Show activity times” in the Home header or rail menu, or the space’s menu, to show or hide timestamps. In the space’s menu, “Open space to” lets you choose “Last view”, “All threads”, or “Overview” for the next time you open it.",
       "group": "rooms-and-spaces",
       "id": "sort-room-list",
@@ -8524,7 +8553,7 @@
       "question": "How do I approve a tool call, auto-approve for a time, or stop auto-approval?"
     },
     {
-      "answer": "Use the phone icon in the room header, shown when calls are available. If it says “Start a call” or “Join the call”, it opens the call panel; press “Join” there to enter. During a call it says “Show the call” or “Hide the call”, and “End” in the panel leaves the call. If the call view could not load, choose “Retry” to try again or “Close” to close the view without leaving. In a room with agents that can take voice calls, the icon can instead say “Call” with an agent’s name, which calls that agent, or “Call an agent”, which lets you choose one. Separately, on a supported Mac in an eligible unencrypted room, the room menu (“More Options”, ⋮) can offer “Transcribe a meeting”; in the Mac prompt, pick the meeting app, microphone, and conversation, then press “Transcribe”. In a regular call, use “Start Screenshare” to share your screen when offered, or the gear (“Settings”) to choose a microphone or camera when available.",
+      "answer": "Use the phone icon in the room header, shown when calls are available. If it says “Start a call” or “Join the call”, it opens the call panel; press “Join” there to enter. During a call it says “Show the call” or “Hide the call”, and “End” in the panel leaves the call. If the call view could not load, choose “Retry” to try again or “Close” to close the view without leaving. In a room with agents that can take voice calls, the icon can instead say “Call” with an agent’s name, which calls that agent, or “Call an agent”, which lets you choose one. Separately, on a supported Mac in an eligible unencrypted room, the room menu (“More Options”, ⋮) can offer “Transcribe a meeting”; in the Mac prompt, pick the meeting app, microphone, and conversation, then press “Transcribe”. In a regular call, use “Start Screenshare” to share your screen when offered, or the gear (“Settings”) to choose a microphone or camera when available. On desktop, if an agent call offers “Start Camera”, choose it and confirm with “Share camera”. The floating call’s transcript can stay open during camera sharing. Use “Stop Camera” to stop sharing without ending the call.",
       "group": "rooms-and-spaces",
       "id": "voice-call",
       "keywords": [
