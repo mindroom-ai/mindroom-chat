@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { isLeavingForTabHandoff, leavePage } from '../../boot/inviteFragment';
 import { fakeWebLocks, holdLockInOtherTab, settleLocks } from '../../test/utils/fakeWebLocks';
-import { createLiveTab, LIVE_TAB_LOCK, PAUSED_TAB_KEY } from './liveTab';
+import { clearPausedTab, createLiveTab, LIVE_TAB_LOCK, PAUSED_TAB_KEY } from './liveTab';
 
 vi.mock('../../boot/inviteFragment', () => ({
   isLeavingForTabHandoff: vi.fn(() => false),
@@ -31,9 +31,10 @@ const show = (value: boolean) => {
   visible = value;
   document.dispatchEvent(new Event('visibilitychange'));
 };
-const start = (sessionId = 'alice', onLive = vi.fn()) => {
-  const tab = createLiveTab(locks as unknown as LockManager, sessionId, onLive);
-  return { ...tab, onLive, channel: Channel.latest };
+const start = (sessionId = 'alice', onLive = vi.fn(), activeSessionId = () => sessionId) => {
+  const tab = createLiveTab(locks as unknown as LockManager, sessionId, onLive, activeSessionId);
+  const unmount = tab.subscribe(() => undefined);
+  return { ...tab, onLive, channel: Channel.latest, unmount };
 };
 
 describe('one live tab', () => {
@@ -169,6 +170,31 @@ describe('one live tab', () => {
     vi.mocked(isLeavingForTabHandoff).mockReturnValue(true);
     tab.channel.receive({ type: 'ask', id: 'second', force: true });
     expect(leavePage).toHaveBeenCalledTimes(2);
+  });
+
+  it('forgets the former account after signing out of the last account', async () => {
+    visible = false;
+    const held = holdLockInOtherTab(locks, LIVE_TAB_LOCK);
+    sessionStorage.setItem(PAUSED_TAB_KEY, 'alice');
+    const tab = start('alice', vi.fn(), () => 'bob');
+    await settleLocks();
+    clearPausedTab();
+    await held.release();
+    show(true);
+    await settleLocks();
+    expect(tab.onLive).toHaveBeenCalledWith('bob');
+  });
+
+  it('answers busy when its signed-in gate is unmounted, but not while the client starts', async () => {
+    const tab = start();
+    await settleLocks();
+    tab.unmount();
+    tab.channel.receive({ type: 'ask', id: 'away', force: false });
+    expect(tab.channel.postMessage).toHaveBeenLastCalledWith({ type: 'busy', id: 'away' });
+    expect(leavePage).not.toHaveBeenCalled();
+    tab.subscribe(() => undefined);
+    tab.channel.receive({ type: 'ask', id: 'back', force: false });
+    expect(leavePage).toHaveBeenCalledOnce();
   });
 
   it('answers busy without yielding, then marks and leaves on a forced ask', async () => {

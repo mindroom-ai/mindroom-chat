@@ -14,8 +14,7 @@ import { createLiveTab } from './liveTab';
 // Ownership survives unmounting the signed-in tree.
 let liveTab: ReturnType<typeof createLiveTab> | undefined;
 let restorePath: string | undefined;
-const noSubscription = () => () => undefined;
-const starting = () => 'starting' as const;
+const startingTab = { subscribe: () => () => undefined, getSnapshot: () => 'starting' as const };
 export const watchLiveTabWork = (check: () => boolean) => liveTab?.watchWork(check);
 function PausedTab({ tab }: { tab: ReturnType<typeof createLiveTab> }) {
   const { t } = useTranslation();
@@ -55,19 +54,17 @@ export function LiveTabGate({ sessionId, children }: { sessionId: string; childr
   const navigate = useNavigate();
   const [tab, setTab] = useState(liveTab);
   const [restoringFrom, setRestoringFrom] = useState<string>();
-  const status = useSyncExternalStore(
-    tab?.subscribe ?? noSubscription,
-    tab?.getSnapshot ?? starting
-  );
+  const { subscribe, getSnapshot } = tab ?? startingTab;
+  const status = useSyncExternalStore(subscribe, getSnapshot);
   useEffect(() => {
+    if (liveTab && globalThis.document?.visibilityState === 'visible') liveTab.bid();
     liveTab ??= createLiveTab(
       isBundledApp() ? undefined : globalThis.window?.navigator.locks,
       sessionId,
       (previous) => {
         const active = getActiveSession();
-        if (active && active.sessionId !== previous) {
+        if (active && active.sessionId !== previous)
           restorePath = resolveRootRouteRedirect(window.location.href, active).redirectTo;
-        }
         try {
           installIndexedDbLossRecovery();
         } catch {

@@ -1,4 +1,5 @@
 import { leavePage } from '../../boot/inviteFragment';
+import { accountOperationInFlight } from '../account/lifecycle/accountOperation';
 
 export const LIVE_TAB_LOCK = 'mindroom-live-tab';
 export const PAUSED_TAB_KEY = 'mindroom.pausedTab';
@@ -15,7 +16,11 @@ const withTabStorage = <T>(action: (storage: Storage) => T): T | undefined => {
   }
 };
 
-export const clearPausedTab = () => withTabStorage((store) => store.removeItem(PAUSED_TAB_KEY));
+let accountEpoch = 0;
+export const clearPausedTab = () => {
+  accountEpoch += 1;
+  withTabStorage((store) => store.removeItem(PAUSED_TAB_KEY));
+};
 
 export const createLiveTab = (
   locks: LockManager | undefined,
@@ -33,6 +38,7 @@ export const createLiveTab = (
     locks && typeof BroadcastChannel !== 'undefined'
       ? new BroadcastChannel(LIVE_TAB_LOCK)
       : undefined;
+  const startingEpoch = accountEpoch;
   const marked = withTabStorage((store) => store.getItem(PAUSED_TAB_KEY));
   const visible = () => document.visibilityState === 'visible';
   const update = (next: Status) => {
@@ -50,9 +56,11 @@ export const createLiveTab = (
   };
   const goLive = () => {
     finishBid();
+    const previous =
+      locks && startingEpoch === accountEpoch ? (marked ?? sessionId) : activeSessionId();
     clearPausedTab();
     try {
-      onLive(locks ? (marked ?? sessionId) : sessionId);
+      onLive(previous);
     } catch (error) {
       // A startup callback failure must not release the lock or retry the callback.
       globalThis.reportError?.(error);
@@ -86,7 +94,6 @@ export const createLiveTab = (
         goLive();
       });
   };
-
   const bid = (force = false) => {
     if (!locks || ownsLock || status === 'live') return;
     if (pending) {
@@ -100,34 +107,30 @@ export const createLiveTab = (
     request(controller.signal);
     channel?.postMessage(ask);
   };
-
   channel?.addEventListener('message', (event: MessageEvent<Message | null>) => {
     const message = event.data;
     if (!message) return;
-    if (
-      message.type === 'busy' &&
-      pending?.ask.id === message.id &&
-      !pending.ask.force &&
-      !ownsLock
-    ) {
+    const ask = pending?.ask;
+    if (message.type === 'busy' && ask?.id === message.id && !ask.force && !ownsLock)
       cancelBid('busy');
-    }
     if (message.type !== 'ask' || !ownsLock) return;
     if (status !== 'live') {
       // A newer ask can arrive while query is still in flight.
       superseded = true;
-    } else if (!message.force && wouldLoseWork?.()) {
+    } else if (
+      !message.force &&
+      (!listeners.size || accountOperationInFlight() || wouldLoseWork?.())
+    ) {
       channel.postMessage({ type: 'busy', id: message.id });
     } else {
       withTabStorage((store) => store.setItem(PAUSED_TAB_KEY, activeSessionId()));
       leavePage(undefined, { tabHandoff: true });
     }
   });
-
   if (locks) {
     document.addEventListener('visibilitychange', () => {
       if (!visible() && pending) cancelBid('paused');
-      if (visible() && !pending) bid();
+      if (visible() && !pending && listeners.size) bid();
     });
     window.addEventListener('pageshow', (event) => {
       if (event.persisted && status === 'live') leavePage(undefined, { tabHandoff: true });

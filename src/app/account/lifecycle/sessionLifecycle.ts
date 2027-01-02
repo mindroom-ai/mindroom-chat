@@ -53,6 +53,7 @@ import {
   mergeSessionCleanupContexts,
 } from './browserStorageCleanup';
 import { leavePage } from '../../../boot/inviteFragment';
+import { trackAccountOperation } from './accountOperation';
 
 type SessionIdentity = Pick<SessionCleanupContext, 'sessionId' | 'baseUrl' | 'userId'>;
 
@@ -236,13 +237,13 @@ const removeSessionRecordAndLocalData = async (target: SessionRemoval): Promise<
   if (failOnStoreError) await clearUi();
 };
 
-export const removeSessionAndReload = async (
+const removeAndReload = async (
   session: SessionCleanupContext,
   mx?: MatrixClient,
   nextHref?: string
 ): Promise<void> => {
   if (mx) {
-    await removeCurrentClientSessionAndReload(mx, session, nextHref);
+    await removeClientAndReload(mx, session, nextHref);
     return;
   }
 
@@ -253,7 +254,7 @@ export const removeSessionAndReload = async (
   reloadAppAt(nextHref);
 };
 
-export const removeCurrentClientSessionAndReload = async (
+const removeClientAndReload = async (
   mx: MatrixClient,
   candidate?: SessionCleanupContext,
   nextHref?: string
@@ -289,17 +290,17 @@ export const removeCurrentClientSessionAndReload = async (
   reloadAppAt(nextHref);
 };
 
-export const removeStoredSession = async (session: StoredSession): Promise<void> => {
+const removeStored = async (session: StoredSession): Promise<void> => {
   const activeSession = getActiveSession();
   if (activeSession?.sessionId === session.sessionId) {
-    await removeSessionAndReload(session);
+    await removeAndReload(session);
     return;
   }
 
   await removeSessionRecordAndLocalData({ session });
 };
 
-export const clearAllCacheAndReload = async (mx?: MatrixClient): Promise<void> => {
+const clearCache = async (mx?: MatrixClient): Promise<void> => {
   await requireIdleMeetingCapture();
   const liveSession = mx ? getMatrixClientSessionCleanupContext(mx) : undefined;
   const sessions = mergeSessionCleanupContexts([
@@ -368,7 +369,7 @@ export const clearAllCacheAndReload = async (mx?: MatrixClient): Promise<void> =
   window.location.replace(getCacheBustedAppReloadTarget(appBasePath));
 };
 
-export const logoutClient = async (mx: MatrixClient, allowMeetingLoss = true): Promise<void> => {
+const logout = async (mx: MatrixClient, allowMeetingLoss = true): Promise<void> => {
   if (!allowMeetingLoss) await requireIdleMeetingCapture();
   markClientDeactivated(mx);
   if (allowMeetingLoss) releaseMeetingCapture();
@@ -382,5 +383,11 @@ export const logoutClient = async (mx: MatrixClient, allowMeetingLoss = true): P
   } catch {
     // The server may already have dropped this device; local cleanup still runs.
   }
-  await removeCurrentClientSessionAndReload(mx, activeSession);
+  await removeClientAndReload(mx, activeSession);
 };
+
+export const removeSessionAndReload = trackAccountOperation(removeAndReload);
+export const removeCurrentClientSessionAndReload = trackAccountOperation(removeClientAndReload);
+export const removeStoredSession = trackAccountOperation(removeStored);
+export const clearAllCacheAndReload = trackAccountOperation(clearCache);
+export const logoutClient = trackAccountOperation(logout);

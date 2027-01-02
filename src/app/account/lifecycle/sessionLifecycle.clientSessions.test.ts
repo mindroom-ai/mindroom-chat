@@ -17,6 +17,8 @@ import {
   removeSessionAndReload,
 } from './sessionLifecycle';
 
+import { accountOperationInFlight } from './accountOperation';
+
 // What happened, in order: each request (`<method> <url> <bearer>`), a call's leave and the reload.
 const steps = vi.hoisted(() => [] as string[]);
 vi.mock('../../routes/pathUtils', async (importOriginal) => ({
@@ -163,13 +165,20 @@ it.each(['logout', 'remove', 'clear cache'] as const)(
       await expect(
         teardown === 'logout' ? logoutClient(mx, false) : clearAllCacheAndReload(mx)
       ).rejects.toBeInstanceOf(MeetingCaptureInProgress);
+      expect(accountOperationInFlight()).toBe(false);
       expect(release).toHaveBeenCalledExactlyOnceWith('if-idle');
       expect(steps).toEqual([]);
       release.mockImplementationOnce(async () => steps.length === 0);
     }
-    if (teardown === 'logout') await logoutClient(mx, false);
-    else if (teardown === 'remove') await removeCurrentClientSessionAndReload(mx, alice);
-    else await clearAllCacheAndReload(mx);
+    const operation =
+      teardown === 'logout'
+        ? logoutClient(mx, false)
+        : teardown === 'remove'
+          ? removeCurrentClientSessionAndReload(mx, alice)
+          : clearAllCacheAndReload(mx);
+    expect(accountOperationInFlight()).toBe(true);
+    await operation;
+    expect(accountOperationInFlight()).toBe(false);
     expect(steps.slice(0, 2)).toEqual(['leave', 'stop']);
     if (teardown === 'logout') expect(steps[2]).toBe('logout');
     expect(steps.filter((step) => step === 'leave')).toHaveLength(1);
