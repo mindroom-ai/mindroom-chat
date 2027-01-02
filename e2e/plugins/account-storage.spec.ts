@@ -149,6 +149,7 @@ test("signing out deletes the account's plugin storage and the plugin forgets th
       Object.defineProperty(document, 'visibilityState', { value: 'visible' });
     });
     await paused.locator('input[name="serverInput"]').fill(HOMESERVER);
+    await paused.locator('input[name="serverInput"]').press('Enter');
     await paused.locator('input[name="usernameInput"]').fill(bob.username);
     await paused.locator('input[name="passwordInput"]').fill(bob.password);
     await paused.getByRole('button', { name: 'Login', exact: true }).click();
