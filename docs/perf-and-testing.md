@@ -81,6 +81,9 @@ Clones replace content with stand-ins but retain typed metadata such as event ti
 The surrogate text approximates Inter widths rather than reproducing line breaks exactly.
 Live capture that starts mid-publisher may lack the documents needed to recalculate splice offsets, which the anonymizer counts as `unmapped_live_splices`.
 Unsupported media, unavailable sidecars, and unknown protocol fields can lose fidelity or block cloning rather than silently revealing the original.
+An unknown field in account data or room state is scrubbed without blocking, because it does not draw the thread.
+Encrypted events cannot be cloned.
+Stand-ins for pictures, audio, and video need `ffmpeg` and `ffprobe` on the `PATH`; without them such files become random bytes of the same size.
 Keep the raw capture private and local.
 Do not publish the anonymized clone either: it still preserves timestamps, lengths, and word shapes.
 

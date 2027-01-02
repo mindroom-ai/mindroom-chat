@@ -18,7 +18,7 @@ const set = (v) => new Set(v.trim().split(/\s+/));
 const keys = set(`
   manifest snapshot live previews anonymized initialSync threadRelations messagesTail members capturedAt capturedAtMs homeserver userId viewerDomain primaryRoomId primaryRoomName focusedRoomIds durationMs stats liveEntries blobs blobsSkipped blobsTooLarge blobIndex contentType bytes tauMs response
   account_data rooms join invite knock leave ephemeral presence to_device device_lists device_one_time_keys_count device_unused_fallback_key_types changed left next_batch prev_batch next_token prev_token start end limited timeline state events chunk notification_count highlight_count unread_notifications unread_thread_notifications summary m.heroes m.joined_member_count m.invited_member_count
-  event_id origin_server_ts room_id sender type state_key unsigned age transaction_id replaces_state redacted_because content prev_content redacts membership displayname avatar_url is_direct alias alt_aliases topic m.federate room_version predecessor creator guest_access join_rule history_visibility allow users users_default events_default state_default ban kick redact invite notifications pinned via ts thread_id m.fully_read m.receipt m.read m.read.private m.marked_unread m.direct m.tag m.ignored_user_list ignored_users tags canonical_alias
+  event_id origin_server_ts room_id sender type state_key unsigned age transaction_id replaces_state redacted_because auth_events prev_events depth origin content prev_content prev_sender redacts membership displayname avatar_url is_direct alias alt_aliases topic m.topic m.federate room_version predecessor creator guest_access join_rule history_visibility allow users users_default events_default state_default ban kick redact invite notifications pinned via ts thread_id m.fully_read m.receipt m.read m.read.private m.marked_unread m.direct m.tag m.ignored_user_list ignored_users tags canonical_alias
   m.audio m.in_reply_to m.mentions m.new_content m.relates_to m.relations m.replace m.thread m.reference m.annotation m.poll.start m.poll.response m.poll.end m.text m.image m.video m.file m.space.parent m.space.child latest_event current_user_participated is_falling_back rel_type user_ids key msgtype format reason body formatted_body name filename info file url thumbnail_url thumbnail_file thumbnail_info h w duration mimetype size v iv hashes sha256 key_ops kty k alg ext waveform org.matrix.msc1767.audio org.matrix.msc3245.voice org.matrix.msc1767.file org.matrix.msc1767.text org.matrix.msc3381.poll.start org.matrix.msc3381.poll.response org.matrix.msc3381.poll.end answers answer_ids max_selections question
   com.mindroom.acting_requester com.mindroom.attachment_ids com.mindroom.hook_source com.mindroom.original_sender com.mindroom.skip_mentions com.mindroom.source_kind com.mindroom.turn_restrictions com.mindroom.visible_router_voice_echo com.mindroom.voice_source_event_id com.mindroom.voice_transcript com.mindroom.voice_raw_audio_fallback com.mindroom.thread.tags com.mindroom.thread.pull_request com.mindroom.scheduled.task com.mindroom.scheduled.slot
   io.mindroom.ai_run io.mindroom.compactions io.mindroom.delivery_id io.mindroom.exact_mentions io.mindroom.interactive io.mindroom.live_checkpoint io.mindroom.long_text io.mindroom.mid_turn io.mindroom.model_selection io.mindroom.model_selection_result io.mindroom.reactive_trigger.dedupe_key io.mindroom.reactive_trigger.id io.mindroom.external_trigger.id io.mindroom.external_trigger.kind io.mindroom.external_trigger.event_id io.mindroom.reasoning io.mindroom.reply_id io.mindroom.scheduled_task_id io.mindroom.secret_request io.mindroom.skill_review io.mindroom.stream_status io.mindroom.suppress_push io.mindroom.thread_snooze io.mindroom.todo_poke io.mindroom.tool_trace io.mindroom.trigger_health io.mindroom.ui_action io.mindroom.wake_mentioned io.mindroom.workflow_run io.mindroom.paste_attachment io.mindroom.submission io.mindroom.thread_model io.mindroom.fork io.mindroom.pinned_canvases io.mindroom.thread_summary io.mindroom.tool_approval io.mindroom.inline_media io.mindroom.latest_reply io.mindroom.title io.mindroom.default_view_mode io.mindroom.thread_mode io.mindroom.background_jobs io.mindroom.active_runs io.mindroom.live io.mindroom.subagents
@@ -29,7 +29,7 @@ const keys = set(`
   signed_curve25519 curve25519 canvases schedule_type execute_at created_by created_at cron_schedule cron_timezone cron_description minute hour day month weekday new_thread silent is_conditional pre_approved_call history_limit legacy_id revision
   meta root source caller caller_tool_call_id interrupted_by_restart pending_mid_turn task result reply
   approval_id approval_scope approval_provenance approval_target explicit_confirmation background_run_id granted_at duration_seconds scheduled_scope full_arguments full_arguments_info auto_approve_seconds args
-  global override underride room sender content conditions pattern actions push_rules rule_id default profile_tag event_match contains_display_name room_member_count sender_notification_permission
+  global override underride room sender content conditions pattern actions push_rules rule_id default profile_tag event_match contains_display_name room_member_count sender_notification_permission set_tweak value is
   from from_name to to_name sent_at more role xyz.amorgan.blurhash io.mindroom.conversation failure_reason code background_job_id io.mindroom.run_error_action com.mindroom.message_received_depth
   io.mindroom.preview og:title og:description og:site_name og:image og:image:alt og:image:height og:image:width og:image:type og:video og:video:type og:video:width og:video:height og:type og:url twitter:card matrix:image:size author handle media media_thumbnail media_type thumbnail quote width height bitrate layout thumbnail_width thumbnail_height
 `);
@@ -51,7 +51,8 @@ const enumValues = {
   key_ops: /^(?:encrypt|decrypt)$/,
   status:
     /^(?:ok|saved|applied|streaming|suppressed|error|queued|pending|running|waiting|completed|complete|failed|cancelled|canceled|active|inactive|paused|stopped|started|finished|in_progress|success|succeeded|expired|recovered|approved|declined|denied|accepted|awaiting_approval|indeterminate|skipped|cached|resolved|request|provided|received|revoked|ignored|no_change)$/,
-  kind: /^(?:once|timed_grant|scheduled_approval|tool|foreach|session|subagent|runtime_error|sleep|value|turn|authentication_failed|stream_stalled|provider_unavailable|rate_limited|context_window|tokens_per_minute|safeguard_refusal|quota_exhausted|missing_api_key|tool_job|workflow|step|call|action|agent|group|serial|sequential|parallel|fanout|map|branch|loop|phase|python|code|function|async|sync|unknown|provider|api|rate_limit|timeout|cancelled|context_length|content_filter|message|event|trigger|scheduled|reactive|external|key|secret|text|image|video|audio|file|gif|photo|input|output|canvas|run|webhook|http|poll)$/,
+  kind: /^(?:once|timed_grant|scheduled_approval|tool|foreach|session|subagent|runtime_error|sleep|value|turn|authentication_failed|stream_stalled|provider_unavailable|rate_limited|context_window|tokens_per_minute|safeguard_refusal|quota_exhausted|missing_api_key|tool_job|workflow|step|call|action|agent|group|serial|sequential|parallel|fanout|map|branch|loop|phase|python|code|function|async|sync|unknown|provider|api|rate_limit|timeout|cancelled|context_length|content_filter|message|event|trigger|scheduled|reactive|external|key|secret|text|image|video|audio|file|gif|photo|input|output|canvas|run|webhook|http|poll|event_match|event_property_is|event_property_contains|related_event_match|contains_display_name|room_member_count|sender_notification_permission)$/,
+  set_tweak: /^(?:highlight|sound)$/,
   stage:
     /^(?:initial|placeholder|final|reply|progress|update|complete|start|end|source|draft|stream|error|followup|response|ack)$/,
   phase:
@@ -396,6 +397,11 @@ const dynamicIdMaps = set(
   'join invite leave knock threadRelations users m.direct ignored_users m.receipt m.read m.read.private unread_thread_notifications'
 );
 const baseKey = (key) => key?.replace(/(?:\[\d+\])+$/, '');
+/** Account data and room state come along with every room, and do not draw the thread. */
+const besideThread = (loc) => {
+  const section = loc[1] === 'rooms' ? loc[3] : loc[loc[2] === 'rooms' ? 5 : 2];
+  return /^(?:account_data|state|members)$/.test(baseKey(section));
+};
 const nameAgent =
   /^(?:agent|agent_name|assigned_agent|creator_agent|invoking_agent|executor|caller)$/;
 
@@ -753,7 +759,8 @@ export function anonymize({ in: input, out, seed, allowUnknown = false }) {
     if (parent === 'events' && eventTypeKey.test(key)) return key;
     if (keys.has(key) || sidecarKey.test(key)) return key;
     const replacement = scrub.text(key, ctx);
-    report.unknownKeys.push({ key: replacement, path: reportPath([...location, key]) });
+    if (!besideThread(loc))
+      report.unknownKeys.push({ key: replacement, path: reportPath([...location, key]) });
     return countKey(replacement, 'unknown_keys');
   }
   function scalar(value, key, loc, ctx, root, type) {

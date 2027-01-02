@@ -9,6 +9,7 @@ import { test } from 'node:test';
 import { compareBundles, wrappedLines } from './fidelity.mjs';
 
 const ROOM = '!garden:example.org';
+const ffprobe = spawnSync('ffprobe', ['-version'], { stdio: 'ignore' }).status === 0;
 
 function encrypt(json) {
   const key = crypto.randomBytes(32);
@@ -195,44 +196,52 @@ test('checks manifest, stable and renamed map keys, protocol enums and every sur
   );
 });
 
-test('measures encrypted attachments using verified plaintext and reports invalid descriptors', (t) => {
-  const source = writeBundle(t, SOURCE);
-  const clone = writeBundle(t, CLONE);
-  const plain = Buffer.from(
-    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jQZsAAAAASUVORK5CYII=',
-    'base64'
-  );
-  for (const [i, dir] of [source, clone].entries()) {
-    const manifestPath = path.join(dir, 'manifest.json');
-    const snapshotPath = path.join(dir, 'snapshot.json');
-    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-    const snapshot = JSON.parse(fs.readFileSync(snapshotPath, 'utf8'));
-    const mxc = `mxc://example.org/media${i}`;
-    const { data, file } = encrypt(plain);
-    const hash = crypto.createHash('sha256').update(data).digest('hex');
-    fs.writeFileSync(path.join(dir, 'blobs', hash), data);
-    Object.assign(manifest.blobIndex, {
-      [mxc.slice(6)]: { file: hash, contentType: 'application/octet-stream', bytes: data.length },
-    });
-    snapshot.rooms[ROOM].threads.push({
-      content: { msgtype: 'm.image', file: { ...file, url: mxc }, info: { mimetype: 'image/png' } },
-    });
-    fs.writeFileSync(manifestPath, JSON.stringify(manifest));
-    fs.writeFileSync(snapshotPath, JSON.stringify(snapshot));
+test(
+  'measures encrypted attachments using verified plaintext and reports invalid descriptors',
+  { skip: !ffprobe },
+  (t) => {
+    const source = writeBundle(t, SOURCE);
+    const clone = writeBundle(t, CLONE);
+    const plain = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jQZsAAAAASUVORK5CYII=',
+      'base64'
+    );
+    for (const [i, dir] of [source, clone].entries()) {
+      const manifestPath = path.join(dir, 'manifest.json');
+      const snapshotPath = path.join(dir, 'snapshot.json');
+      const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+      const snapshot = JSON.parse(fs.readFileSync(snapshotPath, 'utf8'));
+      const mxc = `mxc://example.org/media${i}`;
+      const { data, file } = encrypt(plain);
+      const hash = crypto.createHash('sha256').update(data).digest('hex');
+      fs.writeFileSync(path.join(dir, 'blobs', hash), data);
+      Object.assign(manifest.blobIndex, {
+        [mxc.slice(6)]: { file: hash, contentType: 'application/octet-stream', bytes: data.length },
+      });
+      snapshot.rooms[ROOM].threads.push({
+        content: {
+          msgtype: 'm.image',
+          file: { ...file, url: mxc },
+          info: { mimetype: 'image/png' },
+        },
+      });
+      fs.writeFileSync(manifestPath, JSON.stringify(manifest));
+      fs.writeFileSync(snapshotPath, JSON.stringify(snapshot));
+    }
+    const report = compareBundles(source, clone);
+    assert.equal(report.media.sameBytes, 1);
+    assert.equal(report.media.probed, 1);
+    const file = path.join(clone, 'snapshot.json');
+    const snapshot = JSON.parse(fs.readFileSync(file, 'utf8'));
+    snapshot.rooms[ROOM].threads[1].content.file.hashes.sha256 = 'bad';
+    fs.writeFileSync(file, JSON.stringify(snapshot));
+    assert.ok(
+      Object.keys(compareBundles(source, clone).differences).some((k) =>
+        k.startsWith('blob decryption ')
+      )
+    );
   }
-  const report = compareBundles(source, clone);
-  assert.equal(report.media.sameBytes, 1);
-  assert.equal(report.media.probed, 1);
-  const file = path.join(clone, 'snapshot.json');
-  const snapshot = JSON.parse(fs.readFileSync(file, 'utf8'));
-  snapshot.rooms[ROOM].threads[1].content.file.hashes.sha256 = 'bad';
-  fs.writeFileSync(file, JSON.stringify(snapshot));
-  assert.ok(
-    Object.keys(compareBundles(source, clone).differences).some((k) =>
-      k.startsWith('blob decryption ')
-    )
-  );
-});
+);
 
 test('audits surviving long numeric arguments but not protocol quantities', (t) => {
   const extra = {

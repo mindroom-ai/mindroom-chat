@@ -525,6 +525,56 @@ test('unknown schema failures write no replay files, explicit opt-in scrubs the 
   assert.throws(() => anonymize({ in: input, out: accepted, seed: 1 }), /EEXIST/);
 });
 
+test('clones the account data, room state and redactions that a homeserver adds', (t) => {
+  const { input, out, source } = fixture(t);
+  const { snapshot } = source;
+  const rule = {
+    rule_id: '.m.rule.room_one_to_one',
+    default: true,
+    enabled: true,
+    conditions: [{ kind: 'room_member_count', is: '2' }],
+    actions: ['notify', { set_tweak: 'sound', value: 'default' }],
+  };
+  snapshot.initialSync.account_data = {
+    events: [
+      { type: 'm.push_rules', content: { global: { underride: [rule] } } },
+      { type: 'com.example.diary', content: { CanopyInvoice: 'Marigold' } },
+    ],
+  };
+  const room = snapshot.initialSync.rooms.join[ids.room];
+  room.state.events.push({
+    type: 'm.room.topic',
+    state_key: '',
+    content: { topic: 'Marigold', 'm.topic': { 'm.text': [{ body: 'Marigold' }] } },
+  });
+  snapshot.rooms[ids.room].messagesTail.push({
+    ...event('$gone', {}),
+    unsigned: {
+      redacted_because: {
+        ...event('$redaction', { redacts: '$gone' }),
+        type: 'm.room.redaction',
+        auth_events: [ids.root],
+        prev_events: [ids.other],
+        depth: 7,
+        origin: 'matrix.example.org',
+      },
+    },
+  });
+  fs.writeFileSync(path.join(input, 'snapshot.json'), JSON.stringify(snapshot));
+  anonymize({ in: input, out, seed: 1 });
+  const clone = readJson(out, 'snapshot.json');
+  const [push] = clone.initialSync.account_data.events;
+  const [{ conditions, actions }] = push.content.global.underride;
+  assert.equal(conditions[0].kind, 'room_member_count');
+  assert.equal(actions[1].set_tweak, 'sound');
+  const { event_id: root } = Object.values(clone.rooms)[0].threads[0];
+  const { redacted_because: redaction } = Object.values(clone.rooms)[0].messagesTail.at(
+    -1
+  ).unsigned;
+  assert.deepEqual(redaction.auth_events, [root]);
+  assert.doesNotMatch(JSON.stringify(clone), /CanopyInvoice|Marigold|matrix\.example\.org/);
+});
+
 test('refuses encrypted timeline events and directories under a Git worktree', (t) => {
   const { input, out, base } = fixture(t, { timelineType: 'm.room.encrypted' });
   assert.throws(() => anonymize({ in: input, out }), /Cannot anonymize encrypted/);
@@ -1547,7 +1597,7 @@ test('keeps media before the encrypted sidecar in the clone blob index', (t) => 
   assert.ok(!Object.keys(differences).some((key) => key.startsWith('blob decryption')));
 });
 
-test('re-encrypts inline images registered only in a hydrated sidecar', (t) => {
+test('re-encrypts inline images registered only in a hydrated sidecar', { skip: !ffmpeg }, (t) => {
   const { input, out, key, iv, source } = fixture(t);
   const { manifest, snapshot } = source;
   const uri = 'mxc://media.example.org/hydrated-inline';
