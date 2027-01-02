@@ -40,11 +40,9 @@ import { isAgentTrustStateEvent } from '../../matrix/protocol/roomAgentTrust';
 import { isAiRunStreaming } from '../../matrix/protocol/aiRun';
 import { MINDROOM_BACKGROUND_JOBS_EVENT } from '../../matrix/protocol/backgroundJobsContract';
 import { SCHEDULED_TASK_EVENT_TYPES } from '../../matrix/protocol/scheduledTaskContract';
-import { isSilentRunAuditCandidate } from '../../matrix/protocol/silentScheduleRun';
 import { useMDirectContent } from '../../matrix/state/mDirectList';
 import { StateEvent } from '../../matrix/types/room';
 import {
-  areCrossRoomThreadIndexEntriesEquivalent,
   crossRoomThreadIndexAtom,
   getCrossRoomThreadIndexKey,
   type CrossRoomThreadIndexEntry,
@@ -58,7 +56,12 @@ import {
   type AllThreadsScope,
 } from './roomCatalog';
 import { useWorkflowDeadline } from '../cross-room/useWorkflowDeadline';
-import { scanStandaloneThreadEntries, type StandaloneRoomEntries } from './standaloneThreadEntries';
+import {
+  catchUpStandaloneRows,
+  keptStandaloneRows,
+  recheckStandaloneRows,
+  scanStandaloneRows,
+} from './standaloneRows';
 
 const DEBOUNCE_MS = 150;
 const ROOT_STATE_TYPES: ReadonlySet<string> = new Set([
@@ -106,9 +109,19 @@ export const useAllThreadsRooms = (
   const orderedRoomIds = useMemo(() => [...roomById.keys()], [roomById]);
   const [catalogVersion, bumpCatalogVersion] = useState(0);
   const [metaVersion, bumpMetaVersion] = useState(0);
-  const [standalone, setStandalone] = useState(() => new Map<string, StandaloneRoomEntries>());
-  const standaloneCache = useRef(standalone);
+  const [rowsVersion, publishRows] = useReducer((version: number) => version + 1, 0);
   const catalogDirtyOnReveal = useRef(false);
+  const active = !passive && !indexOnly;
+  // Nobody listens while this list is away. Read what moved before its first frame, not after.
+  // A memo of its own, because the rows below are collected again on every publish too.
+  const caughtUp = useMemo(() => {
+    if (active) catchUpStandaloneRows(mx, conversationRooms, mx.getSafeUserId());
+    return {};
+  }, [active, conversationRooms, mx]);
+  const standalone = useMemo(() => {
+    void [caughtUp, rowsVersion];
+    return keptStandaloneRows(indexOnly ? [] : conversationRooms);
+  }, [caughtUp, conversationRooms, indexOnly, rowsVersion]);
   const trustVersion = useAgentTrustVersion();
   const [roomReads, refreshCheckpoint] = useReducer(
     (versions: ReadonlyMap<string, number>, id: string) =>
@@ -147,45 +160,34 @@ export const useAllThreadsRooms = (
       conversationRooms.some((room) => hasActiveRoomMindroomAgent(room))
     );
   }, [conversationRooms, metaVersion, rooms, trustVersion]);
-  const latest = useLatestRef({ roomById, visibleIdSet, directIds, rawDirects, roomsById });
+  const latest = useLatestRef({
+    roomById,
+    visibleIdSet,
+    directIds,
+    rawDirects,
+    roomsById,
+    standalone,
+  });
   const onDirectSummary = useRef<(room: Room) => void>(undefined);
 
   const refreshStandalone = useCallback(
     (rooms: ReadonlyMap<string, Room>, refreshIds: Iterable<string>, userId: string) => {
       if (indexOnly) return;
-      const next = new Map(standaloneCache.current);
-      for (const id of next.keys()) if (!rooms.has(id)) next.delete(id);
       for (const id of refreshIds) {
         const room = rooms.get(id);
-        if (!room) continue;
-        const entries = scanStandaloneThreadEntries(room, userId, (event) => {
-          // Only try loaded standalone roots once. The SDK owns retries when keys arrive, and
-          // the Decrypted listener rescans without using the marker as a visibility rule.
-          if (
-            isSilentRunAuditCandidate(event.event) &&
-            event.shouldAttemptDecryption?.() &&
-            room.client?.getCrypto?.()
-          ) {
-            void room.client.decryptEventIfNeeded?.(event).catch(() => undefined);
-          }
-        });
-        const previous = next.get(id);
-        if (previous?.room === room) {
-          entries.entries = entries.entries.map((entry, i) => {
-            const before = previous.entries[i];
-            return before && areCrossRoomThreadIndexEntriesEquivalent(before, entry)
-              ? before
-              : entry;
-          });
-        }
-        // Even an equivalent scan can be the only notification of mutable SDK evidence.
-        next.set(id, entries);
+        if (room) scanStandaloneRows(mx, room, userId);
       }
-      standaloneCache.current = next;
-      setStandalone(next);
+      // Even an equivalent scan can be the only notification of mutable SDK evidence.
+      publishRows();
     },
-    [indexOnly]
+    [indexOnly, mx]
   );
+  // Another list, or a render that was dropped, can have read a room after this list showed it.
+  const showKeptRows = useCallback(() => {
+    const { roomById, standalone } = latest.current;
+    const kept = keptStandaloneRows([...roomById.values()]);
+    if ([...kept].some(([id, rows]) => standalone.get(id) !== rows)) publishRows();
+  }, [latest]);
   const nextExpiryTs = useMemo(() => {
     if (passive || indexOnly) return undefined;
     return nextSnoozeWakeTs(
@@ -196,7 +198,7 @@ export const useAllThreadsRooms = (
   const refreshExpired = useCallback(() => {
     const now = Date.now();
     const due: string[] = [];
-    standaloneCache.current.forEach(({ nextScheduleExpiryTs }, roomId) => {
+    latest.current.standalone.forEach(({ nextScheduleExpiryTs }, roomId) => {
       if (nextScheduleExpiryTs !== undefined && nextScheduleExpiryTs <= now) due.push(roomId);
     });
     if (due.length) refreshStandalone(latest.current.roomById, due, mx.getSafeUserId());
@@ -374,10 +376,14 @@ export const useAllThreadsRooms = (
           if (roomId === undefined) latest.current.roomById.forEach((_room, id) => dirtyRoom(id));
           else dirtyRoom(roomId);
         }, mx);
+    // Listening starts here. Something can have moved since this list rendered.
+    if (!indexOnly) {
+      catchUpStandaloneRows(mx, [...latest.current.roomById.values()], myUserId);
+      showKeptRows();
+    }
     if (catalogDirtyOnReveal.current) {
       catalogDirty = true;
       metadataDirty = true;
-      if (!indexOnly) latest.current.roomById.forEach((_room, id) => dirtyRoomIds.add(id));
       flush();
     }
     catalogDirtyOnReveal.current = false;
@@ -420,29 +426,25 @@ export const useAllThreadsRooms = (
         mx.removeListener(MatrixEventEvent.Decrypted, onDecrypted);
       }
     };
-  }, [indexOnly, latest, mx, passive, refreshStandalone, store]);
+  }, [indexOnly, latest, mx, passive, refreshStandalone, showKeptRows, store]);
+
+  useEffect(() => {
+    if (!active) return undefined;
+    const work = new AbortController();
+    const rooms = [...latest.current.roomById.values()];
+    void recheckStandaloneRows(mx, rooms, mx.getSafeUserId(), work.signal, showKeptRows);
+    return () => work.abort();
+  }, [active, latest, mx, showKeptRows]);
 
   // New catalog rooms are scanned once; metadata changes and index updates don't rescan them.
+  const listed = useRef(roomById);
   useEffect(() => {
-    // Outside does not subscribe to standalone updates and cannot reuse this snapshot.
-    if (indexOnly) {
-      if (standaloneCache.current.size) {
-        const empty = new Map<string, StandaloneRoomEntries>();
-        standaloneCache.current = empty;
-        setStandalone(empty);
-      }
-      return;
-    }
-    if (passive) return;
-    const previous = standaloneCache.current;
-    const missing = conversationRooms.filter((room) => previous.get(room.roomId)?.room !== room);
-    if (missing.length === 0 && previous.size === roomById.size) return;
-    refreshStandalone(
-      roomById,
-      missing.map((room) => room.roomId),
-      mx.getSafeUserId()
-    );
-  }, [conversationRooms, indexOnly, mx, passive, refreshStandalone, roomById]);
+    if (!active) return;
+    const before = listed.current;
+    listed.current = roomById;
+    const entered = [...roomById.keys()].filter((id) => !standalone.has(id) || !before.has(id));
+    if (entered.length) refreshStandalone(roomById, entered, mx.getSafeUserId());
+  }, [active, mx, refreshStandalone, roomById, standalone]);
 
   // The SDK emits Summary on the room, not on the client.
   useEffect(() => {
