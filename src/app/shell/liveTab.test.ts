@@ -170,6 +170,17 @@ describe('one live tab', () => {
     expect(sessionStorage.getItem('mindroom.call.resume')).toBeNull();
   });
 
+  it('clears a call resume record when a reloaded tab starts hidden and pauses', async () => {
+    visible = false;
+    holdLockInOtherTab(locks, LIVE_TAB_LOCK);
+    sessionStorage.setItem('mindroom.call.resume', '{}');
+    const tab = start();
+    await settleLocks();
+    expect(tab.getSnapshot()).toBe('paused');
+    expect(sessionStorage.getItem('mindroom.call.resume')).toBeNull();
+    expect(leavePage).not.toHaveBeenCalled();
+  });
+
   it('keeps the hidden tab address associated with Alice across a reload after switching to Bob', async () => {
     visible = false;
     const held = holdLockInOtherTab(locks, LIVE_TAB_LOCK);
@@ -292,8 +303,10 @@ describe('one live tab', () => {
       tab.channel.receive({ type: 'busy', id: ask.id });
     };
     await settleLocks();
+    sessionStorage.setItem('mindroom.call.resume', '{}');
     busy();
     expect(tab.getSnapshot()).toBe('busy');
+    expect(sessionStorage.getItem('mindroom.call.resume')).toBeNull();
     expect((history.state as Record<string, unknown> | null)?.[PAUSED_TAB_KEY]).toBe('alice');
     expect((await locks.query()).pending).toEqual([]);
     tab.bid(true);

@@ -50,6 +50,7 @@ export const createLiveTab = (
   const visible = () => document.visibilityState === 'visible';
 
   const update = (next: Status) => {
+    if (next === 'paused' || next === 'busy') forgetCallResume();
     status = next;
     listeners.forEach((listener) => listener());
   };
@@ -67,10 +68,13 @@ export const createLiveTab = (
     }
     update('live');
   };
-  const yieldTab = () => {
-    if (readMarker() === undefined) writeMarker(activeSessionId() ?? '');
+  const leaveForHandoff = () => {
     forgetCallResume();
     leavePage(undefined, { tabHandoff: true });
+  };
+  const yieldTab = () => {
+    if (readMarker() === undefined) writeMarker(activeSessionId() ?? '');
+    leaveForHandoff();
   };
 
   const request = (signal?: AbortSignal) => {
@@ -132,10 +136,7 @@ export const createLiveTab = (
       }
     });
     window.addEventListener('pageshow', (event) => {
-      if (event.persisted && status === 'live') {
-        forgetCallResume();
-        leavePage(undefined, { tabHandoff: true });
-      }
+      if (event.persisted && status === 'live') leaveForHandoff();
     });
     if (visible() && !marked) bid();
     else request();

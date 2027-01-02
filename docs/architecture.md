@@ -14,7 +14,7 @@ React 19.3, TypeScript 5.4 and Vite 5.4; vanilla-extract for styles (`*.css.ts`)
 4. Sign-in pages live under `src/app/account/auth/`. Every signed-in route renders `ClientRoot` (`src/app/shell/ClientRoot.tsx`), which builds the active account's `MatrixClient` (`src/app/account/lifecycle/initMatrix.ts`: IndexedDB stores, Rust crypto, sync), shows the startup screen until the first sync, and then the shell with the icon rail.
 5. Accounts are kept in a session registry (`src/app/matrix/session/sessions.ts`), each with its own stores, so several accounts can be signed in and switched.
 
-On the web, one origin-wide lock allows only one live Matrix client per browser profile, across accounts and tabs. A tab yields by reloading, and its departing document frees the lock before another tab opens the Matrix stores. The gate sits above the router, so a paused tab cannot open a page or start a Matrix client. New signed-in features do not need cross-tab coordination. Bundled apps and browsers without Web Locks bypass the tab gate.
+On the web, one origin-wide lock allows only one live Matrix client per browser profile, across accounts and tabs. A tab yields by reloading, and its departing document frees the lock before another tab opens the Matrix stores. The gate sits above the router, so a paused tab cannot open a page or start a Matrix client. New signed-in features do not need cross-tab coordination. Bundled apps, auxiliary windows, and browsers without Web Locks or with BroadcastChannel blocked bypass the tab gate.
 
 ### Startup in the diagnostics export
 

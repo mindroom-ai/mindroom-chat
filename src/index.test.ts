@@ -493,9 +493,13 @@ describe('application bootstrap', () => {
     );
   });
 
-  it.each([true, false])(
-    'reloads only a paused tab after a new worker takes control: %s',
-    async (paused) => {
+  it.each([
+    [true, '', 1],
+    [false, '', 0],
+    [true, '#r=%40router%3Amatrix.localhost&c=invite-code', 0],
+  ])(
+    'reloads only a paused tab without an invite after a new worker takes control (paused: %s, hash: %s)',
+    async (paused, hash, reloads) => {
       const never = new Promise<never>(() => undefined);
       const serviceWorker = Object.assign(new EventTarget(), {
         controller: {},
@@ -510,6 +514,7 @@ describe('application bootstrap', () => {
       mocks.isServiceWorkerEnabled.mockReturnValue(true);
       const originalLocks = Object.getOwnPropertyDescriptor(navigator, 'locks');
       const originalState: unknown = window.history.state;
+      const originalUrl = window.location.href;
       if (paused) {
         Object.defineProperty(navigator, 'locks', {
           configurable: true,
@@ -518,7 +523,7 @@ describe('application bootstrap', () => {
               grant(null),
           },
         });
-        window.history.replaceState({ 'mindroom.pausedTab': 'alice' }, '');
+        window.history.replaceState({ 'mindroom.pausedTab': 'alice' }, '', `/${hash}`);
       }
       const reload = vi
         .spyOn(await import('./boot/inviteFragment'), 'leavePage')
@@ -530,12 +535,13 @@ describe('application bootstrap', () => {
         serviceWorker.controller = {};
         serviceWorker.dispatchEvent(new Event('controllerchange'));
         serviceWorker.dispatchEvent(new Event('controllerchange'));
-        expect(reload).toHaveBeenCalledTimes(paused ? 1 : 0);
+        expect(reload).toHaveBeenCalledTimes(reloads);
+        expect(window.location.hash).toBe(hash);
       } finally {
         reload.mockRestore();
         if (originalLocks) Object.defineProperty(navigator, 'locks', originalLocks);
         else Reflect.deleteProperty(navigator, 'locks');
-        window.history.replaceState(originalState, '');
+        window.history.replaceState(originalState, '', originalUrl);
       }
     }
   );

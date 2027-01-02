@@ -9,7 +9,7 @@ import { Dialog } from '../ui/glass/GlassPrimitives';
 import { KitButton } from '../ui/kit/Button';
 import { MindRoomSplashScreen } from '../ui/splash/BrandedSplashScreen';
 import { SplashScreen } from '../ui/splash/SplashScreen';
-import { leavePage } from '../../boot/inviteFragment';
+import { leavePage, readInviteFragment } from '../../boot/inviteFragment';
 import { createLiveTab } from './liveTab';
 
 let liveTab: ReturnType<typeof createLiveTab> | undefined;
@@ -25,7 +25,9 @@ const getSnapshot = () => liveTab?.getSnapshot() ?? 'starting';
 
 export const reloadPausedTab = () => {
   const status = getSnapshot();
-  if (status === 'paused' || status === 'busy') leavePage();
+  if (status !== 'paused' && status !== 'busy') return;
+  const { code } = readInviteFragment(window.location.hash);
+  if (!code) leavePage();
 };
 
 export function LiveTabGate({ children }: { children: ReactNode }) {

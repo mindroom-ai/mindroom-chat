@@ -8,6 +8,7 @@ import {
   registerDisposableUser,
 } from '../helpers/disposableAccounts';
 import { sendRoomMessage, sendThreadInRoom, threadRelation } from '../helpers/matrix';
+import { pressPaletteShortcut } from '../helpers/paletteShortcut';
 import { threadPath } from '../helpers/threadHistory';
 import { onWebKitPage, WEBKIT_EXECUTABLE } from '../helpers/webkit';
 
@@ -74,6 +75,9 @@ const oneLiveTab = async (context: BrowserContext, first: Page, engine: string) 
   const [second, third, fourth] = await Promise.all([openBehind(), openBehind(), openBehind()]);
   expect([second, third, fourth].map((tab) => syncs.get(tab) ?? 0)).toEqual([0, 0, 0]);
 
+  await pressPaletteShortcut(first);
+  const emptyPalette = first.getByRole('dialog', { name: 'Command palette' });
+  await expect(emptyPalette.getByRole('combobox')).toHaveValue('');
   await hereButton(second).click();
   await expect(reply(second)).toBeVisible({ timeout: 60_000 });
   await expect(second).toHaveURL((url) => url.searchParams.get('threadId') === thread.rootId);
@@ -108,15 +112,31 @@ const oneLiveTab = async (context: BrowserContext, first: Page, engine: string) 
   await expect(second.getByText(editorText, { exact: true })).toBeVisible();
   await send.press('ArrowUp');
   const edit = second.getByRole('textbox', { name: 'Edit Message' });
+  await edit.press('ControlOrMeta+a');
+  await edit.press('Backspace');
   await edit.fill('A change not sent yet');
-  await third.evaluate(() => {
+  await fourth.evaluate(() => {
     Object.defineProperty(document, 'visibilityState', { value: 'visible' });
     document.dispatchEvent(new Event('visibilitychange'));
   });
-  const force = third.getByRole('button', { name: 'Use here anyway' });
-  await expect(force).toBeVisible();
+  await expect(fourth.getByRole('button', { name: 'Use here anyway' })).toBeVisible();
   await expect(edit).toHaveText('A change not sent yet');
   await expect(activeAccountButton(second)).toBeVisible();
+  await edit.press('Escape');
+  await expect(edit).toBeHidden();
+
+  await pressPaletteShortcut(second);
+  const palette = second.getByRole('dialog', { name: 'Command palette' });
+  await palette.getByRole('combobox').fill('Create Room');
+  await palette.getByRole('option', { name: /Create Room/ }).click();
+  const createRoomDialog = second.getByRole('dialog', { name: 'Create Room' });
+  await expect(createRoomDialog).toHaveAttribute('aria-modal', 'true');
+  const roomName = createRoomDialog.getByRole('textbox', { name: 'Name' });
+  await roomName.fill('A room not yet created');
+  await hereButton(third).click();
+  const force = third.getByRole('button', { name: 'Use here anyway' });
+  await expect(force).toBeVisible();
+  await expect(roomName).toHaveValue('A room not yet created');
   await force.click();
   await expect(reply(third)).toBeVisible({ timeout: 60_000 });
   await expect(paused(second)).toBeVisible();
