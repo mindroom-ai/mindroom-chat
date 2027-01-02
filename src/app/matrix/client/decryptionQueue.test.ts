@@ -59,8 +59,8 @@ describe('queued decryption', () => {
     expect(original).toHaveBeenCalledTimes(272);
     await expect(arrived).resolves.toBe(clear);
     const order = original.mock.calls.slice(1).map(([event]) => event.getTs());
-    // Oldest first within each.
-    expect(order.filter((ts) => ts < 140)).toEqual(Array.from({ length: 140 }, (_, i) => i));
+    // Newest first on screen, oldest first within a batch.
+    expect(order.filter((ts) => ts < 140)).toEqual(Array.from({ length: 140 }, (_, i) => 139 - i));
     expect(order.filter((ts) => ts >= 140)).toEqual([
       ...Array.from({ length: 128 }, (_, i) => 142 + i),
       140,
@@ -91,6 +91,18 @@ describe('queued decryption', () => {
     await vi.runAllTimersAsync();
     await Promise.all(backlog);
     expect(original).toHaveBeenCalledTimes(202);
+  });
+
+  it('starts what the screen asks for together, newest first, but news in order', async () => {
+    const { backend, original } = setup(() => Promise.resolve(clear));
+    const now = Date.now();
+    const shown = [1, now - 1000, 3, now, 2].map((ts) => message(ts));
+    shown.forEach(prioritizeDecryption);
+    const waiting = shown.map((event) => backend.decryptEvent(event));
+    expect(original).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(0);
+    await Promise.all(waiting);
+    expect(original.mock.calls.map(([event]) => event.getTs())).toEqual([now - 1000, now, 3, 2, 1]);
   });
 
   it('decrypts only what the screen waits for while the rest is paused', async () => {
