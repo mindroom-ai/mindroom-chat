@@ -20,9 +20,8 @@ const QUESTION = 'Which seeds should we order?';
 const ANSWER = 'Two packets of marigolds';
 const DRAFT = 'Check the seed inventory on Saturday';
 const main = (page: Page) => page.getByTestId('thread-column');
-const side = (page: Page) => page.getByTestId('second-thread-panel');
 const back = (page: Page) => main(page).getByRole('button', { name: 'Back', exact: true });
-const answer = (pane: Locator) => pane.getByRole('region', { name: QUESTION }).getByRole('textbox');
+const question = (pane: Locator) => pane.getByRole('region', { name: QUESTION });
 const composer = (pane: Locator) => pane.locator('[data-editable-name="RoomInput"]');
 const addressed = (page: Page, root: string | null) =>
   expect.poll(() => openThread(page)).toBe(root);
@@ -85,7 +84,7 @@ test('stepping and a cancelled swipe keep an unsent workflow answer', async ({
     await back(page).focus();
     await page.keyboard.press(`ControlOrMeta+Alt+${direction}`);
   };
-  const field = answer(main(page));
+  const field = question(main(page)).getByRole('textbox');
   const draft = composer(main(page));
 
   await card(page, root).click();
@@ -98,7 +97,7 @@ test('stepping and a cancelled swipe keep an unsent workflow answer', async ({
   await field.clear();
   await pressStep(next);
   await addressed(page, other);
-  await expect(composer(main(page))).not.toHaveText(DRAFT);
+  await expect(draft).not.toHaveText(DRAFT);
   await pressStep(previous);
   await addressed(page, root);
   await expect(draft).toHaveText(DRAFT);
@@ -131,33 +130,37 @@ test('unfinished kept-thread work survives main-thread changes and blocks replac
   test.setTimeout(180_000);
   const { root, other, garden, shed } = await openGarden(page, 'kept');
   const nav = page.getByTestId('resizable-page-nav');
-  const field = answer(side(page));
-  const draft = composer(side(page));
+  const side = page.getByTestId('second-thread-panel');
+  const region = question(side);
+  const field = region.getByRole('textbox');
+  const draft = composer(side);
   const expectPinned = async () => {
-    await expect(side(page)).toHaveCount(1);
-    await expect(side(page).getByRole('region', { name: QUESTION })).toBeVisible();
+    await expect(side).toHaveCount(1);
+    await expect(region).toBeVisible();
     await expect(draft).toHaveText(DRAFT);
   };
-  const expectKept = async (value: string) => {
+  const expectKept = async () => {
     await expectPinned();
-    await expect(field).toHaveValue(value);
+    await expect(field).toHaveValue(ANSWER);
   };
   await card(page, root).click({ modifiers: ['ControlOrMeta'] });
   await field.fill(ANSWER);
   await draft.fill(DRAFT);
   await card(page, other).click();
   await addressed(page, other);
-  await expectKept(ANSWER);
+  await expectKept();
   await back(page).click();
   await addressed(page, null);
-  await expectKept(ANSWER);
+  await expectKept();
 
   await nav.getByRole('link', { name: 'Shed', exact: true }).click();
   await expect(page).toHaveURL((url) => decodeURIComponent(url.pathname).includes(shed));
-  await expectKept(ANSWER);
+  await expect(page.getByRole('heading', { name: 'Shed', exact: true })).toBeVisible();
+  await expectKept();
   await nav.getByRole('link', { name: 'Garden', exact: true }).click();
   await expect(page).toHaveURL((url) => decodeURIComponent(url.pathname).includes(garden));
-  await expectKept(ANSWER);
+  await expect(card(page, other)).toBeVisible();
+  await expectKept();
 
   await nav.getByRole('link', { name: 'All threads', exact: true }).click();
   await expect(page).toHaveURL((url) => url.pathname === '/threads/');
@@ -171,7 +174,7 @@ test('unfinished kept-thread work survives main-thread changes and blocks replac
   await field.fill(ANSWER);
   await card(page, other).click({ modifiers: ['ControlOrMeta'] });
   await expect(page.getByText('Finish or cancel your current work, then try again.')).toBeVisible();
-  await expectKept(ANSWER);
-  await side(page).getByRole('button', { name: 'Close thread', exact: true }).click();
-  await expect(side(page)).toHaveCount(0);
+  await expectKept();
+  await side.getByRole('button', { name: 'Close thread', exact: true }).click();
+  await expect(side).toHaveCount(0);
 });

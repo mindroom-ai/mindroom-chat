@@ -245,6 +245,7 @@ test('full-screen stepping waits for an inline media edit to be cancelled or sav
 }) => {
   test.setTimeout(180_000);
   const [first, neighbor] = (await openOrchard(page, 'inline_edit', 1280)) as [string, string];
+  const roomId = new URL(page.url()).pathname.split('/')[2]!;
   await card(page, first).click();
   await expect(banner(page)).toBeVisible();
   const column = page.getByTestId('thread-column');
@@ -254,14 +255,15 @@ test('full-screen stepping waits for an inline media edit to be cancelled or sav
   const waitForMessageSent = () =>
     page.waitForResponse(
       (response) =>
-        response.ok() &&
         response.request().method() === 'PUT' &&
-        response.url().includes('/send/m.room.message/'),
+        new URL(response.url()).pathname.includes(`/rooms/${roomId}/send/m.room.message/`),
       { timeout: 30_000 }
     );
   const sent = waitForMessageSent();
   await column.getByRole('button', { name: 'Send message', exact: true }).click();
-  const { event_id: id } = (await (await sent).json()) as { event_id: string };
+  const sentResponse = await sent;
+  expect(sentResponse.ok(), `Send HTTP status ${sentResponse.status()}`).toBe(true);
+  const { event_id: id } = (await sentResponse.json()) as { event_id: string };
   const row = column.locator(`[data-message-id="${id}"]`);
   const caption = row.locator('[data-editable-name="MediaMessageEditor"]');
   const replacement = row.getByText('orchard-replacement.png', { exact: true });
@@ -316,7 +318,9 @@ test('full-screen stepping waits for an inline media edit to be cancelled or sav
     await expectNoStep();
     const saved = waitForMessageSent();
     release();
-    const content: unknown = (await saved).request().postDataJSON();
+    const savedResponse = await saved;
+    expect(savedResponse.ok(), `Save HTTP status ${savedResponse.status()}`).toBe(true);
+    const content: unknown = savedResponse.request().postDataJSON();
     expect(content).toMatchObject({
       'm.relates_to': { rel_type: 'm.replace', event_id: id },
       'm.new_content': { body: 'Keep this orchard caption', filename: 'orchard-replacement.png' },
