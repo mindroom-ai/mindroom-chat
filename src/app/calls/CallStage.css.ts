@@ -17,7 +17,8 @@ import { STAGE_PADDING, TILE_GAP } from './stageLayout';
 // still, the faces shrink to the stage's height, down to FACE_MIN.
 const stage = createContainer();
 const HIDES_STATUS = `${stage} (max-height: 164px)`;
-const HIDES_NAMES = `${stage} (max-height: 132px)`;
+export const VOICE_COMPACT_MAX_HEIGHT = 132;
+const HIDES_NAMES = `${stage} (max-height: ${VOICE_COMPACT_MAX_HEIGHT}px)`;
 const HIDES_BARS = `${stage} (max-height: 104px)`;
 const hiddenWhen = (query: string): StyleRule => ({
   '@container': { [query]: { display: 'none' } },
@@ -30,6 +31,10 @@ const FACE_MIN = 24;
  * leaves the stage the smallest face's height.
  */
 export const STAGE_MIN_HEIGHT = toRem(FACE_MIN + 2 * STAGE_PADDING);
+const ROW_PADDING = 2;
+// The classic track in index.css stays eight CSS pixels at every Page zoom.
+const ROW_SCROLLBAR = '8px';
+const ROW_CHROME = `calc(${toRem(2 * ROW_PADDING)} + ${ROW_SCROLLBAR})`;
 /** Speaker view's faces sit inside the tile in focus as far as that tile sits inside the stage. */
 const FACE_EDGE = toRem(STAGE_PADDING);
 /** The inset is measured from the stage, so twice as far: inside the tile in focus by as much. */
@@ -69,16 +74,26 @@ const ring = (width: number, ringColor: string) => `0 0 0 ${toRem(width)} ${ring
  * see only the height left.
  */
 export const stageEndRoom = createVar();
+export const stageBlockPadding = createVar();
+const blockPadding = fallbackVar(stageBlockPadding, toRem(STAGE_PADDING));
 const endRoom = fallbackVar(stageEndRoom, '0px');
+const stageMinimum = `calc(${toRem(FACE_MIN)} + 2 * max(${blockPadding}, ${toRem(ROW_PADDING)}))`;
 
 export const Stage = style({
   containerType: 'size',
   containerName: stage,
   position: 'relative',
   flex: '1 1 0',
-  minHeight: STAGE_MIN_HEIGHT,
+  minHeight: stageMinimum,
+  selectors: {
+    // A compact group needs room for the whole native track with or without subtitles.
+    '&:has([data-call-voice-group])': {
+      minHeight: `max(${stageMinimum}, calc(${toRem(FACE_MIN)} + ${ROW_CHROME}))`,
+    },
+  },
   padding: toRem(STAGE_PADDING),
-  paddingBlockEnd: `calc(${toRem(STAGE_PADDING)} + ${endRoom})`,
+  paddingBlockStart: blockPadding,
+  paddingBlockEnd: `calc(${blockPadding} + ${endRoom})`,
   overflow: 'hidden',
 });
 
@@ -160,6 +175,12 @@ export const Voice = style([
   { height: '100%', justifyContent: 'safe center', overflowY: 'auto', textAlign: 'center' },
 ]);
 
+// The short row can use the stage's block padding, but must keep its native thumb inside it.
+export const VoiceGroup = style([
+  Voice,
+  { '@container': { [HIDES_NAMES]: { overflow: 'visible' } } },
+]);
+
 export const VoiceFaces = style({
   ...bareList,
   display: 'flex',
@@ -169,11 +190,41 @@ export const VoiceFaces = style({
   maxWidth: '100%',
 });
 
+export const VoiceGroupFaces = style([
+  VoiceFaces,
+  {
+    '@container': {
+      [HIDES_NAMES]: {
+        flexFlow: 'row nowrap',
+        flexShrink: 0,
+        gap: toRem(12),
+        justifyContent: 'safe center',
+        paddingInline: toRem(4),
+        paddingBlock: toRem(ROW_PADDING),
+        marginBlock: `calc(-1 * ${blockPadding})`,
+        overflowX: 'auto',
+        overflowY: 'hidden',
+        // Blink/WebKit use the app's 8 px track, even with the OS set to classic scrollbars.
+        '@supports': {
+          'selector(::-webkit-scrollbar)': { scrollbarWidth: 'auto', scrollbarColor: 'auto' },
+        },
+      },
+    },
+    selectors: {
+      '&:focus-visible': {
+        outline: `${toRem(2)} solid ${color.Primary.Main}`,
+        outlineOffset: toRem(-2),
+      },
+    },
+  },
+]);
+
 export const VoiceFace = style([
   centredFlow('column nowrap', toRem(6)),
   {
     minWidth: 0,
     maxWidth: FACE_MAX_WIDTH,
+    '@container': { [HIDES_NAMES]: { flexShrink: 0 } },
     selectors: { '&[data-connected="false"]': { opacity: 0.7 } },
   },
 ]);
@@ -181,6 +232,7 @@ export const VoiceFace = style([
 export const VoiceAvatarFrame = style({ position: 'relative', display: 'flex' });
 
 const faceAvatar = style({
+  containerType: 'inline-size',
   transition: 'box-shadow 120ms ease',
   selectors: {
     [`${VoiceFace}[data-speaking="true"] &`]: { boxShadow: ring(3, color.Success.Main) },
@@ -188,15 +240,32 @@ const faceAvatar = style({
 });
 
 /** A face `size` px across, smaller in a stage shorter than that, but not under FACE_MIN. */
-const faceSize = (size: number): StyleRule => {
-  const side = `clamp(${toRem(FACE_MIN)}, 100cqh, ${toRem(size)})`;
+const faceSize = (size: number, room = '100cqh'): StyleRule => {
+  const side = `clamp(${toRem(FACE_MIN)}, ${room}, ${toRem(size)})`;
   return { selectors: { '&&': { width: side, height: side } } };
 };
 
 // 64 px for the one other person, 48 px each for more; folds sizes stop short of both.
 export const VoiceAvatar = styleVariants({
   solo: [faceAvatar, faceSize(64)],
-  group: [faceAvatar, faceSize(48)],
+  group: [
+    faceAvatar,
+    faceSize(48),
+    {
+      '@container': {
+        [HIDES_NAMES]: faceSize(48, `calc(100cqh + 2 * ${blockPadding} - ${ROW_CHROME})`),
+      },
+    },
+  ],
+});
+
+// Match the avatar's scale in short stages without changing fallback text outside voice faces.
+export const VoiceInitials = style({
+  '@container': {
+    [`${stage} (max-height: 64px)`]: {
+      selectors: { '&&': { fontSize: `min(${toRem(24)}, 50cqi)`, lineHeight: 1 } },
+    },
+  },
 });
 
 // A muted microphone, in the red of the microphone control while off.

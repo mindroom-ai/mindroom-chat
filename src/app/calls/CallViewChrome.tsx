@@ -1,7 +1,7 @@
 import { IconButton } from '../ui/glass/GlassPrimitives';
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useAtomValue, useSetAtom } from 'jotai';
+import { useAtomValue, useSetAtom, useStore } from 'jotai';
 import type { Room } from 'matrix-js-sdk';
 import { Icon, Icons, Text, type IconSrc } from 'folds';
 import classNames from 'classnames';
@@ -24,6 +24,7 @@ import { CallMemberAvatar, useCallMemberProfile } from './CallTile';
 import { byPerson } from './stageLayout';
 import { useCallWindowFrame } from './window/callWindowFrame';
 import { focusHandOffAtom, useCallWindowMode, useFocusHandOff } from './window/callWindowState';
+import { queuePanelFocusHandOff } from './window/panelFocusHandOff';
 import { DockIcon, FloatIcon } from './window/windowIcons';
 import * as css from './CallPanel.css';
 
@@ -88,18 +89,19 @@ function DockButton({ home }: { home: CallOrigin }) {
   const mx = useMatrixClient();
   const location = useLocation();
   const setPanelRoom = useSetAtom(callPanelRoomAtom);
-  const setFocusHandOff = useSetAtom(focusHandOffAtom);
+  const store = useStore();
   const { navigateRoom, navigateRoomThread } = useRoomNavigate();
   const allowKeptThreadReplacement = useAllowKeptThreadReplacement();
   const dock = () => {
     const here = getViewedPlace(mx, location);
     const sameRoom = here.roomId === home.roomId;
     if (sameRoom && !allowKeptThreadReplacement()) return;
-    setFocusHandOff({ to: 'panel', roomId: home.roomId, from: document.activeElement });
+    const alreadyThere = sameRoom && (!home.threadId || here.threadId === home.threadId);
+    queuePanelFocusHandOff(store, document, home.roomId);
     setMode('docked');
     // The docked panel shows in the room whose call view is open.
     setPanelRoom(home.roomId);
-    if (sameRoom && (!home.threadId || here.threadId === home.threadId)) return;
+    if (alreadyThere) return;
     if (home.threadId) navigateRoomThread(home.roomId, home.threadId);
     else navigateRoom(home.roomId);
   };
@@ -175,6 +177,7 @@ type CallViewChromeProps = {
   title: string;
   subtitle?: string;
   footer?: ReactNode;
+  scrollStage?: boolean;
   children: ReactNode;
   onClose: () => void;
   /** The room (and thread) the call view docks into. */
@@ -184,8 +187,19 @@ type CallViewChromeProps = {
   bar?: BarContent;
 };
 
+/** A docked view can take focus once it is the open panel and its page is interactive. */
+export function useCallPanelFocusState(roomId: string, folded: boolean) {
+  const phone = useScreenSizeContext() === ScreenSize.Mobile;
+  const layerOpen = useAtomValue(phoneLayerOpenAtom);
+  const panelRoomId = useAtomValue(callPanelRoomAtom);
+  // Ignore a panel still moving out or folded. The page clears inert when the phone layer closes.
+  const open = roomId === panelRoomId;
+  return { open, ready: open && !folded && !(phone && layerOpen) };
+}
+
 export function CallViewChrome(props: CallViewChromeProps) {
-  const { roomId, title, subtitle, footer, children, onClose, home, actions, bar } = props;
+  const { roomId, title, subtitle, footer, scrollStage, children, onClose, home, actions, bar } =
+    props;
   const { t } = useTranslation();
   const frame = useCallWindowFrame();
   const phone = useScreenSizeContext() === ScreenSize.Mobile;
@@ -228,6 +242,21 @@ export function CallViewChrome(props: CallViewChromeProps) {
   // takes their place rather than to the page.
   const handleRef = useRef<HTMLDivElement>(null);
   const inBar = !!frame?.bar;
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const [bodyScrolls, setBodyScrolls] = useState(false);
+  useLayoutEffect(() => {
+    const body = bodyRef.current;
+    if (!scrollStage || !body) return undefined;
+    const check = () => setBodyScrolls(body.scrollHeight > body.clientHeight);
+    check();
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const observer = new ResizeObserver(check);
+    observer.observe(body);
+    // Notices, the stage and its caption can change size without resizing the body's scrollport.
+    Array.from(body.children).forEach((child) => observer.observe(child));
+    return () => observer.disconnect();
+  }, [children, inBar, scrollStage]);
+  const keyboardScrolls = scrollStage && bodyScrolls;
   const wasBar = useRef(inBar);
   useEffect(() => {
     if (wasBar.current === inBar) return;
@@ -241,20 +270,17 @@ export function CallViewChrome(props: CallViewChromeProps) {
   // title. A panel folded to its tab unfolds first and takes the focus once it shows. With no call
   // view on screen the call button has the shortcut (ActiveCallTab), and with no call the browser.
   const focusTarget = frame ? handleRef : titleRef;
-  const layerOpen = useAtomValue(phoneLayerOpenAtom);
-  const panelRoomId = useAtomValue(callPanelRoomAtom);
   const setFocusHandOff = useSetAtom(focusHandOffAtom);
   const panelFrame = usePanelFrame();
   const folded = panelFrame?.layout === 'folded';
-  // Ignore a panel still moving out or folded. The page clears inert when the phone layer closes.
-  const panelReady = roomId === panelRoomId && !folded && !(phone && layerOpen);
+  const { open: panelOpen, ready: panelReady } = useCallPanelFocusState(roomId, folded);
   useFocusHandOff(
     frame ? 'window' : panelReady ? 'panel' : undefined,
     () => focusTarget.current?.focus(),
     roomId
   );
   useShortcut('callView', () => {
-    if (folded && roomId === panelRoomId) {
+    if (folded && panelOpen) {
       setFocusHandOff({ to: 'panel', roomId, from: document.activeElement });
       panelFrame.setLayout('beside');
       return true;
@@ -342,7 +368,16 @@ export function CallViewChrome(props: CallViewChromeProps) {
               </PanelHeaderControls>
             )}
           </header>
-          <div className={css.Body}>{children}</div>
+          <div
+            ref={bodyRef}
+            className={css.Body}
+            role={keyboardScrolls ? 'group' : undefined}
+            aria-label={keyboardScrolls ? t('featureUi.calls.panel.participants') : undefined}
+            // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- The stage must stay keyboard-reachable below notices.
+            tabIndex={keyboardScrolls ? 0 : undefined}
+          >
+            {children}
+          </div>
           {footer}
         </>
       )}

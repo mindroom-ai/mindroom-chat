@@ -15,6 +15,7 @@ import { synthesizeReceipt } from 'matrix-js-sdk/lib/models/read-receipt';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import {
   markRoomAndThreadsAsRead,
+  markShownThreadRepliesAsRead,
   markThreadAsRead,
   markThreadFinishAsRead,
 } from '../../notifications/readReceipts';
@@ -51,11 +52,18 @@ const message = (eventId: string, roomId: string) =>
     type: 'm.room.message',
   });
 
-const threadReply = (eventId: string, roomId: string, sender: string, ts: number) =>
+const threadReply = (
+  eventId: string,
+  roomId: string,
+  sender: string,
+  ts: number,
+  content?: Record<string, unknown>
+) =>
   new MatrixEvent({
     content: {
       body: eventId,
       msgtype: 'm.text',
+      ...content,
       'm.relates_to': { event_id: THREAD_ID, rel_type: RelationType.Thread },
     },
     event_id: eventId,
@@ -611,6 +619,66 @@ describe('useBindRoomToUnreadAtom', () => {
       );
     }
   );
+
+  it.each([
+    'latest shown',
+    'SDK timeline',
+    'SDK summary at the same timestamp',
+    'retained reply finish',
+    'missing thread',
+    'later title notice',
+    'later ordinary notice',
+  ])('clears Classic unread counts only through the known unread tail (%s)', async (coverage) => {
+    const room = makeRoom();
+    room.state.main = { total: 3, highlight: 0 };
+    room.state.thread = { total: 2, highlight: 1 };
+    const { mx, entry, emitReceipt } = setUp(room);
+    const bottom = threadReply('$bottom', room.roomId, '@writer:example.org', 200);
+    const isTitle = coverage === 'later title notice';
+    const isNotice = isTitle || coverage === 'later ordinary notice';
+    const inSummaryOnly = coverage === 'SDK summary at the same timestamp';
+    const later = threadReply(
+      '$later',
+      room.roomId,
+      '@writer:example.org',
+      inSummaryOnly ? 200 : 300,
+      isNotice
+        ? { msgtype: 'm.notice', ...(isTitle && { 'io.mindroom.thread_summary': true }) }
+        : undefined
+    );
+    const finish = finishOf(bottom, '$shown-finish', 250);
+    if (coverage === 'SDK timeline') bottom.makeReplaced(finish);
+    const earlier = threadReply('$earlier', room.roomId, '@writer:example.org', 100);
+    earlier.makeReplaced(finishOf(earlier, '$finish', 400));
+    const thread = {
+      room,
+      id: THREAD_ID,
+      events: coverage === 'SDK timeline' || isNotice ? [bottom, later] : [bottom],
+      replyToEvent: inSummaryOnly || isNotice ? later : bottom,
+      getReadReceiptForUserId: () => undefined,
+    };
+    Object.assign(room, { getThread: () => (coverage === 'missing thread' ? null : thread) });
+    const client = Object.assign(mx, {
+      sendReceipt: vi.fn((target: MatrixEvent) => emitReceipt(target)),
+    });
+    const shown = coverage === 'retained reply finish' ? [earlier, bottom] : [bottom];
+
+    await markShownThreadRepliesAsRead(client as never, room.roomId, shown, false);
+
+    expect(client.sendReceipt).toHaveBeenCalledExactlyOnceWith(
+      expect.any(MatrixEvent),
+      ReceiptType.Read,
+      { thread_id: THREAD_ID }
+    );
+    const target = client.sendReceipt.mock.calls[0]![0];
+    expect(target.getId()).toBe((coverage === 'SDK timeline' ? finish : bottom).getId());
+    expect(target.threadRootId).toBe(THREAD_ID);
+    expect(entry()).toEqual(
+      coverage === 'latest shown' || isTitle
+        ? { total: 3, highlight: 0 }
+        : { total: 5, highlight: 1 }
+    );
+  });
 
   it('keeps the counts for a receipt the SDK makes up on an older reply of the user', () => {
     // Loading the thread, the SDK gives the user a receipt on their own reply, which two

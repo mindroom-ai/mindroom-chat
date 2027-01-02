@@ -18,7 +18,14 @@ import {
   type MatrixClient,
   type SyncStateData,
 } from 'matrix-js-sdk';
+import { logger } from 'matrix-js-sdk/lib/logger';
+import { setReplacementRetentionPolicy } from 'matrix-js-sdk/lib/models/relations';
+import { SyncApi } from 'matrix-js-sdk/lib/sync';
 import { appJotaiStore } from '../../lib/state/jotaiStore';
+import { getSameSenderBundledEdit } from '../editEvent';
+import { getFinishingEdit, keepSyncedEdits } from './syncedEdits';
+import { getCurrentReplyPhase, getEditedEvent, getReleasableEdits } from '../room';
+import { markClientClosed, markClientDeactivated } from './closeClient';
 import { relistThreadsAfterGaps, threadListGapReadyAtom } from './threadListGaps';
 
 const ROOM = '!room:example.org';
@@ -83,12 +90,14 @@ const setup = (pages: (Page | Promise<Page>)[], knownTs: number) => {
       .fn<() => object[]>()
       .mockReturnValue([{ replyToEvent: { getTs: () => knownTs } }]),
     getThread: vi.fn<(id: string) => unknown>(),
+    findEventById: vi.fn<(id: string) => MatrixEvent | undefined>(),
     processListedThreadRoots:
       vi.fn<(events: MatrixEvent[], toStart: boolean, wire: Partial<IEvent>[]) => void>(),
   });
   const requests: (string | null)[] = [];
   const mx = Object.assign(new EventEmitter(), {
     getRooms: () => [room],
+    getRoom: () => room,
     getEventMapper: () => mapped,
     paginateEventTimeline: vi.fn<() => Promise<boolean>>(),
     createThreadListMessagesRequest: vi.fn(async (_roomId: string, from: string | null) => {
@@ -103,7 +112,17 @@ const setup = (pages: (Page | Promise<Page>)[], knownTs: number) => {
     room.processListedThreadRoots.mock.calls.flatMap(([events]) => events.map((e) => e.getId()));
   const ready = threadListGapReadyAtom(room as unknown as Room);
   const sync = (data?: SyncStateData) => mx.emit(ClientEvent.Sync, SyncState.Syncing, null, data);
-  return { room, requests, gap, listedIds, ready, sync, stop, paginate: mx.paginateEventTimeline };
+  return {
+    room,
+    mx: mx as unknown as MatrixClient,
+    requests,
+    gap,
+    listedIds,
+    ready,
+    sync,
+    stop,
+    paginate: mx.paginateEventTimeline,
+  };
 };
 
 const deferred = <T>() => {
@@ -207,6 +226,28 @@ describe('relistThreadsAfterGaps', () => {
     gap({});
     await settle();
     expect(requests).toEqual([]);
+  });
+
+  it('relists on a limited thread overlap without resetting or paging, until stopped', async () => {
+    const thread = fixtureThread();
+    const { room, requests, listedIds, paginate, ready, stop } = setup(
+      [{ chunk: [listedRoot('$loaded', 700)] }],
+      500
+    );
+    room.getThreads.mockReturnValue([thread]);
+    room.getThread.mockReturnValue(thread);
+    try {
+      room.emit(RoomEvent.LimitedSyncThreadOverlap);
+      await settle();
+      expect(listedIds()).toEqual(['$loaded']);
+      expect(paginate).not.toHaveBeenCalled();
+      expect(thread.resetLiveTimeline).not.toHaveBeenCalled();
+      expect(appJotaiStore.get(ready)).toBe(true);
+    } finally {
+      stop();
+    }
+    room.emit(RoomEvent.LimitedSyncThreadOverlap);
+    expect(requests).toEqual([null]);
   });
 
   it.each([
@@ -366,6 +407,428 @@ describe('relistThreadsAfterGaps', () => {
     stop();
     page.resolve(false);
   });
+
+  const loadedReplyAcrossRelists = async () => {
+    const previous = Thread.hasServerSideListSupport;
+    Thread.hasServerSideListSupport = FeatureSupport.Stable;
+    const mx = createClient({
+      baseUrl: 'https://example.org',
+      userId: READER,
+      timelineSupport: true,
+    });
+    const room = new Room(ROOM, mx, READER, { timelineSupport: true });
+    mx.store.storeRoom(room);
+    vi.spyOn(mx, 'supportsThreads').mockReturnValue(true);
+    const pending = sdkReply('$loaded', '$pending', 500);
+    pending.content['io.mindroom.stream_status'] = 'pending';
+    const held = new MatrixEvent(pending);
+    const root = new MatrixEvent({ ...listedRoot('$loaded', 500), room_id: ROOM, unsigned: {} });
+    const thread = room.createThread('$loaded', root, [], false);
+    thread.initialEventsFetched = true;
+    thread.replayEvents = null;
+    await room.addLiveEvents([held], { addToState: false });
+    const pages = vi.spyOn(mx, 'createThreadListMessagesRequest');
+    const stopRelist = relistThreadsAfterGaps(mx);
+    const stopEdits = keepSyncedEdits(mx);
+    const edit = (event_id: string, origin_server_ts: number, status?: string): IEvent => ({
+      ...sdkReply('$loaded', event_id, origin_server_ts),
+      content: {
+        'm.new_content': {
+          msgtype: 'm.text',
+          body: event_id,
+          ...(status && { 'io.mindroom.stream_status': status }),
+        },
+        'm.relates_to': {
+          rel_type: 'm.replace',
+          event_id: '$pending',
+          'm.in_reply_to': { event_id: '$other' },
+        },
+      },
+    });
+    const bundle = (edit?: IEvent) => {
+      const reply = edit
+        ? { ...pending, unsigned: { 'm.relations': { 'm.replace': edit } } }
+        : sdkReply('$loaded', '$new-reply', 1000);
+      return listedRoot('$loaded', reply.origin_server_ts, {
+        latest_event: reply,
+        'io.mindroom.latest_reply': reply,
+      });
+    };
+    const relist = async (edit?: IEvent, end?: string) => {
+      pages.mockResolvedValue({ start: 'recent', chunk: [bundle(edit)], end });
+      room.emit(RoomEvent.LimitedSyncThreadOverlap);
+      await settle();
+      expect(pages).toHaveBeenCalled();
+    };
+    const redact = (eventId: string, ts: number) =>
+      room.addLiveEvents(
+        [
+          new MatrixEvent({
+            room_id: ROOM,
+            sender: READER,
+            event_id: `$withdraw-${eventId.slice(1)}`,
+            origin_server_ts: ts,
+            type: 'm.room.redaction',
+            redacts: eventId,
+            content: { redacts: eventId },
+          }),
+        ],
+        { addToState: false }
+      );
+    const stop = () => {
+      stopRelist();
+      stopEdits();
+      Thread.hasServerSideListSupport = previous;
+    };
+    return { mx, room, thread, held, edit, bundle, relist, redact, pages, stop };
+  };
+
+  it.each(['higher incoming ID', 'lower incoming ID', 'invalid held edit'] as const)(
+    'recovers from an already known summary below the watermark (%s)',
+    async (ordering) => {
+      const { mx, room, thread, held, edit, bundle, relist, pages, stop } =
+        await loadedReplyAcrossRelists();
+      const paginate = vi.spyOn(mx, 'paginateEventTimeline');
+      const incoming = edit(
+        ordering === 'higher incoming ID' ? '$z-edit' : '$a-edit',
+        700,
+        'completed'
+      );
+      const applied = edit(
+        incoming.event_id === '$a-edit' ? '$z-edit' : '$a-edit',
+        700,
+        'streaming'
+      );
+      if (ordering === 'invalid held edit') delete applied.content['m.new_content'];
+      held.makeReplaced(new MatrixEvent(applied));
+      thread.serverThreadSummary = wireBundle(bundle(incoming));
+      room.createThread('$newer', new MatrixEvent(sdkReply('$newer', '$newer', 1500)), [], false);
+      try {
+        await relist(incoming, 'older');
+        const wins = ordering !== 'lower incoming ID';
+        expect(held.replacingEvent()?.getId()).toBe(wins ? incoming.event_id : applied.event_id);
+        expect(getCurrentReplyPhase(held)).toBe(wins ? 'ended' : 'live');
+        expect(pages).toHaveBeenCalledTimes(1);
+        expect(paginate).not.toHaveBeenCalled();
+      } finally {
+        stop();
+      }
+    }
+  );
+
+  it('recovers a correction and a resumed stream from later relists without sync edits', async () => {
+    const { held, thread, edit, relist, stop } = await loadedReplyAcrossRelists();
+    const shown = () => getEditedEvent('$pending', held, thread.timelineSet)?.getId();
+    try {
+      await relist(edit('$finish', 700, 'completed'));
+      expect(shown()).toBe('$finish');
+      expect(getCurrentReplyPhase(held)).toBe('ended');
+      await relist(edit('$z-correction', 700));
+      expect(shown()).toBe('$z-correction');
+      expect(getFinishingEdit(held)?.getId()).toBe('$finish');
+      await relist(edit('$resume', 800, 'streaming'));
+      expect(shown()).toBe('$resume');
+      expect(getCurrentReplyPhase(held)).toBe('live');
+      expect(thread.events.map((event) => event.getId())).not.toContain('$resume');
+    } finally {
+      stop();
+    }
+  });
+
+  it('restores the earlier finish when a later relisted finish is withdrawn', async () => {
+    const { room, held, thread, edit, relist, redact, stop } = await loadedReplyAcrossRelists();
+    const shown = () => getEditedEvent('$pending', held, thread.timelineSet);
+    setReplacementRetentionPolicy(getReleasableEdits);
+    try {
+      await relist(edit('$first-finish', 700, 'completed'));
+      await relist(edit('$resume', 800, 'streaming'));
+      expect(getCurrentReplyPhase(held)).toBe('live');
+      await relist(edit('$second-finish', 900, 'completed'));
+      expect(shown()?.getId()).toBe('$second-finish');
+      await redact('$second-finish', 1000);
+      expect(room.redactedBundledEdits.has('$second-finish')).toBe(true);
+      expect(shown()?.getContent()['m.new_content'].body).toBe('$first-finish');
+      expect(getFinishingEdit(held)?.getTs()).toBe(700);
+      expect(getFinishingEdit(held)?.getSender()).toBe(held.getSender());
+      expect(getCurrentReplyPhase(held)).toBe('ended');
+    } finally {
+      setReplacementRetentionPolicy(undefined);
+      stop();
+    }
+  });
+
+  it('does not remember a finish redacted while relation aggregation is pending', async () => {
+    const { room, held, thread, edit, relist, redact, stop } = await loadedReplyAcrossRelists();
+    const aggregate = room.relations.aggregateChildEvent.bind(room.relations);
+    const spy = vi
+      .spyOn(room.relations, 'aggregateChildEvent')
+      .mockImplementationOnce(async (...args) => {
+        await aggregate(...args);
+        await redact('$finish', 750);
+      });
+    try {
+      await relist(edit('$finish', 700, 'completed'));
+      expect(spy).toHaveBeenCalled();
+      expect(room.redactedBundledEdits.has('$finish')).toBe(true);
+      expect(getEditedEvent('$pending', held, thread.timelineSet)).toBeUndefined();
+      expect(getCurrentReplyPhase(held)).toBe('live');
+    } finally {
+      spy.mockRestore();
+      stop();
+    }
+  });
+
+  it.each([
+    { redaction: 'authorized', requests: 2, finish: undefined },
+    { redaction: 'authorized, target only in the content', requests: 2, finish: undefined },
+    { redaction: 'authorized, in a slow sync batch', requests: 2, finish: undefined },
+    { redaction: 'authorized, first reread rate limited', requests: 3, finish: undefined },
+    { redaction: 'authorized, stopped during the reread', requests: 2, finish: undefined },
+    { redaction: 'unauthorized', requests: 2, finish: '$finish' },
+    { redaction: 'unrelated', requests: 1, finish: '$finish' },
+  ])(
+    'reads a page again when a redaction names it in flight ($redaction)',
+    async ({ redaction, requests, finish }) => {
+      const { mx, room, thread, held, edit, bundle, pages, stop } =
+        await loadedReplyAcrossRelists();
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const listed = bundle(edit('$finish', 700, 'completed'));
+      const withdrawn = structuredClone(listed);
+      delete wireBundle(withdrawn)?.latest_event?.unsigned['m.relations'];
+      const [stale, reread] = [deferred<unknown>(), deferred<unknown>()];
+      const answer = (root: IEvent) => ({ start: 'recent', chunk: [root] });
+      pages
+        .mockReturnValueOnce(stale.promise as ReturnType<typeof mx.createThreadListMessagesRequest>)
+        .mockReturnValueOnce(
+          reread.promise as ReturnType<typeof mx.createThreadListMessagesRequest>
+        )
+        .mockResolvedValue(answer(withdrawn));
+      const target = redaction === 'unrelated' ? '$elsewhere' : '$finish';
+      const events: IEvent[] = [
+        {
+          event_id: '$withdrawal',
+          sender: redaction === 'unauthorized' ? '@other:elsewhere.org' : READER,
+          type: 'm.room.redaction',
+          origin_server_ts: 800,
+          unsigned: {},
+          content: { redacts: target },
+          ...(!redaction.includes('content') && { redacts: target }),
+        },
+      ];
+      const parent = deferred<IEvent>();
+      if (redaction.includes('slow')) {
+        vi.spyOn(mx, 'fetchRoomEvent').mockReturnValue(parent.promise);
+        const orphan = edit('$orphan', 810);
+        orphan.content['m.relates_to'] = { rel_type: 'm.replace', event_id: '$unknown' };
+        events.push(orphan);
+      }
+      const shown = () => ({
+        applied: held.replacingEvent()?.getId(),
+        remembered: getFinishingEdit(held)?.getId(),
+        phase: getCurrentReplyPhase(held),
+        preview: getSameSenderBundledEdit(thread.serverThreadSummary?.latest_event ?? {})?.event_id,
+      });
+      const none = { applied: undefined, remembered: undefined, phase: 'live', preview: undefined };
+      try {
+        room.emit(RoomEvent.LimitedSyncThreadOverlap);
+        const api = new SyncApi(mx, {}, { logger, canResetEntireTimeline: () => false });
+        const synced = api['processSyncResponse'](
+          { nextSyncToken: 'next', catchingUp: false },
+          {
+            next_batch: 'next',
+            account_data: { events: [] },
+            rooms: {
+              invite: {},
+              leave: {},
+              knock: {},
+              join: {
+                [ROOM]: {
+                  summary: {},
+                  state: { events: [] },
+                  ephemeral: { events: [] },
+                  account_data: { events: [] },
+                  unread_notifications: {},
+                  timeline: { events, prev_batch: 'before', limited: false },
+                },
+              },
+            },
+          }
+        );
+        await settle();
+        expect(room.redactedBundledEdits.has('$finish')).toBe(false);
+        stale.resolve(answer(listed));
+        await settle();
+        if (requests > 1) expect(shown()).toEqual(none);
+        parent.resolve(sdkReply('$other', '$unknown', 600));
+        await synced;
+        await settle();
+        if (requests > 1) {
+          expect(shown()).toEqual(none);
+          expect(pages.mock.calls.map(([, from]) => from)).toEqual([null, null]);
+        }
+        if (redaction.includes('stopped')) stop();
+        if (redaction.includes('limited'))
+          reread.reject(new MatrixError({ errcode: 'M_LIMIT_EXCEEDED', retry_after_ms: 1 }, 429));
+        else reread.resolve(answer(finish || redaction.includes('stopped') ? listed : withdrawn));
+        await vi.waitFor(() => expect(pages).toHaveBeenCalledTimes(requests));
+        await settle();
+        const expected = finish
+          ? { applied: finish, remembered: finish, phase: 'ended', preview: finish }
+          : none;
+        expect(shown()).toEqual(expected);
+        // Nothing noted for one request may affect the next.
+        if (redaction.includes('stopped')) return;
+        pages.mockResolvedValue(answer(finish ? listed : withdrawn));
+        room.emit(RoomEvent.LimitedSyncThreadOverlap);
+        await settle();
+        expect(shown()).toEqual(expected);
+        expect(pages).toHaveBeenCalledTimes(requests + 1);
+      } finally {
+        warn.mockRestore();
+        stop();
+      }
+    }
+  );
+
+  it.each(['retained', 'displaced', 'known', 'superseded'] as const)(
+    'withdraws a relisted edit with the bundle %s',
+    async (summary) => {
+      const { room, held, thread, edit, relist, redact, stop } = await loadedReplyAcrossRelists();
+      const shown = () => getEditedEvent('$pending', held, thread.timelineSet);
+      const finish = edit('$finish', 700, 'completed');
+      finish.content['m.new_content']['io.mindroom.synthetic_note'] = 'withdrawn metadata';
+      try {
+        await relist(finish);
+        expect(shown()?.getContent()['m.new_content']).toMatchObject({ body: '$finish' });
+        if (summary === 'known') room.addKnownEvent(new MatrixEvent(structuredClone(finish)));
+        if (summary === 'displaced') await relist();
+        let beforeRedaction: MatrixEvent | undefined;
+        if (summary === 'superseded') {
+          await relist(edit('$correction', 800));
+          beforeRedaction = shown();
+          expect(beforeRedaction?.getContent()['m.new_content']).toMatchObject({
+            body: '$correction',
+            'io.mindroom.synthetic_note': 'withdrawn metadata',
+          });
+        }
+        await redact('$finish', 1100);
+        expect(room.redactedBundledEdits.has('$finish')).toBe(true);
+        expect(shown()?.getId()).toBe(summary === 'superseded' ? '$correction' : undefined);
+        expect(
+          shown()?.getContent()['m.new_content']?.['io.mindroom.synthetic_note']
+        ).toBeUndefined();
+        expect(
+          beforeRedaction?.getContent()['m.new_content']?.['io.mindroom.synthetic_note']
+        ).toBeUndefined();
+        expect(getFinishingEdit(held)).toBeUndefined();
+        expect(getCurrentReplyPhase(held)).toBe('ended');
+        // A withdrawn raw copy cannot return after loss of the owning row or a stale listing.
+        room.forgetKnownEvent('$finish');
+        expect(
+          thread.serverThreadSummary?.latest_event?.unsigned?.['m.relations']?.['m.replace']
+            ?.event_id
+        ).not.toBe('$finish');
+        await relist(finish);
+        expect(shown()?.getId()).toBe(summary === 'superseded' ? '$correction' : undefined);
+      } finally {
+        stop();
+      }
+    }
+  );
+
+  it.each([
+    'valid',
+    'wrong target',
+    'wrong sender',
+    'wrong room',
+    'wrong type',
+    'state edit',
+    'redacted',
+    'missing content',
+    'not streamed',
+    'closed',
+    'deleted',
+    'superseded',
+  ] as const)(
+    'recovers only a usable replacement for the held streamed reply (%s)',
+    async (variant) => {
+      const replyId = '$pending';
+      const raw = sdkReply('$loaded', replyId, 500);
+      if (variant !== 'not streamed') raw.content['io.mindroom.stream_status'] = 'pending';
+      const held = new MatrixEvent(raw);
+      const replacement = (id: string, status?: string): IEvent => ({
+        ...raw,
+        event_id: id,
+        origin_server_ts: 700,
+        content: {
+          'm.new_content': {
+            msgtype: 'm.text',
+            body: id,
+            ...(status && { 'io.mindroom.stream_status': status }),
+          },
+          // A reply fallback is not the target of a replacement.
+          'm.relates_to': {
+            rel_type: 'm.replace',
+            event_id: replyId,
+            'm.in_reply_to': { event_id: '$other' },
+          },
+        },
+      });
+      const finish = replacement('$finish', 'completed');
+      if (variant === 'wrong target')
+        finish.content['m.relates_to'] = {
+          rel_type: 'm.replace',
+          event_id: '$other',
+          'm.in_reply_to': { event_id: replyId },
+        };
+      if (variant === 'wrong sender') finish.sender = '@other:example.org';
+      if (variant === 'wrong room') finish.room_id = '!other:example.org';
+      if (variant === 'wrong type') finish.type = 'm.reaction';
+      if (variant === 'state edit') finish.state_key = '';
+      if (variant === 'missing content') {
+        delete finish.content['m.new_content'];
+        finish.content['io.mindroom.stream_status'] = 'completed';
+      }
+      const withFinish = { ...raw, unsigned: { 'm.relations': { 'm.replace': finish } } };
+      const root = listedRoot('$loaded', 500, {
+        latest_event:
+          variant === 'valid'
+            ? {
+                ...withFinish,
+                unsigned: { 'm.relations': { 'm.replace': { ...finish, type: 'm.reaction' } } },
+              }
+            : withFinish,
+        'io.mindroom.latest_reply': withFinish,
+      });
+      const { room, mx, paginate, stop } = setup([{ chunk: [root] }], 600);
+      const redacted = new Set(variant === 'redacted' ? [finish.event_id] : []);
+      Object.assign(room, { redactedBundledEdits: redacted });
+      const aggregateChildEvent = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
+      Object.assign(room, {
+        relations: { aggregateChildEvent, getChildEventsForEvent: () => undefined },
+      });
+      const thread = fixtureThread(held);
+      Object.assign(thread, { id: '$loaded', flushPendingTimelineReset: vi.fn() });
+      room.getThread.mockReturnValue(thread);
+      room.processListedThreadRoots.mockImplementation(() => {
+        thread.serverThreadSummary = wireBundle(root);
+      });
+      try {
+        room.emit(RoomEvent.LimitedSyncThreadOverlap);
+        if (variant === 'closed') markClientClosed(mx);
+        if (variant === 'deleted') mx.emit(ClientEvent.DeleteRoom, ROOM);
+        if (variant === 'superseded') markClientDeactivated(mx);
+        await settle();
+        expect(paginate).not.toHaveBeenCalled();
+        expect(held.replacingEvent()).toBeNull();
+        if (variant === 'closed' || variant === 'deleted' || variant === 'superseded')
+          expect(room.processListedThreadRoots).not.toHaveBeenCalled();
+        expect(aggregateChildEvent).toHaveBeenCalledTimes(variant === 'valid' ? 1 : 0);
+      } finally {
+        stop();
+      }
+    }
+  );
 
   it('publishes a changed title on an unopened thread that keeps its shown reply', async () => {
     const root = listedRoot('$unopened', 500, {
@@ -800,44 +1263,52 @@ describe('relistThreadsAfterGaps', () => {
     }
   );
 
-  it('keeps a newer gap marker when an older pagination finishes', async () => {
-    const first = deferred<boolean>();
-    const latest = listedRoot('$loaded', 500);
-    const { room, gap, paginate, ready, stop } = setup(
-      [{ chunk: [latest] }, { chunk: [latest] }],
-      600
-    );
-    const thread = fixtureThread(
-      new MatrixEvent({ event_id: '$loaded-reply', origin_server_ts: 500 })
-    );
-    thread.pendingTimelineReset = true;
-    thread.resetLiveTimeline.mockImplementation(async () => {
-      thread.pendingTimelineReset = false;
-    });
-    room.getThreads.mockReturnValue([thread]);
-    room.getThread.mockReturnValue(thread);
-    paginate.mockReturnValueOnce(first.promise).mockResolvedValue(false);
-    // A larger count starts catch-up even though this device already has the named reply.
-    thread.length = 0;
-    thread.serverThreadSummary = undefined;
-    room.processListedThreadRoots.mockImplementation(() => {
-      thread.serverThreadSummary = wireBundle(latest);
-    });
-    try {
-      gap();
-      await settle();
-      expect(paginate).toHaveBeenCalledOnce();
-      thread.length = 1;
-      gap();
-      first.resolve(false);
-      await settle();
-      expect(paginate).toHaveBeenCalledTimes(2);
-      expect(thread.resetLiveTimeline).toHaveBeenCalledOnce();
-      expect(appJotaiStore.get(ready)).toBe(true);
-    } finally {
-      stop();
+  it.each([
+    { signal: 'reset', pages: 2 },
+    { signal: 'overlap', pages: 1 },
+  ])(
+    'keeps actual gap pagination separate from a concurrent $signal',
+    async ({ signal, pages }) => {
+      const first = deferred<boolean>();
+      const latest = listedRoot('$loaded', 500);
+      const { room, gap, requests, paginate, ready, stop } = setup(
+        [{ chunk: [latest] }, { chunk: [latest] }],
+        600
+      );
+      const thread = fixtureThread(
+        new MatrixEvent({ event_id: '$loaded-reply', origin_server_ts: 500 })
+      );
+      thread.pendingTimelineReset = true;
+      thread.resetLiveTimeline.mockImplementation(async () => {
+        thread.pendingTimelineReset = false;
+      });
+      room.getThreads.mockReturnValue([thread]);
+      room.getThread.mockReturnValue(thread);
+      paginate.mockReturnValueOnce(first.promise).mockResolvedValue(false);
+      // A larger count starts catch-up even though this device already has the named reply.
+      thread.length = 0;
+      thread.serverThreadSummary = undefined;
+      room.processListedThreadRoots.mockImplementation(() => {
+        thread.serverThreadSummary = wireBundle(latest);
+      });
+      try {
+        gap();
+        await settle();
+        expect(paginate).toHaveBeenCalledOnce();
+        thread.length = 1;
+        if (signal === 'overlap') room.emit(RoomEvent.LimitedSyncThreadOverlap);
+        else gap();
+        first.resolve(false);
+        await settle();
+        expect(requests).toEqual([null, null]);
+        expect(paginate).toHaveBeenCalledTimes(pages);
+        expect(thread.resetLiveTimeline).toHaveBeenCalledOnce();
+        expect(appJotaiStore.get(ready)).toBe(true);
+      } finally {
+        stop();
+      }
     }
-  });
+  );
 
   it('reads again for a gap that comes while it reads', async () => {
     const { requests, gap, stop } = setup(
@@ -850,6 +1321,28 @@ describe('relistThreadsAfterGaps', () => {
     await settle();
     expect(requests).toEqual([null, null]);
     stop();
+  });
+
+  it('keeps an in-flight list answer across a transient pause and restart', async () => {
+    const response = deferred<Page>();
+    const { mx, gap, listedIds, ready, requests, stop } = setup([response.promise], 600);
+    try {
+      mx.clientRunning = true;
+      gap();
+      expect(appJotaiStore.get(ready)).toBe(false);
+      mx.clientRunning = false;
+      mx.emit(ClientEvent.Sync, SyncState.Stopped, SyncState.Syncing);
+      response.resolve({ chunk: [listedRoot('$missed', 700)] });
+      await settle();
+      mx.clientRunning = true;
+      mx.emit(ClientEvent.Sync, SyncState.Syncing, SyncState.Stopped);
+      await settle();
+      expect(listedIds()).toEqual(['$missed']);
+      expect(appJotaiStore.get(ready)).toBe(true);
+      expect(requests).toEqual([null]);
+    } finally {
+      stop();
+    }
   });
 
   it.each(['list request', 'timeline reset', 'timeline pagination'])(

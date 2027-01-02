@@ -1,5 +1,6 @@
 import type { ClientSessions } from '../../computer/clientSessions';
 import { abortDeadline } from '../../lib/combineAbortSignals';
+import { abortableDelay } from '../../lib/waitForScheduledWork';
 import {
   TranscriptionApiError,
   TranscriptionClient,
@@ -8,7 +9,7 @@ import {
   type TranscriptCall,
   type TranscriptionRoutes,
 } from './api';
-import { pollLiveCall, sleep } from './liveCallPoll';
+import { pollLiveCall } from './liveCallPoll';
 import { startSpeechCapture, type SpeechCapture, type SpeechStretch } from './speechCapture';
 import type { LiveUpdate } from './transcriptionState';
 
@@ -410,7 +411,7 @@ export class CallTranscriber {
             error.code === 'too-many-requests'
           ) {
             const wait = Math.min(error.retryAfterMs ?? DEFAULT_RETRY_AFTER_MS, MAX_RETRY_AFTER_MS);
-            if (!(await sleep(wait, timeout.signal))) return;
+            if (!(await abortableDelay(wait, timeout.signal))) return;
             continue;
           }
           this.routeFailed(error);

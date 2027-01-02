@@ -3012,6 +3012,9 @@
     },
     "threads": {
       "compactRoomView": {
+        "sortLater": "فرز قسم «لاحقًا»",
+        "laterLastReply": "آخر رد",
+        "laterNextUp": "التالي",
         "noThreads": "لا توجد سلاسل محادثات"
       },
       "compactThreadCard": {

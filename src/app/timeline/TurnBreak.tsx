@@ -11,13 +11,34 @@ import { TimelineDisclosure } from './TimelineDisclosure';
 type TurnBreakProps = {
   count: number;
   scheduled?: ThreadTurnFold['scheduled'];
+  quiet?: boolean;
+  activity?: NonNullable<ThreadTurnFold['quiet']>['activity'];
   open: boolean;
   onToggle: () => void;
 };
 
 /** Discloses a finished turn's intermediate rows or a run of scheduled prompts. */
-export function TurnBreak({ count, scheduled, open, onToggle }: TurnBreakProps) {
+export function TurnBreak({ count, scheduled, quiet, activity, open, onToggle }: TurnBreakProps) {
   const { t, i18n } = useTranslation();
+  if (activity) {
+    const key = 'mindroomUi.messages.threadActivityFold';
+    const pr = t(`${key}.prUpdates`, { count: activity.prUpdates });
+    const label = activity.workflows
+      ? `${pr} · ${t(`${key}.workflows`, { count: activity.workflows })}`
+      : pr;
+    return <TimelineDisclosure kind="silent" label={label} {...{ open, onToggle }} />;
+  }
+  if (quiet) {
+    const key = 'mindroomUi.messages.silentRun';
+    const prefix = count > 1 ? `${t(`${key}.updates`, { count })} · ` : '';
+    return (
+      <TimelineDisclosure
+        kind="silent"
+        label={prefix + t(`${key}.nothingToReport`)}
+        {...{ open, onToggle }}
+      />
+    );
+  }
   if (scheduled) {
     const label =
       count === 1

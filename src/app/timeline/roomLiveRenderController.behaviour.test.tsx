@@ -1,7 +1,9 @@
+import { EventEmitter } from 'events';
 import { useState, type Dispatch, type SetStateAction } from 'react';
 import {
   EventStatus,
   MatrixEvent,
+  MatrixEventEvent,
   RoomEvent,
   type EventTimeline,
   type IEvent,
@@ -175,11 +177,7 @@ const renderController = (scenario: Scenario = {}) => {
       listeners.get(name)?.delete(listener);
     },
   } as unknown as Room;
-  const mx = {
-    getUserId: () => ME,
-    on: vi.fn(),
-    removeListener: vi.fn(),
-  } as unknown as MatrixClient;
+  const mx = Object.assign(new EventEmitter(), { getUserId: () => ME });
   const emit = (name: string, ...args: unknown[]) => {
     act(() => {
       listeners.get(name)?.forEach((listener) => listener(...args));
@@ -219,7 +217,7 @@ const renderController = (scenario: Scenario = {}) => {
       hideNickAvatarEvents: false,
       ignoredUsersSet: new Set(),
       markLiveExpansionCandidate,
-      mx,
+      mx: mx as unknown as MatrixClient,
       normalThreadRecordMap: new Map(),
       onStoreThreadSummary,
       room,
@@ -508,6 +506,36 @@ describe('useRoomLiveRenderController, room view', () => {
       false
     );
     expect(view.pin()).toEqual({ count: 2, smooth: true, followGrowth: true });
+  });
+
+  it('reads a mounted Classic finish at the live edge without passing the whole thread', () => {
+    vi.stubGlobal('document', { hasFocus: () => true });
+    const reply = threadReply(THREAD_ROW);
+    const later = makeEvent('$later', { ...threadReply('$later').event, origin_server_ts: 4_000 });
+    const view = renderController({
+      classicRows: () => [reply],
+      knownThreadEvents: [reply, later],
+    });
+    const finish = makeEvent('$finish', {
+      origin_server_ts: 3_000,
+      content: {
+        'm.relates_to': { rel_type: 'm.replace', event_id: THREAD_ROW },
+        'm.new_content': {
+          ...reply.getContent(),
+          'io.mindroom.stream_status': 'completed',
+        },
+      },
+    });
+    reply.makeReplaced(finish);
+
+    view.mx.emit(MatrixEventEvent.Replaced, reply);
+
+    expect(markShownThreadRepliesAsRead).toHaveBeenCalledExactlyOnceWith(
+      view.mx,
+      ROOM_ID,
+      [reply],
+      false
+    );
   });
 
   it('does not pin for thread activity while the "at bottom" state is off', () => {

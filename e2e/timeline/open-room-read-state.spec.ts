@@ -8,7 +8,15 @@ import {
 } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
 import { createRoom } from '../helpers/createRoom';
-import { joinRoom, matrixFetch, sendRoomMessage, type MatrixSession } from '../helpers/matrix';
+import {
+  joinRoom,
+  matrixFetch,
+  postReadReceipt,
+  sendRoomMessage,
+  sendStateEvent,
+  type MatrixSession,
+} from '../helpers/matrix';
+import { deferred } from '../helpers/threadHistory';
 import { launchWebKit, WEBKIT_EXECUTABLE } from '../helpers/webkit';
 import {
   DISPOSABLE_HOMESERVER as HOMESERVER,
@@ -176,7 +184,25 @@ const syncRoundTrips = async (page: Page, count = 2) => {
 type RoomSync = {
   unread_notifications?: { notification_count?: number };
   unread_thread_notifications?: Record<string, { notification_count?: number }>;
+  ephemeral?: {
+    events?: {
+      type: string;
+      content: Record<string, { 'm.read'?: Record<string, { thread_id?: string }> }>;
+    }[];
+  };
 };
+
+/** Wait for the exact main receipt from the separate session, not just an optimistic badge. */
+const waitForMainReceipt = (page: Page, roomId: string, userId: string, eventId: string) =>
+  page.waitForResponse(async (response) => {
+    if (!response.ok() || !new URL(response.url()).pathname.endsWith('/sync')) return false;
+    const sync = (await response.json()) as { rooms?: { join?: Record<string, RoomSync> } };
+    return !!sync.rooms?.join?.[roomId]?.ephemeral?.events?.some(
+      (event) =>
+        event.type === 'm.receipt' &&
+        event.content[eventId]?.['m.read']?.[userId]?.thread_id === 'main'
+    );
+  });
 
 /** The server's unread count for the reader in a room: its main timeline plus every thread. */
 const serverCount = async (reader: Account, roomId: string): Promise<number> => {
@@ -374,6 +400,103 @@ const readOnFocus = async (page: Page, browserName: string) => {
   await expect.poll(() => serverCount(reader, roomId)).toBe(0);
   await expect.poll(() => sidebarCount(page, roomName)).toBe(0);
   expect(receipts, 'one receipt despite repeated focus notifications').toEqual(followUpReceipt);
+};
+
+const refocusAfterRemoteAdvance = async (page: Page, browserName: string) => {
+  await page.setViewportSize({ ...VIEWPORT, height: 460 });
+  const reader = await registerAndLogin(`${browserName}_remote_reader`);
+  const writer = await registerAndLogin(`${browserName}_remote_writer`);
+  const roomName = `Quay Watch ${browserName} ${RUN}`;
+  const roomId = await createRoom(HOMESERVER, reader.accessToken, {
+    name: roomName,
+    invite: [writer.userId],
+  });
+  await joinRoom(HOMESERVER, writer.accessToken, roomId);
+  const send = (title: string) =>
+    sendRoomMessage(HOMESERVER, writer.accessToken, roomId, {
+      ...message(title),
+      body: [
+        message(title).body,
+        'The tide gauge is back in service after its morning inspection.',
+        'Two barges are waiting for the fog to lift.',
+        'The replacement lines are in the west shed.',
+        'Leave enough space for the noon ferry to turn.',
+        'The next watch should check the lamp at the outer buoy.',
+      ].join('\n\n'),
+    });
+  const prior = await send('Last watch');
+  // Push the original receipt outside the default 20-event startup window without adding rows.
+  for (let index = 0; index < 20; index += 1) {
+    // eslint-disable-next-line no-await-in-loop
+    await sendStateEvent(HOMESERVER, reader.accessToken, roomId, 'org.example.quay_watch', '', {
+      index,
+    });
+  }
+  // The API session is a second device for the same reader who logs in below.
+  await postReadReceipt(HOMESERVER, reader.accessToken, roomId, prior, 'main');
+  const reports: string[] = [];
+  for (let index = 1; index <= 5; index += 1) {
+    // eslint-disable-next-line no-await-in-loop
+    reports.push(await send(`Watch report ${index}`));
+  }
+  const [, second, , , newest] = reports;
+  if (!second || !newest) throw new Error('Expected five watch reports');
+
+  const older = deferred<void>();
+  await page.route(
+    (url) =>
+      decodeURIComponent(url.pathname).endsWith(`/rooms/${roomId}/messages`) &&
+      url.searchParams.get('dir') === 'b',
+    async (route) => {
+      await older.promise;
+      await route.continue();
+    }
+  );
+  const latest = inTimeline(page, 'Watch report 5:');
+  const jump = page.getByRole('button', { name: 'Jump to Unread', exact: true });
+  const receipts = recordReceipts(page, (id) => id);
+  const gap = async () => (await scrollArea(page)).gap;
+  const counts = async (count: number) =>
+    expect
+      .poll(async () => ({
+        badge: await sidebarCount(page, roomName),
+        server: await serverCount(reader, roomId),
+      }))
+      .toEqual({ badge: count, server: count });
+  try {
+    await loginWithPassword(page, {
+      homeserver: HOMESERVER,
+      username: reader.username,
+      password: PASSWORD,
+    });
+    await blurWindow(page);
+    await openPath(page, `/home/${encodeURIComponent(roomId)}/`);
+    await expect(latest).toBeInViewport({ timeout: 60_000 });
+    await expect(jump).toBeVisible();
+    await expect.poll(gap).toBeLessThanOrEqual(2);
+
+    await Promise.all([
+      waitForMainReceipt(page, roomId, reader.userId, second),
+      postReadReceipt(HOMESERVER, reader.accessToken, roomId, second, 'main'),
+    ]);
+    await syncRoundTrips(page, 1);
+    await counts(3);
+    await expect(latest).toBeInViewport();
+    await expect.poll(gap).toBeLessThanOrEqual(2);
+    expect(receipts, 'the blurred client does not read after the remote advance').toEqual([]);
+
+    // No wheel, click, or navigation between refocus and the receipt.
+    await refocusWindow(page);
+    const read = [{ type: 'm.read', event: newest, thread: 'main' }];
+    await expect.poll(() => receipts, { timeout: 12_000 }).toEqual(read);
+    await counts(0);
+    await expect(latest).toBeInViewport();
+    await expect.poll(gap).toBeLessThanOrEqual(2);
+    await syncRoundTrips(page, 1);
+    expect(receipts, 'refocus reads once').toEqual(read);
+  } finally {
+    older.resolve();
+  }
 };
 
 /**
@@ -595,4 +718,12 @@ test('a reload keeps the room’s badge while the client starts (Chromium)', asy
 
 test('a reload keeps the room’s badge while the client starts (WebKit)', async () => {
   await inWebKit((page) => badgeThroughReload(page, 'webkit'));
+});
+
+test('refocus after a remote partial read reads at the live edge (Chromium)', async ({ page }) => {
+  await refocusAfterRemoteAdvance(page, 'chromium');
+});
+
+test('refocus after a remote partial read reads at the live edge (WebKit)', async () => {
+  await inWebKit((page) => refocusAfterRemoteAdvance(page, 'webkit'));
 });

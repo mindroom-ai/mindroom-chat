@@ -54,7 +54,7 @@ const ENTRIES = [
   'Add to space',
   'Invite',
   'Copy Link',
-  'Open space to Resume where I left off',
+  'Open space to Last view',
   'Sort rooms A to Z',
   'Show activity times',
   'Unpin from Sidebar',

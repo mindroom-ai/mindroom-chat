@@ -1517,6 +1517,9 @@
     },
     "threads": {
       "compactRoomView": {
+        "sortLater": "‘পরে’ বিভাগ সাজান",
+        "laterLastReply": "শেষ উত্তর",
+        "laterNextUp": "এর পর",
         "noThreads": "কোনো থ্রেড নেই"
       },
       "compactThreadCard": {

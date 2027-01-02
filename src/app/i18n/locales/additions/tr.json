@@ -221,6 +221,8 @@
       "privacyNote": "Yalnızca bu mesaj veya sonraki bir mesaj için herkese açık okundu bilgisi gönderenler gösterilir. Okundu bilgisini gizleyen veya kapatan kişiler listelenmez. Okundu bilgisi, kişinin içeriği okuduğunu veya okuduğunu teyit ettiğini garanti etmez."
     },
     "imagePackContent": {
+      "staleDraft": "Bu paket başka bir yerde değiştirildi. En son sürümü görmek ve düzenlemelerinizi atmak için Sıfırla’yı seçin.",
+      "staleForm": "Bu paket başka bir yerde değiştirildi. Bekleyen paket değişikliklerini korumak için düzenleyicide İptal’i seçin.",
       "uploadFailed": "Görseller yüklenemedi. Tekrar deneyin.",
       "noImages": "Henüz görsel yok."
     },
@@ -949,7 +951,7 @@
     },
     "spaceNav": {
       "openingPage": "Alan açıldığında göster",
-      "resumeOpeningPage": "Kaldığım yerden devam et",
+      "resumeOpeningPage": "Son görünüm",
       "toggleSpaceRooms": "{{name}} içindeki odaları göster veya gizle",
       "allThreadsIn": "{{name}} alanındaki tüm iş parçacıkları",
       "overview": "Genel bakış",
@@ -2273,6 +2275,12 @@
         "hide_one": "{{count}} mesajı gizle",
         "hide_other": "{{count}} mesajı gizle"
       },
+      "threadActivityFold": {
+        "prUpdates_one": "{{count}} PR güncellemesi",
+        "prUpdates_other": "{{count}} PR güncellemesi",
+        "workflows_one": "{{count}} iş akışı",
+        "workflows_other": "{{count}} iş akışı"
+      },
       "silentRun": {
         "checksOnce": "Bir kez kontrol edildi",
         "checks_one": "{{count, number}} kez kontrol edildi",
@@ -2583,8 +2591,12 @@
       "compactCount_other": "{{count}} iş",
       "jobCountShowing": "{{count}} arka plan işi ({{shown}} tanesi gösteriliyor)",
       "finished": "Tamamlandı: {{tool}}",
+      "ended": "Sona erdi",
+      "heldStatus": "{{status}}: {{tool}}",
       "awaitingAnswer": "Yanıtınız bekleniyor: {{tool}}",
       "jobCountFinished": "{{count}} arka plan işi tamamlandı",
+      "jobCountEnded": "{{count}} arka plan işi sona erdi",
+      "jobCountEndedWithFailures": "{{failed}} başarısız · {{count}} arka plan işi sona erdi",
       "groupWorkflows": "İş akışları · {{number}}",
       "groupSubagents": "Alt ajanlar · {{number}}",
       "groupTools": "Araçlar · {{number}}",
@@ -3783,6 +3795,7 @@
     }
   },
   "roomSchedules": {
+    "openDialog": "Zamanlanmış görevleri aç: {{schedules}}",
     "thisThread": "Bu konu",
     "elsewhereInRoom": "Bu odanın başka yerlerinde",
     "filterAll": "Tümü",
@@ -3961,7 +3974,16 @@
     "showDiagram": "Diyagramı göster",
     "showSource": "Kaynağı göster",
     "mermaidDiagram": "Mermaid diyagramı",
-    "diagramUnavailable": "Kaynak gösteriliyor"
+    "showingSource": "Kaynak gösteriliyor",
+    "diagramUnavailable": "Diyagram kullanılamıyor",
+    "askToFix": "Düzeltmesini iste",
+    "diagramSyntax": "Bu diyagramda bir sözdizimi hatası var.",
+    "diagramRenderFailed": "Bu diyagram görüntülenemedi.",
+    "fixSending": "Gönderiliyor…",
+    "fixRequested": "İstek gönderildi",
+    "fixTooLarge": "Bu diyagram tek bir istekte gönderilemeyecek kadar büyük.",
+    "fixPrompt": "Lütfen yalnızca özgün anlamı koruyan düzeltilmiş bir Mermaid diyagramıyla yanıt ver.",
+    "fixContext": "Özgün kaynak ve ayrıştırıcı ayrıntıları"
   },
   "timelineFind": {
     "label": "Sohbette bul",
@@ -3977,14 +3999,12 @@
     "close": "Aramayı kapat"
   },
   "recall": {
-    "automaticNotice": "{{host}} ile anlama göre arama açık.",
     "meaningOffer": "{{host}} ile anlama göre de ara",
     "meaningDisclosure": "Aramalarınızı ve şifrelenmemiş odalardaki mesajları ve başlıkları, doğrudan mesajlar dahil, gönderir.",
     "turnMeaningOn": "Aç",
-    "turnMeaningOff": "Anlama göre aramayı kapat",
     "dismissMeaning": "Kapat",
     "title": "İndirilen geçmişte ara",
-    "description": "Anahtar kelime araması varsayılan olarak açıktır. Bu cihazdaki geçmişi kullanarak Her şeyi bul’da eski mesajları ve konu başlıklarını bulun.",
+    "description": "Her şeyi bul ile bu cihazda kayıtlı eski mesajları ve konu başlıklarını arayabilirsiniz.",
     "off": "Kapalı",
     "keywords": "Anahtar kelimeler",
     "meaning": "Anahtar kelimeler + anlam",

@@ -177,6 +177,14 @@ export const PassiveSectionLabel = style({
   overflowWrap: 'anywhere',
 });
 
+export const SectionSort = style({
+  display: 'flex',
+  minInlineSize: 0,
+  maxInlineSize: '100%',
+  marginInlineStart: 'auto',
+  color: color.SurfaceVariant.OnContainer,
+});
+
 export const SectionEmptyHint = style({ overflowWrap: 'anywhere' });
 
 const timeBandBase = {
@@ -736,6 +744,13 @@ export const Stats = style({
   minWidth: 0,
   marginInlineStart: 'auto',
 });
+
+// iOS needs a stable hit target when decoration disappears during a tap.
+// Leave participant and plugin badges, tooltips and separate controls hit-testable.
+globalStyle(
+  `[data-compact-ios] button[data-thread-root-id] :is(${StreamingStatus}, ${TitleBadge}, ${IgnoredBadge}, ${ResolutionByline}, ${TitleText} mark, ${MessageText} mark)`,
+  { pointerEvents: 'none' }
+);
 
 export const AlertCard = style({});
 // An actual badge can arrive after the card renders; only empty plugin slots are decoration-free.

@@ -132,7 +132,19 @@ describe('getThreadUnread, a streamed reply', () => {
       reply.setUnsigned({ 'm.relations': { [RelationType.Replace]: finish.event } });
       reply.makeReplaced(correction);
 
-      expect(getEditedEvent('$reply', reply, thread.timelineSet)).toBe(correction);
+      const display = getEditedEvent('$reply', reply, thread.timelineSet);
+      expect(display?.getId()).toBe('$correction');
+      expect(display?.event).toBe(correction.event);
+      expect(display?.getContent()['m.new_content']).toMatchObject({
+        body: 'Corrected',
+        ...(metadata === 'stream status'
+          ? { 'io.mindroom.stream_status': 'completed' }
+          : { 'io.mindroom.ai_run': { version: 1, status: 'completed' } }),
+      });
+      expect(correction.getContent()['m.new_content']).toEqual({
+        msgtype: 'm.text',
+        body: 'Corrected',
+      });
       expect(getFinishingEdit(reply, thread)?.getId()).toBe('$finish');
       expect(getThreadUnread(thread, USER_ID)).toBe(true);
       room.addReceipt(receipt('$finish', 3600));

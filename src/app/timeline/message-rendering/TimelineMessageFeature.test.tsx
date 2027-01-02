@@ -5,6 +5,7 @@ import {
   EventStatus,
   MatrixEvent,
   MatrixEventEvent,
+  RelationType,
   Room,
   RoomState,
   type EventTimelineSet,
@@ -36,6 +37,7 @@ import {
 import { MessageLayout } from '../../preferences/settings';
 import { MessageEvent } from '../../matrix/types/room';
 import * as roomEdits from '../../matrix/room';
+import { keepSyncedEdits } from '../../matrix/client/syncedEdits';
 import { ClientConfigProvider } from '../../config/useClientConfig';
 import { RenderMessageContent } from '../../messages/content/RenderMessageContent';
 import { buildCanvasResponseContent } from '../../messages/canvas/canvasMessages';
@@ -597,47 +599,109 @@ it.each([
   }
 );
 
-it('sends question options from the reaction picker without recording them as emoji usage', async () => {
-  const { Message } = await import('../../messages/Message');
-  const emoji = await import('../../emoji/recent-emoji-list');
-  const { loadEmojiData } = await import('../../emoji/emojiData');
-  await loadEmojiData();
-  const transport = await import('../../messages/reactions/reactionToggle');
-  const send = vi.spyOn(transport, 'toggleReaction').mockResolvedValue('added');
-  const record = vi.spyOn(emoji, 'addRecentEmoji').mockResolvedValue(undefined);
-  const question = makeEvent('$question', {
-    sender: '@mindroom_helper:example.org',
-    content: {
-      msgtype: 'm.text',
-      body: 'Which city?',
-      'io.mindroom.interactive': {
-        question_text: 'Which city?',
-        options: { '✅': 'Lisbon', '1': 'Lisbon' },
-      },
-    },
-  }) as unknown as MatrixEvent;
-  const { renderer } = await mountFeature([rowFor(question)]);
-  try {
-    const toggle = renderer.root.findByType(Message).props.onReactionToggle as ComponentProps<
-      typeof Message
-    >['onReactionToggle'];
-    await act(async () => {
-      toggle?.('✅');
-      toggle?.('👍');
+it.each([false, true])(
+  'uses the displayed question and Stop until withdrawal (legacy: %s)',
+  async (legacy) => {
+    const { Message } = await import('../../messages/Message');
+    const actual = await vi.importActual<typeof roomEdits>('../../matrix/room');
+    const edited = vi.spyOn(roomEdits, 'getEditedEvent').mockImplementation(actual.getEditedEvent);
+    const latest = vi
+      .spyOn(roomEdits, 'getLatestMessageContent')
+      .mockImplementation(actual.getLatestMessageContent);
+    const emoji = await import('../../emoji/recent-emoji-list');
+    const { loadEmojiData } = await import('../../emoji/emojiData');
+    await loadEmojiData();
+    const transport = await import('../../messages/reactions/reactionToggle');
+    const send = vi.spyOn(transport, 'toggleReaction').mockResolvedValue('added');
+    const record = vi.spyOn(emoji, 'addRecentEmoji').mockResolvedValue(undefined);
+    const roomId = '!room:example.org';
+    const sender = '@mindroom_helper:example.org';
+    const raw = { room_id: roomId, sender, type: 'm.room.message' };
+    const target = new MatrixEvent({
+      ...raw,
+      event_id: '$question',
+      origin_server_ts: 1,
+      content: { msgtype: 'm.text', body: 'Thinking...' },
     });
-    expect(send).toHaveBeenCalledTimes(2);
-    expect(send).toHaveBeenNthCalledWith(
-      1,
-      matrixClientMock,
-      expect.objectContaining({ targetEventId: '$question', key: '✅', resend: false })
-    );
-    expect(record).toHaveBeenCalledExactlyOnceWith(matrixClientMock, '👍');
-  } finally {
-    send.mockRestore();
-    record.mockRestore();
-    act(() => renderer.unmount());
+    const question = {
+      question_text: 'Which city?',
+      options: { '✅': 'Lisbon', '1': 'Lisbon' },
+    };
+    const replace = (id: string, ts: number, content: Record<string, unknown>) =>
+      new MatrixEvent({
+        ...raw,
+        event_id: id,
+        origin_server_ts: ts,
+        content: {
+          'm.new_content': { msgtype: 'm.text', ...content },
+          'm.relates_to': { rel_type: RelationType.Replace, event_id: '$question' },
+        },
+      });
+    const donor = replace('$asked', 2, {
+      body: 'Which city?',
+      'io.mindroom.interactive': question,
+      ...(legacy
+        ? { 'io.mindroom.ai_run': { version: 1 } }
+        : { 'io.mindroom.stream_status': 'streaming' }),
+    });
+    const correction = replace('$corrected', 3, { body: 'Pick a city.' });
+    const mx = createClient({ baseUrl: 'https://example.org', userId: sender });
+    const room = new Room(roomId, mx, sender, { timelineSupport: true });
+    mx.store.storeRoom(room);
+    const timelineSet = room.getUnfilteredTimelineSet();
+    await room.relations.aggregateChildEvent(donor, timelineSet, target);
+    await room.relations.aggregateChildEvent(correction, timelineSet, target);
+    const stop = keepSyncedEdits(mx);
+    const { renderer, update } = await mountFeature([{ ...rowFor(target), timelineSet }]);
+    try {
+      const message = () => renderer.root.findByType(Message);
+      const pick = (key: string) =>
+        act(async () => {
+          const toggle = message().props.onReactionToggle as ComponentProps<
+            typeof Message
+          >['onReactionToggle'];
+          toggle?.(key);
+        });
+      expect(message().props.resolvedMessageContent).toMatchObject({
+        body: 'Pick a city.',
+        'io.mindroom.interactive': question,
+      });
+      expect(target.getContent()).not.toHaveProperty(['io.mindroom.interactive']);
+      await pick('✅');
+      await pick('👍');
+      await pick('🛑');
+      expect(send).toHaveBeenCalledTimes(3);
+      expect(send).toHaveBeenNthCalledWith(
+        1,
+        matrixClientMock,
+        expect.objectContaining({ targetEventId: '$question', key: '✅', resend: false })
+      );
+      expect(record).toHaveBeenCalledExactlyOnceWith(matrixClientMock, '👍');
+
+      donor.makeRedacted(
+        new MatrixEvent({ ...raw, type: 'm.room.redaction', redacts: '$asked' }),
+        room,
+        false
+      );
+      update();
+      expect(message().props.resolvedMessageContent).not.toHaveProperty([
+        'io.mindroom.interactive',
+      ]);
+      await pick('✅');
+      expect(record).toHaveBeenLastCalledWith(matrixClientMock, '✅');
+      await pick('🛑');
+      expect(record).toHaveBeenLastCalledWith(matrixClientMock, '🛑');
+      expect(record).toHaveBeenCalledTimes(3);
+    } finally {
+      stop();
+      edited.mockRestore();
+      latest.mockRestore();
+      send.mockRestore();
+      record.mockRestore();
+      act(() => renderer.unmount());
+    }
   }
-});
+);
 
 describe('steered reply seam', () => {
   const AGENT = '@mindroom_helper:example.org';
@@ -1820,7 +1884,7 @@ describe('timeline message feature', () => {
           ...renderer.root.findAllByType(CompactionNoticeSeam),
         ].length,
         quiet: events.filter((event) =>
-          feature().isQuietMarkerRow(event, data as never, {} as EventTimelineSet)
+          feature().isQuietMarkerRow(event, data, {} as EventTimelineSet)
         ),
       }));
     };
@@ -1878,9 +1942,9 @@ describe('timeline message feature', () => {
     });
     expect(thread.renderer.root.findAllByType(Message)).toHaveLength(0);
     expect(renderedContent(thread.renderer)).toHaveLength(0);
-    expect(thread.feature().isQuietMarkerRow(ack, thread.data as never, noSet)).toBe(true);
+    expect(thread.feature().isQuietMarkerRow(ack, thread.data, noSet)).toBe(true);
     // Its details open under it, so it never shares a row with other markers.
-    expect(thread.feature().joinsQuietMarkerRun(ack, thread.data as never, noSet)).toBe(false);
+    expect(thread.feature().joinsQuietMarkerRun(ack, thread.data, noSet)).toBe(false);
     // The line stands for the command too: an edit of it that decrypts into another message
     // repaints, so the plan gives the command its row back.
     expect(watched()).toEqual([1, 1]);
@@ -1953,11 +2017,11 @@ describe('timeline message feature', () => {
     });
     expect(renderer.root.findAllByType(Message)).toHaveLength(1);
     expect(renderedContent(renderer)).toHaveLength(1);
-    expect(feature().isQuietMarkerRow(reactive, data as never, noSet)).toBe(true);
-    expect(feature().joinsQuietMarkerRun(reactive, data as never, noSet)).toBe(false);
-    expect(feature().isQuietMarkerRow(external, data as never, noSet)).toBe(true);
-    expect(feature().joinsQuietMarkerRun(external, data as never, noSet)).toBe(false);
-    expect(feature().isQuietMarkerRow(spoof, data as never, noSet)).toBe(false);
+    expect(feature().isQuietMarkerRow(reactive, data, noSet)).toBe(true);
+    expect(feature().joinsQuietMarkerRun(reactive, data, noSet)).toBe(false);
+    expect(feature().isQuietMarkerRow(external, data, noSet)).toBe(true);
+    expect(feature().joinsQuietMarkerRun(external, data, noSet)).toBe(false);
+    expect(feature().isQuietMarkerRow(spoof, data, noSet)).toBe(false);
   });
 
   it('folds six consecutive scheduled prompts into one break while a result streams', async () => {
@@ -2222,7 +2286,7 @@ describe('timeline message feature', () => {
     }) as unknown as MatrixEvent;
     const { renderer, feature, data } = await mountFeature([rowFor(notice)], '$thread');
     expect(renderer.root.findAllByType(Message)).toHaveLength(1);
-    expect(feature().isQuietMarkerRow(notice, data as never, {} as EventTimelineSet)).toBe(false);
+    expect(feature().isQuietMarkerRow(notice, data, {} as EventTimelineSet)).toBe(false);
   });
 
   it("draws an agent todo wake as its own quiet marker row in a thread, and ignores a person's lookalike", async () => {
@@ -2278,9 +2342,9 @@ describe('timeline message feature', () => {
       senderDisplayName: 'Maya',
     });
     expect(renderer.root.findAllByType(Message)).toHaveLength(1);
-    expect(feature().isQuietMarkerRow(poke, data as never, noSet)).toBe(true);
-    expect(feature().joinsQuietMarkerRun(poke, data as never, noSet)).toBe(false);
-    expect(feature().isQuietMarkerRow(spoof, data as never, noSet)).toBe(false);
+    expect(feature().isQuietMarkerRow(poke, data, noSet)).toBe(true);
+    expect(feature().joinsQuietMarkerRun(poke, data, noSet)).toBe(false);
+    expect(feature().isQuietMarkerRow(spoof, data, noSet)).toBe(false);
   });
 
   it('keeps the summary card for a summary outside an open thread', async () => {

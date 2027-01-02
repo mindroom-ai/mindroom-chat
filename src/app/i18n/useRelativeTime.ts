@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useReducer } from 'react';
 import { useAppLanguageCode } from './useAppLanguageCode';
 import { subscribeRelativeTimeClock } from '../lib/hooks/useLiveClock';
 import {
@@ -12,67 +12,56 @@ import {
 
 export { subscribeRelativeTimeClock };
 
-export const getRelativeTimeUpdateInterval = (
-  ts: number,
-  now = Date.now(),
-  format: 'relative' | 'compact' = 'relative'
-): number => {
-  const ageMs = Math.max(0, now - ts);
+type RelativeTimeFormat = 'relative' | 'compact';
 
-  if (format === 'compact') {
-    if (ageMs < secondsToMs(60)) return Math.max(1, secondsToMs(60) - ageMs);
-    if (ageMs < hoursToMs(1)) return secondsToMs(10);
-    if (ageMs < daysToMs(1)) return minutesToMs(1);
-    if (ageMs < daysToMs(7)) return minutesToMs(5);
-    return -1;
-  }
-
-  if (ageMs < secondsToMs(60)) return secondsToMs(1);
+// Zero denotes a one-shot wakeup, independent of the remaining delay.
+const getRelativeTimeCadence = (ageMs: number, format: RelativeTimeFormat): number => {
+  if (ageMs < secondsToMs(60)) return format === 'compact' ? 0 : secondsToMs(1);
   if (ageMs < hoursToMs(1)) return secondsToMs(10);
   if (ageMs < daysToMs(1)) return minutesToMs(1);
-  return minutesToMs(5);
+  return format === 'relative' || ageMs < daysToMs(7) ? minutesToMs(5) : -1;
 };
 
 // `relative` reads "2d ago"; `compact` drops the suffix ("2d") and shows a date after a week.
 export const useRelativeTime = (
   ts: number | undefined,
-  format: 'relative' | 'compact' = 'relative'
+  format: RelativeTimeFormat = 'relative'
 ): string => {
   const language = useAppLanguageCode();
   const formatTime = format === 'compact' ? formatCompactRelativeTime : formatRelativeTime;
-  const [now, setNow] = useState(() => Date.now());
-
-  useEffect(() => {
-    setNow(Date.now());
-  }, [ts]);
-
-  const intervalMs = useMemo(
-    () => (ts === undefined ? -1 : getRelativeTimeUpdateInterval(ts, now, format)),
-    [format, ts, now]
-  );
+  const [, refresh] = useReducer((revision: number) => revision + 1, 0);
+  const cadence = ts === undefined ? -1 : getRelativeTimeCadence(Date.now() - ts, format);
   const relativeTime = ts === undefined ? '' : formatTime(ts, language);
 
   useEffect(() => {
-    if (intervalMs < 0 || ts === undefined) return undefined;
-    // Compact displays "now" under 60 s: wake once at the 60 s boundary instead of ticking every 1 s.
-    if (format === 'compact' && Math.max(0, Date.now() - ts) < secondsToMs(60)) {
-      const delayMs = Math.max(1, secondsToMs(60) - Math.max(0, Date.now() - ts));
-      const timeoutId = window.setTimeout(() => setNow(Date.now()), delayMs);
-      return () => window.clearTimeout(timeoutId);
-    }
+    if (ts === undefined) return undefined;
 
-    return subscribeRelativeTimeClock(intervalMs, () => {
-      // Large compact rooms can have hundreds of cards on the same clock.
-      // Most ticks do not change their minute/hour label; avoid rerendering
-      // the entire card until its visible text or clock cadence changes.
+    const refreshIfChanged = (): boolean => {
       if (
-        formatTime(ts, language) !== relativeTime ||
-        getRelativeTimeUpdateInterval(ts, Date.now(), format) !== intervalMs
-      ) {
-        setNow(Date.now());
-      }
-    });
-  }, [format, formatTime, intervalMs, language, relativeTime, ts]);
+        getRelativeTimeCadence(Date.now() - ts, format) === cadence &&
+        formatTime(ts, language) === relativeTime
+      )
+        return false;
+      refresh();
+      return true;
+    };
+
+    // Catch up if a boundary passed before setup or while this tree was hidden.
+    if (refreshIfChanged() || cadence < 0) return undefined;
+    if (cadence > 0) return subscribeRelativeTimeClock(cadence, refreshIfChanged);
+
+    let timeoutId: number;
+    const scheduleMinute = () => {
+      timeoutId = window.setTimeout(
+        () => {
+          if (!refreshIfChanged()) scheduleMinute();
+        },
+        Math.max(1, secondsToMs(60) - Math.max(0, Date.now() - ts))
+      );
+    };
+    scheduleMinute();
+    return () => window.clearTimeout(timeoutId);
+  }, [cadence, format, formatTime, language, relativeTime, ts]);
 
   return relativeTime;
 };

@@ -38,8 +38,13 @@ export type WorkflowRunShelfGroup = {
 export type WorkflowRunShelfPlan = {
   hiddenEventIds: ReadonlySet<string>;
   byAnchor: ReadonlyMap<string, WorkflowRunShelfGroup>;
+  completedSingles: ReadonlyMap<string, WorkflowCardRecord>;
 };
-const NO_SHELVES: WorkflowRunShelfPlan = { hiddenEventIds: new Set(), byAnchor: new Map() };
+const NO_SHELVES: WorkflowRunShelfPlan = {
+  hiddenEventIds: new Set(),
+  byAnchor: new Map(),
+  completedSingles: new Map(),
+};
 
 type ShelfRows = {
   roomId: string;
@@ -164,11 +169,13 @@ const groupFinishedRuns = (
 ): WorkflowRunShelfPlan => {
   const hiddenEventIds = new Set<string>();
   const byAnchor = new Map<string, WorkflowRunShelfGroup>();
+  const completedSingles = new Map<string, WorkflowCardRecord>();
   for (const segment of segments) {
     let finished: { member: ShelfMember; run: WorkflowRunView }[] = [];
     const flush = () => {
       const [anchor, second, ...rest] = finished.map(({ member }) => member);
       if (!anchor || !second) {
+        if (anchor?.status === 'completed') completedSingles.set(anchor.eventId, anchor.record);
         finished = [];
         return;
       }
@@ -214,7 +221,9 @@ const groupFinishedRuns = (
     }
     flush();
   }
-  return byAnchor.size ? { hiddenEventIds, byAnchor } : NO_SHELVES;
+  return byAnchor.size || completedSingles.size
+    ? { hiddenEventIds, byAnchor, completedSingles }
+    : NO_SHELVES;
 };
 
 /** Pure row projection: never registers cards with the live store. */
@@ -270,7 +279,7 @@ export const useWorkflowRunShelfPlan = (rows: ShelfRows, enabled = true): Workfl
     return groupFinishedRuns(segments, getLive);
   }, [getLive, segments, snapshot]);
 
-  // A durable edit can move a live card into a closed shelf before the card publishes it.
+  // A durable edit can fold a live card before it publishes its new state.
   // Only forward records used by open Graph panels, which can belong to several conversations.
   const panels = useAtomValue(conversationPanelsAtom);
   useEffect(() => {
@@ -281,13 +290,13 @@ export const useWorkflowRunShelfPlan = (rows: ShelfRows, enabled = true): Workfl
           : []
       )
     );
+    const records = [...plan.completedSingles.values()];
     for (const { members } of plan.byAnchor.values()) {
-      for (const {
-        record: { sender, card, receivedAt },
-      } of members) {
-        const threadId = threads.get(card.run);
-        if (threadId !== undefined) store.showCard(roomId, sender, card, receivedAt, threadId);
-      }
+      for (const { record } of members) records.push(record);
+    }
+    for (const { sender, card, receivedAt } of records) {
+      const threadId = threads.get(card.run);
+      if (threadId !== undefined) store.showCard(roomId, sender, card, receivedAt, threadId);
     }
   }, [panels, plan, roomId, store]);
   return plan;

@@ -1,6 +1,6 @@
 import { useCompactHistoryAtEnd } from '../overview/useCompactHistoryAtEnd';
 import { useThreadListFind } from '../overview/useThreadListFind';
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, type CSSProperties } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Text, config } from 'folds';
 import { useLocation } from 'react-router-dom';
@@ -14,10 +14,11 @@ import { addTagFilter, removeTagFilter } from '../../event-store/threads/roomThr
 import type { ScopeRuleId } from '../../event-store/threads/threadFilterScope';
 import { toggleThreadPerson } from '../../event-store/threads/threadPeopleFilter';
 import { usePanePaused, usePassivePeek } from '../../lib/hooks/usePaneCollapsed';
-import { FilterBarSlot, overviewInsetStyle } from '../../ui/FilterBarSlot';
+import { FilterBarSlot } from '../../ui/FilterBarSlot';
 import { NoticeSlot } from '../../ui/noticeSlots';
 import { Page } from '../../ui/page/Page';
 import { footerInset } from '../../ui/styles/RoomOverlay.css';
+import { ROOM_OVERVIEW_HEIGHT } from '../../ui/styles/threadHeaderInset';
 import { RoomThreadOverview } from '../overview/RoomThreadOverview';
 import type { CompactThreadLayout } from '../overview/compactRoomSections';
 import { isNeedsYouEmptyFiltered } from '../overview/compactThreadSections';
@@ -29,10 +30,18 @@ import { ScopeRoomFilter } from './ScopeRoomFilter';
 import { getScopeRuleLabel, SCOPE_GROUP_LABELS, toggleScopeRule } from './roomScopeGroups';
 import type { AllThreadsScope } from './roomCatalog';
 import { useAllThreadsCardReturn } from './useAllThreadsCardReturn';
-import { useAllThreadsController } from './useAllThreadsController';
+import { useAllThreadsController, type AllThreadsSessionMemory } from './useAllThreadsController';
 import * as overviewCss from '../overview/RoomThreadOverview.css';
 import { InlineAction } from '../../ui/kit/InlineAction';
 import * as css from './SpaceThreads.css';
+
+const FOOTER_HEIGHT = '--room-footer-height';
+
+const insetsFor = (memory: AllThreadsSessionMemory, scopeKey: string) =>
+  memory.insets?.scopeKey === scopeKey ? memory.insets : undefined;
+
+const rememberInsets = (memory: AllThreadsSessionMemory, scopeKey: string) =>
+  insetsFor(memory, scopeKey) ?? (memory.insets = { scopeKey });
 
 export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
   const { t } = useTranslation();
@@ -93,6 +102,7 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
     searchResetKey,
     handleOpenThread,
     handleThreadCreated,
+    sessionMemory,
     scrollMemory,
     checkpoint,
   } = useAllThreadsController(scope, needsYouOutside);
@@ -104,36 +114,52 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
     enabled: !paused,
     onViewport: checkpoint.onViewport,
   });
-  const showComposer = !outsideView && (rooms.length > 0 || scopeActive || hasDraft);
-  const watchFooter = useCallback(
+  const showOverview = !outsideView && (rooms.length > 0 || scopeActive);
+  const showComposer = showOverview || (!outsideView && hasDraft);
+  // Seed the keyed owner only once. React leaves subsequent DOM measurements in place.
+  const style = useMemo(() => {
+    const hint = insetsFor(sessionMemory, scopeKey);
+    return {
+      [ROOM_OVERVIEW_HEIGHT]: hint?.toolbar ? `${hint.toolbar}px` : undefined,
+      [FOOTER_HEIGHT]: hint?.footer ? `${hint.footer}px` : undefined,
+    } as CSSProperties;
+  }, [scopeKey, sessionMemory]);
+  const rememberToolbar = useCallback(
+    (height: number) => {
+      rememberInsets(sessionMemory, scopeKey).toolbar = height;
+    },
+    [scopeKey, sessionMemory]
+  );
+  const watchOverlays = useCallback(
     (anchor: HTMLSpanElement | null) => {
       const area = anchor?.parentElement;
       if (!area) return undefined;
-      // The footer's DOM is already in place before the following list restores its scroll.
+      // Clear absent overlays on setup, not on teardown while the departing list still needs them.
+      if (!showOverview) area.style.removeProperty(ROOM_OVERVIEW_HEIGHT);
       const dock = showComposer
         ? area.querySelector<HTMLElement>(':scope > [data-space-composer]')
         : null;
-      const property = '--room-footer-height';
       if (!dock) {
-        area.style.removeProperty(property);
+        area.style.removeProperty(FOOTER_HEIGHT);
         return undefined;
       }
+      // Measure after the toolbar (which can cap the dock), before the list restores its scroll.
       const measure = () => {
         const height = dock.offsetHeight;
         if (!height) return;
         const value = `${height}px`;
-        if (area.style.getPropertyValue(property) !== value) {
-          area.style.setProperty(property, value);
+        if (area.style.getPropertyValue(FOOTER_HEIGHT) !== value) {
+          area.style.setProperty(FOOTER_HEIGHT, value);
         }
+        rememberInsets(sessionMemory, scopeKey).footer = height;
       };
       measure();
       const observer =
         typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(measure);
       observer?.observe(dock, { box: 'border-box' });
-      // Leave the inset in place until the departing list has saved its scroll.
       return () => observer?.disconnect();
     },
-    [showComposer]
+    [scopeKey, sessionMemory, showComposer, showOverview]
   );
   useCompactHistoryAtEnd({
     enabled: scope.kind === 'space' && !paused && !outsideView,
@@ -142,8 +168,6 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
     canPaginateBack: checkpoint.hasMore,
     paginateBack: checkpoint.loadMore,
   });
-  const [barHeight, setBarHeight] = useState<number>();
-  const showOverview = !outsideView && (rooms.length > 0 || scopeActive);
   const find = useThreadListFind({
     containerRef: pageRef,
     enabled: !paused && showOverview,
@@ -191,13 +215,9 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
         totalRoomCount={rooms.length}
       />
 
-      <div
-        key={scopeKey}
-        className={css.ThreadPage}
-        style={showOverview && barHeight !== undefined ? overviewInsetStyle(barHeight) : undefined}
-      >
+      <div key={scopeKey} className={css.ThreadPage} style={style}>
         {showOverview && (
-          <FilterBarSlot onHeight={setBarHeight}>
+          <FilterBarSlot parentOwnsInset onHeight={rememberToolbar}>
             <RoomThreadOverview
               crossRoomDsl
               view="space"
@@ -286,8 +306,7 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
             )}
           </FilterBarSlot>
         )}
-
-        <span ref={watchFooter} hidden />
+        <span ref={watchOverlays} hidden />
         <AllThreadsList
           key={checkpoint.coldPosition ? 'cold-position' : scopeKey}
           findListRef={find.listRef}

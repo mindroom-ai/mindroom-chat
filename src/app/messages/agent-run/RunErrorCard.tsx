@@ -5,7 +5,7 @@ import { Icon, Icons, Text } from 'folds';
 import { IconFold } from '@tabler/icons-react';
 import Linkify from 'linkify-react';
 import type { Opts as LinkifyOpts } from 'linkifyjs';
-import { EventType, MsgType, type MatrixClient, type MatrixEvent, type Room } from 'matrix-js-sdk';
+import { MsgType, type MatrixClient, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import {
   RUN_ERROR_ACTION_KEY,
   type AiRunErrorAction,
@@ -13,13 +13,14 @@ import {
   type AiRunInfo,
 } from '../../matrix/protocol/aiRun';
 import { useOptionalMatrixClient } from '../../matrix/hooks/useMatrixClient';
-import { getMxIdLocalPart } from '../../matrix/matrix';
-import { getMemberRawDisplayName } from '../../matrix/room';
-import { discardFailedLocalEcho } from '../../matrix/protocol/pendingLocalEcho';
 import { getMessageRelation } from '../../matrix/send/composeMessageRelation';
-import { sanitizeText } from '../../rich-text/sanitize';
 import { ownDirectionLine } from '../../ui/directional';
 import { KitButton } from '../../ui/kit/Button';
+import {
+  buildTargetedAgentMessage,
+  canSendRoomMessage,
+  sendMatrixMessageOrDiscardEcho,
+} from '../targetedAgentMessage';
 import { useToolCallsShown } from '../toolCallVisibility';
 import { formatRunErrorCode } from './aiRunDisplay';
 import { RunErrorReceiptsContext, runErrorReceiptKey } from './runErrorReceipts';
@@ -122,45 +123,24 @@ const sendRunErrorAction = async (
   agentUserId: string | undefined
 ): Promise<void> => {
   const relation = getMessageRelation(undefined, undefined, threadId);
-  let content: Record<string, unknown>;
-
-  if (action === 'compact') {
-    content = {
-      msgtype: MsgType.Text,
-      body: '/compact',
-      ...(relation ? { 'm.relates_to': relation } : {}),
-    };
-  } else {
-    if (!agentUserId) {
-      throw new Error('Cannot mention agent without a sender user ID.');
-    }
-    const prompt = ACTION_PROMPTS[action];
-    const agentName =
-      getMemberRawDisplayName(room, agentUserId) ?? getMxIdLocalPart(agentUserId) ?? agentUserId;
-    content = {
-      msgtype: MsgType.Text,
-      body: `${agentUserId} ${prompt}`,
-      format: 'org.matrix.custom.html',
-      formatted_body: `<a href="https://matrix.to/#/${encodeURIComponent(
-        agentUserId
-      )}">${sanitizeText(agentName)}</a> ${prompt}`,
-      'm.mentions': { user_ids: [agentUserId] },
-      ...(relation ? { 'm.relates_to': relation } : {}),
-    };
+  if (action !== 'compact' && !agentUserId) {
+    throw new Error('Cannot mention agent without a sender user ID.');
   }
-
-  content[RUN_ERROR_ACTION_KEY] = {
+  const content =
+    action === 'compact'
+      ? {
+          msgtype: MsgType.Text as const,
+          body: '/compact',
+          ...(relation ? { 'm.relates_to': relation } : {}),
+        }
+      : buildTargetedAgentMessage(room, agentUserId!, ACTION_PROMPTS[action], { threadId });
+  const recovery = {
     action,
     source_event_id: sourceEventId,
     ...(runId === undefined ? {} : { run_id: runId }),
   };
-  const txnId = mx.makeTxnId();
-  try {
-    await mx.sendMessage(room.roomId, threadId ?? null, content as never, txnId);
-  } catch (sendError) {
-    discardFailedLocalEcho(mx, room.getEventForTxnId(txnId));
-    throw sendError;
-  }
+  const recoveryContent = { ...content, [RUN_ERROR_ACTION_KEY]: recovery };
+  await sendMatrixMessageOrDiscardEcho(mx, room, recoveryContent);
 };
 
 type TechRow = readonly [label: string, value: string];
@@ -263,8 +243,7 @@ export function RunErrorCard({
     !!room &&
     !!viewerId &&
     !!sourceEventId?.startsWith('$') &&
-    room.getMyMembership() === 'join' &&
-    room.currentState.maySendEvent(EventType.RoomMessage, viewerId) &&
+    canSendRoomMessage(room, viewerId) &&
     (error.action === 'compact' || !!senderId);
 
   const modelId = aiRun?.modelId;

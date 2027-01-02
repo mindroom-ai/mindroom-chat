@@ -8,6 +8,7 @@ const safeInline = 'max(env(safe-area-inset-left), env(safe-area-inset-right))';
 const safeBlock = 'max(env(safe-area-inset-top), env(safe-area-inset-bottom))';
 const cornerTop = 'max(5px, var(--app-inset-top, env(safe-area-inset-top, 0px)))';
 const cornerInset = `max(6px, ${safeInline})`;
+const cornerSize = 48;
 const gutter = `max(54px, 5.8dvh, calc(${safeBlock} + 49px))`;
 
 export const Backdrop = style({
@@ -140,8 +141,8 @@ export const ChromeButton = style([
     placeItems: 'center',
     position: 'absolute',
     zIndex: 1,
-    inlineSize: 48,
-    blockSize: 48,
+    inlineSize: cornerSize,
+    blockSize: cornerSize,
     border: 0,
     borderRadius: 8,
     padding: 0,
@@ -162,12 +163,35 @@ export const Corner = style({
   selectors: {
     '&[data-corner="close"]': { insetInlineStart: cornerInset },
     '&[data-corner="more"]': { insetInlineEnd: cornerInset },
-    '&[data-corner="download"]': { insetInlineEnd: `calc(${cornerInset} + 48px)` },
+    '&[data-corner="download"]': { insetInlineEnd: `calc(${cornerInset} + ${cornerSize}px)` },
     '&[data-error]': { color: '#ffae9f' },
   },
 });
 
 globalStyle(`${Corner} svg`, { inlineSize: 21, blockSize: 21 });
+
+// Leave one corner on the start side and two on the end, even without Download.
+const fitStart = cornerSize + 4;
+const fitEnd = 2 * cornerSize + 4;
+export const Fit = style({
+  position: 'absolute',
+  zIndex: 3,
+  insetBlockStart: `calc(${cornerTop} + ${cornerSize / 2}px)`,
+  translate: '0 -50%',
+  insetInlineStart: `calc(${cornerInset} + ${fitStart}px)`,
+  insetInlineEnd: `calc(${cornerInset} + ${fitEnd}px)`,
+  marginInline: 'auto',
+  inlineSize: 'max-content',
+  maxInlineSize: `calc(100% - 2 * ${cornerInset} - ${fitStart + fitEnd}px)`,
+  touchAction: 'manipulation',
+  selectors: { '[data-quiet] &': { display: 'none' } },
+});
+
+export const FitLabel = style({
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
+  whiteSpace: 'nowrap',
+});
 
 export const ImageViewerStep = style({
   inlineSize: 52,
@@ -186,7 +210,7 @@ export const MenuShield = style({ position: 'absolute', inset: 0, zIndex: 2 });
 export const ActionsMenu = style({
   position: 'absolute',
   zIndex: 4,
-  insetBlockStart: `calc(${cornerTop} + 48px)`,
+  insetBlockStart: `calc(${cornerTop} + ${cornerSize}px)`,
   insetInlineEnd: cornerInset,
   inlineSize: `min(244px, calc(100% - 2 * ${cornerInset}))`,
   maxBlockSize: `calc(100% - ${cornerTop} - 58px - env(safe-area-inset-bottom))`,

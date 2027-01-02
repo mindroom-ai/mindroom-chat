@@ -12,6 +12,7 @@ const repo = `github.repository == '${upstream}'`;
 const sameRepoPr =
   "(github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)";
 const fold = (expression) => expression.replace(/\s+/g, ' ');
+const assertBlockingStep = (step) => assert.equal(step['continue-on-error'] ?? false, false);
 const awsLabels = (pool) => `fromJSON('["self-hosted", "linux", "x64", "${pool}"]')`;
 const routing = (guards, tier) =>
   `\${{ ${guards} && (github.run_attempt == '1' && ${awsLabels(`aws-${tier}vcpu-spot`)} || ${awsLabels(`aws-${tier}vcpu`)}) || 'ubuntu-24.04' }}`;
@@ -44,7 +45,7 @@ test('automatic Android releases publish internally before promoting the same ta
     `github.event_name == 'workflow_run' && inputs.track == 'production' && ${notPromoted}`
   );
   assert.match(guard.run, /^exit 1$/m);
-  assert.equal(guard['continue-on-error'] ?? false, false);
+  assertBlockingStep(guard);
 });
 
 test('trusted CI and Agent Contract runs request all four AWS labels for their attempt', () => {
@@ -59,6 +60,52 @@ test('trusted CI and Agent Contract runs request all four AWS labels for their a
   assert.equal(resolve.env.RUNNER_ENVIRONMENT, '${{ runner.environment }}');
   const forkGuard = '"$RUNNER_ENVIRONMENT" == self-hosted && "$head_repo" != "mindroom-ai/$1"';
   assert.ok(resolve.run.includes(forkGuard));
+});
+
+test('CI checks the shipped bundle after type and license checks, separate from bare smoke', () => {
+  const report = 'node scripts/perf/bundle-report.mjs';
+  const bundledDir = 'build/bundled-web';
+  const bundledBudgetPath = 'scripts/perf/bundle-budget-bundled.json';
+  const { typecheck, e2e } = ci.jobs;
+  assert.equal(typecheck.name, 'Type check');
+  assert.equal(e2e.name, 'End-to-end smoke specs');
+  const budgets = (job) => job.steps.filter((step) => step.run?.includes(`${report} `));
+  assert.equal(budgets(e2e).length, 1, 'expected only the bare budget in the smoke job');
+  assert.equal(budgets(typecheck).length, 1, 'expected the shipped budget in the type check job');
+  const [bareBudget] = budgets(e2e);
+  const [bundledBudget] = budgets(typecheck);
+  const bare = e2e.steps.find((step) => step.id === 'build');
+  assert.equal(bare.run, 'npx vite build');
+  assert.equal(bare.env.MINDROOM_CLIENT_PLUGINS, '');
+  assert.equal(bareBudget.run, `${report} dist --budget scripts/perf/bundle-budget.json`);
+  assert.equal(bareBudget.if, undefined);
+  const [types, licenses, last] = typecheck.steps.slice(-3);
+  assert.equal(types.name, 'Type check and strict check');
+  assert.equal(types.id, 'check-types');
+  assert.equal(types.if, undefined, 'type checking must wait for successful setup');
+  assert.equal(licenses.name, 'License and workflow checks');
+  assert.equal(last, bundledBudget);
+  assert.deepEqual(typecheck.steps.slice(0, -3), e2e.steps.slice(0, 4));
+  assert.deepEqual(bundledBudget.run.trim().split('\n'), [
+    'unset MINDROOM_CLIENT_PLUGINS',
+    `bash scripts/build.sh --outDir ${bundledDir}`,
+    `${report} ${bundledDir} --budget ${bundledBudgetPath}`,
+  ]);
+  // Build even after a type or license error, but only if setup succeeded and the job was not cancelled.
+  assert.equal(
+    bundledBudget.if,
+    "${{ !cancelled() && (steps.check-types.outcome == 'success' || steps.check-types.outcome == 'failure') }}"
+  );
+  // A bare budget failure must not suppress the bare smoke specs.
+  const smoke = e2e.steps.find((step) => step.name === 'Smoke specs');
+  assert.equal(smoke.if, "${{ !cancelled() && steps.build.outcome == 'success' }}");
+  [types, licenses, bare, bareBudget, bundledBudget, smoke].forEach(assertBlockingStep);
+  const limits = JSON.parse(
+    readFileSync(new URL(`../${bundledBudgetPath}`, import.meta.url), 'utf8')
+  );
+  for (const key of ['initialJsGzipBytes', 'entryJsGzipBytes', 'initialCssGzipBytes']) {
+    assert.ok(Number.isSafeInteger(limits[key]) && limits[key] > 0, `missing limit: ${key}`);
+  }
 });
 
 test('phone touch targets run unsharded after the contract specs on Chat PRs only', () => {
@@ -78,7 +125,7 @@ test('phone touch targets run unsharded after the contract specs on Chat PRs onl
   assert.equal(fold(phone.run.trim()), command);
   assert.deepEqual(phone.env, steps[index - 1].env);
   assert.equal(phone.env.E2E_REQUIRE_AGENT_STACK, '1');
-  assert.equal(phone['continue-on-error'] ?? false, false);
+  assertBlockingStep(phone);
 });
 
 const job = retry.jobs.retry;

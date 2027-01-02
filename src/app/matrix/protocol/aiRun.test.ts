@@ -5,6 +5,7 @@ import {
   hasTerminalStreamMetadata,
   isAiRunStreaming,
   isFinishedAgentReply,
+  isIncompleteAgentReply,
   readOwnStreamStatus,
   readReplyPhase,
   withoutAiRunCost,
@@ -44,6 +45,44 @@ describe('reply lifecycle metadata', () => {
       ...(borrowed ? { [STREAM_STATUS_TS_KEY]: 2000 } : {}),
     }));
     expect(contents.map(readReplyPhase)).toEqual(expected);
+  });
+
+  it.each([
+    ['legacy reply', {}, false],
+    ['stream-only finish', { 'io.mindroom.stream_status': 'completed' }, false],
+    [
+      'record-form finish',
+      { 'm.new_content': { 'io.mindroom.stream_status': { state: 'done' } } },
+      false,
+    ],
+    [
+      'borrowed finish alone',
+      { 'io.mindroom.stream_status': 'completed', [STREAM_STATUS_TS_KEY]: 10 },
+      true,
+    ],
+    [
+      'invalid run with a completed stream',
+      { 'io.mindroom.ai_run': { status: 'completed' }, 'io.mindroom.stream_status': 'completed' },
+      true,
+    ],
+    [
+      'failed run with a completed stream',
+      {
+        'io.mindroom.ai_run': { version: 1, status: 'failed' },
+        'io.mindroom.stream_status': 'completed',
+      },
+      true,
+    ],
+    [
+      'malformed stream with a completed run',
+      {
+        'io.mindroom.ai_run': { version: 1, status: 'completed' },
+        'io.mindroom.stream_status': { status: 1 },
+      },
+      true,
+    ],
+  ] as const)('checks the finish of a %s', (_label, content, incomplete) => {
+    expect(isIncompleteAgentReply(content)).toBe(incomplete);
   });
 
   it('uses a status-less run alone for the reply spinner, not for the live overlay', () => {

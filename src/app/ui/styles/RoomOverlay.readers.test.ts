@@ -32,7 +32,7 @@ const READERS = [
 // `overviewInsetStop` still holds for it.
 const INSET = new RegExp(
   [
-    String.raw`\b(?:overviewInset|topInset|controlsTopInset|overviewInsetStyle|overviewInsetStop|MinimapContainer)\b`,
+    String.raw`\b(?:overviewInset|topInset|controlsTopInset|overviewInsetStyle|overviewInsetStop|MinimapContainer|ROOM_OVERVIEW_HEIGHT(?:_FALLBACK)?)\b`,
     '--room-overview-height',
     String.raw`\boverlay\.Scroll(?:Viewport|bar)?\b`,
     String.raw`import \{[^}]*\bScroll(?:Viewport|bar)?\b[^}]*\} from '[^']*RoomOverlay\.css'`,

@@ -3,6 +3,10 @@ import type { IImageInfo } from '../../matrix/types/common';
 import { ImageUsage, PackAddress, PackContent, PackImage, PackMeta } from './types';
 import { isRecord } from '../../lib/isRecord';
 
+/** A deleted room pack's state event has neither pack metadata nor images. */
+export const isDeletedPack = (content: PackContent): boolean =>
+  content.pack === undefined && content.images === undefined;
+
 const ALL_USAGES: ImageUsage[] = [ImageUsage.Emoticon, ImageUsage.Sticker];
 
 /** The known usages in `value`, or undefined when it names none. */
@@ -130,7 +134,7 @@ export class ImagePack {
 
   /** Whether the pack was deleted: its event has neither `pack` nor `images`. */
   get deleted(): boolean {
-    return this.content.pack === undefined && this.content.images === undefined;
+    return isDeletedPack(this.content);
   }
 
   getImages(usage: ImageUsage): PackImageReader[] {

@@ -892,7 +892,7 @@ const sanitizeAuthoritativeRawEvents = (
   // live stores each same-sender replacement as an independent record.
   return serializeEventsForCache(
     room,
-    sanitizedRawEvents.map((rawEvent) => new MatrixEvent(rawEvent as IEvent))
+    sanitizedRawEvents.map((rawEvent) => new MatrixEvent(rawEvent))
   );
 };
 
@@ -1426,7 +1426,7 @@ export const persistRoomChunkWithPreferLive = async ({
   // events. This lookup facade adds no events to the SDK's live timelines.
   const lookupRoom = Object.create(room) as Room;
   lookupRoom.findEventById = (id) => byId.get(id) ?? room.findEventById(id) ?? bundled.get(id);
-  hydrateCachedEvents({ room: lookupRoom, events: resolvedEvents });
+  hydrateCachedEvents({ room, lookupRoom, events: resolvedEvents });
   if (!isCacheStoreWriteLeaseCurrent(writeLease)) throw new Error('cache room write revoked');
   const summariesByThread = new Map<string, IdentifiedThreadSummary[]>();
   const threadSaves = Array.from(

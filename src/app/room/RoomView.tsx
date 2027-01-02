@@ -22,7 +22,7 @@ import { Icon, Icons, Text } from 'folds';
 import { Page, PageHero, PageHeroSection } from '../ui/page/Page';
 import { ScreenSize, useScreenSizeContext } from '../lib/hooks/useScreenSize';
 import { desktopBridge } from '../lib/nativeShell';
-import { isNativeIOS } from '../native/nativeSso';
+import { isMobileTouchPlatform, isNativeIOS } from '../native/nativeSso';
 import { getRoomThreadExitTargetFromHistoryState } from '../routes/roomNavigateState';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { usePowerLevelsContext } from '../matrix/hooks/usePowerLevels';
@@ -57,6 +57,10 @@ import {
   ROOM_TIMELINE_BESIDE_THREAD,
   UnsavedPanelContext,
 } from '../navigation/unsavedMessageAnswers';
+import {
+  roomSchedulesDialogAtom,
+  roomTriggersDialogAtom,
+} from '../navigation/roomDestinationDialogs';
 import { focusedRoomViewMode } from '../navigation/roomViewMode';
 import { type ThreadOverviewIdentity } from '../navigation/threadNavigation';
 import {
@@ -192,6 +196,7 @@ export function RoomView(props: RoomViewProps) {
   const canCancelJobs = permissions.event(BACKGROUND_JOB_CANCEL_EVENT, myUserId);
 
   const phone = useScreenSizeContext() === ScreenSize.Mobile;
+  const phoneOrMobileTouch = phone || isMobileTouchPlatform();
   const phoneLayerOpen = useAtomValue(phoneLayerOpenAtom);
   const spaceUnderLayer = useSpaceUnderLayer();
   const allThreadsUnderLayer = useAllThreadsUnderLayer();
@@ -332,9 +337,27 @@ export function RoomView(props: RoomViewProps) {
     viewOverride: stableHeaderProps.viewOverride?.viewMode,
     enterLiveForwardPeek,
     enterLiveRoomPeek,
-    threadBodySwipeWithin: phone && threadFillsPage && !crossRoomFork ? columnRef : undefined,
+    threadBodySwipeWithin:
+      phoneOrMobileTouch && threadFillsPage && !crossRoomFork ? columnRef : undefined,
   });
   const { effectiveThreadId: openThreadId, viewMode, handleExitThread } = threadState;
+  const store = useStore();
+  // Full and beside have different headers, but the dialogs belong to the conversation.
+  useEffect(
+    () => () => {
+      if (store.get(roomTriggersDialogAtom)?.roomId === roomId)
+        store.set(roomTriggersDialogAtom, undefined);
+    },
+    [roomId, store]
+  );
+  useLayoutEffect(
+    () => () => {
+      const schedules = store.get(roomSchedulesDialogAtom);
+      if (schedules?.roomId === roomId && schedules.threadId === openThreadId)
+        store.set(roomSchedulesDialogAtom, undefined);
+    },
+    [openThreadId, roomId, store]
+  );
   const handleExitCrossRoomFork = useCallback(() => {
     onExitCrossRoomFork?.();
   }, [onExitCrossRoomFork]);
@@ -572,7 +595,6 @@ export function RoomView(props: RoomViewProps) {
   useShownConversationView(columnOpen && !hidden, ROOM_MESSAGES_VIEW, roomId);
   // A reply drafted under an unsent root that is deleted goes to the room's composer, as the page's
   // own composer takes it (useUnconfirmedRootSends); the column's composer has saved it as it went.
-  const store = useStore();
   const onColumnGone = useCallback(
     (columnThread: string) => {
       if (deletedRoot.current !== columnThread) return;
@@ -604,19 +626,32 @@ export function RoomView(props: RoomViewProps) {
   const { setLayout } = threadLayout;
   const showBeside = useCallback(() => setLayout('beside'), [setLayout]);
   const showFull = useCallback(() => setLayout('full'), [setLayout]);
-  // Focus left in a thread column that closed goes to the room's composer; not on a phone, where
-  // that would raise the keyboard over the room's messages.
+  // On touch tablets a passive exit keeps focus in the room without raising the keyboard.
   const hadColumn = useRef(false);
   useEffect(() => {
     const closed = hadColumn.current && !columnOpen;
     hadColumn.current = columnOpen;
     if (!closed || phone) return;
     // Not before the card of a thread the keys left had its pass to show: the focus moves once.
-    unlessCardTakesFocus(() => {
-      const doc = areaRef.current?.ownerDocument;
-      if (doc && (!doc.activeElement || doc.activeElement === doc.body)) focusConversation();
+    unlessCardTakesFocus((byKey) => {
+      const area = areaRef.current;
+      if (!area) return;
+      const doc = area.ownerDocument;
+      if (doc.activeElement && doc.activeElement !== doc.body) return;
+      if (byKey || !phoneOrMobileTouch) {
+        focusConversation();
+        return;
+      }
+      const title = area.querySelector<HTMLElement>('[data-room-header="true"] h1[tabindex="0"]');
+      if (
+        title &&
+        !title.closest('[inert], [hidden], [aria-hidden="true"]') &&
+        title.checkVisibility?.({ opacityProperty: true, visibilityProperty: true }) !== false
+      ) {
+        title.focus({ preventScroll: true });
+      }
     });
-  }, [columnOpen, focusConversation, phone, unlessCardTakesFocus]);
+  }, [columnOpen, focusConversation, phone, phoneOrMobileTouch, unlessCardTakesFocus]);
 
   const onShowBeside = columnFills && threadLayout.roomy ? showBeside : undefined;
   const onShowFull = columnFills ? undefined : showFull;

@@ -26,16 +26,16 @@ final class NotificationController: WKUserNotificationHostingController<Notifica
             self?.model.title = title
             self?.model.text = text
             guard let session = MatrixSession.shared else { return }
-            let event = await PushedEvent.load(userInfo: userInfo, session: session, fallbackTitle: title)
-            guard !Task.isCancelled else { return }
+            let (event, client) = await PushedEvent.load(userInfo: userInfo, session: session, fallbackTitle: title)
+            guard !Task.isCancelled, session.client === client else { return }
             self?.model.event = event
             self?.notificationActions = NotificationActions.actions(for: event)
 
             // Looking up a member may fetch the full room roster. Don't hold the message or Reply for it.
             guard case let .message(sender, senderName, text, roomId, threadId) = event,
-                  !sender.isEmpty, !text.isEmpty, let room = try? session.client?.getRoom(roomId: roomId) else { return }
+                  !sender.isEmpty, !text.isEmpty, let room = try? client?.getRoom(roomId: roomId) else { return }
             let memberName = try? await room.memberDisplayName(userId: sender)
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, session.client === client else { return }
             let resolved = NotificationSenderName.resolve(
                 sender: sender, memberDisplayName: memberName, userInfo: userInfo, fallbackTitle: title
             )
@@ -105,8 +105,10 @@ enum NotificationActions {
     /// Runs the action the person picked on the notification, with the watch's own client.
     @MainActor
     static func perform(_ identifier: String, userInfo: [AnyHashable: Any]) async {
-        guard let session = MatrixSession.shared, let event = await PushedEvent.load(userInfo: userInfo, session: session),
-              let client = session.client else {
+        let session = MatrixSession.shared
+        let (event, client) = await PushedEvent.load(userInfo: userInfo, session: session)
+        guard !Task.isCancelled, client == nil || session?.client === client else { return }
+        guard let event, let client else {
             // Offline, the event cannot be read: an answer is lost, a tap opens its thread once sync runs.
             if identifier == "open" { OpenThreadRequest.shared.unread = userInfo } else { notSent(userInfo) }
             return
@@ -119,7 +121,7 @@ enum NotificationActions {
                   let data = try? JSONSerialization.data(withJSONObject: content) else { return notSent(userInfo) }
             do {
                 try await room.sendRaw(eventType: ApprovalCard.responseEventType, content: String(decoding: data, as: UTF8.self))
-            } catch { notSent(userInfo) }
+            } catch { if session?.client === client { notSent(userInfo) } }
         case let .question(question, roomId, _) where identifier.hasPrefix("option:"):
             let key = String(identifier.dropFirst("option:".count))
             let content: [String: Any] = ["m.relates_to": ["rel_type": "m.annotation", "event_id": question.eventId, "key": key]]
@@ -127,7 +129,7 @@ enum NotificationActions {
                   let data = try? JSONSerialization.data(withJSONObject: content) else { return notSent(userInfo) }
             do {
                 try await room.sendRaw(eventType: "m.reaction", content: String(decoding: data, as: UTF8.self))
-            } catch { notSent(userInfo) }
+            } catch { if session?.client === client { notSent(userInfo) } }
         case let .message(_, _, _, roomId, threadId), let .question(_, roomId, threadId):
             OpenThreadRequest.shared.target = (roomId, threadId)
         case let .approval(card, _, roomId):

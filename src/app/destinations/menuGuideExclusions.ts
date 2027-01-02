@@ -59,7 +59,6 @@ export const NO_MENU_GUIDE: Readonly<Record<string, string>> = {
     'Counted form of the schedules label used in the scheduled-tasks guide.',
   'roomTriggers.openActiveLabel': 'Counted form of the trigger label in the room-triggers guide.',
   'roomTriggers.openOffLabel': 'Counted form of the trigger label when all triggers are off.',
-  'sharedUi.imageViewer.fit': 'Resets image zoom to fit the window.',
   'sharedUi.userChips.copyServer': 'Copies the server name shown on the profile card.',
   'sharedUi.userChips.openInBrowser': 'Opens the website of the server on the profile card.',
   'shell/HomeAsk.tsx: face.label': 'Picker option reflects a person, agent, or conversation.',

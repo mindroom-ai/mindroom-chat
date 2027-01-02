@@ -190,7 +190,7 @@ describe('PrefetchSettings (ISSUE-207 P6.1 / D4)', () => {
     expect(state.setPrefetchScope).toHaveBeenCalledWith('all-rooms');
   });
 
-  it('opens the cache budget menu with all five presets and commits a selection', async () => {
+  it('offers all cache budget presets and commits a 16 GB selection', async () => {
     const { SelectCacheBudget } = await import('./PrefetchSettings');
     state.cacheBudgetBytes = 2 * 1_073_741_824;
     let renderer: ReactTestRenderer | undefined;
@@ -207,18 +207,13 @@ describe('PrefetchSettings (ISSUE-207 P6.1 / D4)', () => {
     expect(trigger().props['aria-description']).toBe('Cache size limit');
     expect(trigger().props['aria-haspopup']).toBe('menu');
     expect(trigger().props['aria-expanded']).toBe(false);
-    expect(items().map(text)).toEqual(['512 MB', '1 GB', '2 GB', '4 GB', '8 GB']);
-    expect(items().map((item) => item.props.role)).toEqual([
-      'menuitemradio',
-      'menuitemradio',
-      'menuitemradio',
-      'menuitemradio',
-      'menuitemradio',
-    ]);
+    expect(items().map(text)).toEqual(['512 MB', '1 GB', '2 GB', '4 GB', '8 GB', '16 GB']);
+    expect(items().every((item) => item.props.role === 'menuitemradio')).toBe(true);
     expect(items().map((item) => item.props['aria-checked'])).toEqual([
       false,
       false,
       true,
+      false,
       false,
       false,
     ]);
@@ -232,9 +227,11 @@ describe('PrefetchSettings (ISSUE-207 P6.1 / D4)', () => {
     expect(trigger().props['aria-expanded']).toBe(true);
 
     act(() => {
-      items()[3]!.props.onClick();
+      items()
+        .find((item) => text(item) === '16 GB')!
+        .props.onClick();
     });
-    expect(state.setCacheBudgetBytes).toHaveBeenCalledWith(4 * 1_073_741_824);
+    expect(state.setCacheBudgetBytes).toHaveBeenCalledWith(16 * 1_073_741_824);
     expect(popout().props['data-open']).toBe(false);
     expect(trigger().props['aria-expanded']).toBe(false);
   });

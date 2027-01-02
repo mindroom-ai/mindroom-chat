@@ -278,7 +278,15 @@ export function useAllThreadsCheckpoint({
         return Array.from(held.read().values(), ({ fact }) => fact);
       };
       const owns = (held: RoomSnapshot) => owners.get(held.room.roomId) === held && held.current();
-      void read([], retainedFacts, { ...options(), includeOffscreenSignals: false })
+      const retainedRows = (room: Room) => {
+        const held = visit.rooms.get(room.roomId);
+        return held?.room === room && current() && owns(held) ? held.read() : undefined;
+      };
+      void read([], retainedFacts, {
+        ...options(),
+        includeOffscreenSignals: false,
+        retainedRows: global ? retainedRows : undefined,
+      })
         .then(({ events, searched }) => {
           if (!current() || signal.aborted) return;
           searched?.forEach((id) => {

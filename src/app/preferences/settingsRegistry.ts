@@ -909,6 +909,7 @@ export const SETTINGS = [
     page: 'storage',
     labelKey: 'recall.title',
     descriptionKey: 'recall.description',
+    keywordsKey: 'recall.keywords',
     scope: 'account-device',
   },
   {

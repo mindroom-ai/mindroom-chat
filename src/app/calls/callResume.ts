@@ -48,11 +48,12 @@ const sessionStore = (): Storage | undefined => {
   }
 };
 
-/** Remembers the active call as the page goes away, unless it already ended. */
+/** Remembers the active call as the page goes away, unless it is leaving or already over. */
 export const rememberCallForResume = (mx: MatrixClient, active: ActiveCall, now = Date.now()) => {
   const deviceId = mx.getDeviceId();
+  if (!deviceId || active.call.stopped) return;
   const state = active.call.getState();
-  if (!deviceId || state.phase === 'ended' || state.phase === 'failed') return;
+  if (state.phase === 'ended' || state.phase === 'failed') return;
   const record: CallResumeRecord = {
     userId: mx.getSafeUserId(),
     deviceId,
@@ -228,12 +229,15 @@ export const withdrawOwnMemberships = async (mx: MatrixClient, rooms: Room[]): P
  */
 export const withdrawLeftoverMemberships = async (
   mx: MatrixClient,
-  keepRoomId?: string
+  ownedRoomId?: () => string | undefined,
+  rememberedRoomId?: string
 ): Promise<void> => {
   if (!mx.getDeviceId() || (await deviceInCallElsewhere(mx))) return;
+  // A call can announce its membership while the lock manager is answering.
+  const owned = ownedRoomId?.();
   const rooms = mx
     .getRooms()
-    .filter((room) => room.roomId !== keepRoomId)
+    .filter((room) => room.roomId !== owned && room.roomId !== rememberedRoomId)
     .filter((room) => matchesEnum(room.getMyMembership(), KnownMembership.Join));
   await withdrawOwnMemberships(mx, rooms);
 };

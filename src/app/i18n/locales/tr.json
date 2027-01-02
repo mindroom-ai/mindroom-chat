@@ -2780,6 +2780,9 @@
     },
     "threads": {
       "compactRoomView": {
+        "sortLater": "“Sonra” bölümünü sırala",
+        "laterLastReply": "Son yanıt",
+        "laterNextUp": "Sıradaki",
         "noThreads": "Konu yok"
       },
       "compactThreadCard": {

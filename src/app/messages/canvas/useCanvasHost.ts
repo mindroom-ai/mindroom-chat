@@ -31,6 +31,7 @@ import {
   type CanvasTarget,
 } from './canvasMessages';
 import type { CanvasTheme } from './canvasTheme';
+import { SEND_UNDO_DELAY_MS } from '../undoCountdown';
 import { useLocalEchoStatus } from '../useLocalEchoStatus';
 import { useLatestRef } from '../../lib/hooks/useLatestRef';
 import { isDesktopApp } from '../../lib/nativeShell';
@@ -41,7 +42,7 @@ import { useReportUnsavedAnswer } from '../../navigation/unsavedMessageAnswers';
 export const CANVAS_SEND_ARM_DELAY_MS = 500;
 
 /** Grace window to undo a gesture-triggered submission before it sends automatically. */
-export const CANVAS_UNDO_DELAY_MS = 2500;
+export const CANVAS_UNDO_DELAY_MS = SEND_UNDO_DELAY_MS;
 
 /** Cooldown after Undo or a gesture send, longer than Chromium's ~5 s transient user activation. */
 export const CANVAS_GESTURE_COOLDOWN_MS = 5500;

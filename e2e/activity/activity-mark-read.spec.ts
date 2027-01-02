@@ -7,6 +7,8 @@ import {
   disposableHomeserverIsUp,
   registerDisposableUser,
 } from '../helpers/disposableAccounts';
+import { readJoinedRoomFromSavedSync } from '../helpers/storage';
+import { deferred } from '../helpers/threadHistory';
 
 // Activity's Mark all read against the disposable homeserver of `just hs-up` (or a slot of
 // scripts/e2e-slot.sh): another account's thread replies mention the reader, and Mark all read
@@ -18,16 +20,20 @@ const RUN = Date.now().toString(36);
 const registerAndLogin = (name: string): Promise<MatrixSession & { username: string }> =>
   registerDisposableUser(`amr_${name}_${RUN}`, PASSWORD);
 
-const mentionInThread = (rootId: string, userId: string, text: string) => ({
-  msgtype: 'm.text',
-  body: `${userId} ${text}`,
-  'm.mentions': { user_ids: [userId] },
+const inThread = (rootId: string) => ({
   'm.relates_to': {
     rel_type: 'm.thread',
     event_id: rootId,
     is_falling_back: true,
     'm.in_reply_to': { event_id: rootId },
   },
+});
+
+const mentionInThread = (rootId: string, userId: string, text: string) => ({
+  msgtype: 'm.text',
+  body: `${userId} ${text}`,
+  'm.mentions': { user_ids: [userId] },
+  ...inThread(rootId),
 });
 
 type ServerNotification = { room_id: string; read: boolean; event: { event_id: string } };
@@ -141,4 +147,107 @@ test('Mark all read in Activity clears the threads it lists, on the server too',
     'data-highlight',
     'false'
   );
+});
+
+test('Activity replies stay read after a cached reload', async ({ page }) => {
+  test.setTimeout(180_000);
+  const reader = await registerAndLogin('reply_reader');
+  const writer = await registerDisposableUser(`mindroom_harbor_${RUN}`, PASSWORD);
+  const roomId = await createRoom(HOMESERVER, reader.accessToken, {
+    name: 'Harbor Survey',
+    invite: [writer.userId],
+  });
+  await joinRoom(HOMESERVER, writer.accessToken, roomId);
+  const root = (body: string) =>
+    sendRoomMessage(HOMESERVER, reader.accessToken, roomId, { msgtype: 'm.text', body });
+  const ordinaryRoot = await root('Check the inlet marker');
+  const streamRoot = await root('Check the survey report');
+  const write = (content: Record<string, unknown>) =>
+    sendRoomMessage(HOMESERVER, writer.accessToken, roomId, content);
+
+  await loginWithPassword(page, {
+    homeserver: HOMESERVER,
+    username: reader.username,
+    password: PASSWORD,
+  });
+  await openPath(page, '/activity/');
+  const list = page.getByRole('navigation', { name: 'Activity', exact: true });
+  const replies = list.getByRole('tab', { name: 'Replies', exact: true });
+  const unread = list.getByRole('switch', { name: 'Unread' });
+  const markAll = list.getByRole('button', { name: 'Mark all read', exact: true });
+  const rows = list.locator('[data-activity-row]');
+  await replies.click();
+  await unread.click();
+
+  const ordinaryBody = 'The inlet marker is in place.';
+  const ordinary = await write({
+    msgtype: 'm.text',
+    body: ordinaryBody,
+    ...inThread(ordinaryRoot),
+  });
+  const stream = await write({
+    msgtype: 'm.text',
+    body: 'Checking the survey report',
+    'io.mindroom.stream_status': 'streaming',
+    ...inThread(streamRoot),
+  });
+  const finished = 'The survey report is ready for the harbor crew.';
+  const finish = await write({
+    msgtype: 'm.text',
+    body: `* ${finished}`,
+    'm.new_content': {
+      msgtype: 'm.text',
+      body: finished,
+      'io.mindroom.stream_status': 'completed',
+    },
+    'm.relates_to': { rel_type: 'm.replace', event_id: stream },
+  });
+  const ordinaryPreview = rows.getByText(ordinaryBody, { exact: true });
+  const finishedPreview = rows.getByText(finished, { exact: true });
+  await expect(ordinaryPreview).toBeVisible({ timeout: 30_000 });
+  await expect(finishedPreview).toBeVisible({ timeout: 30_000 });
+  await expect(rows).toHaveCount(2);
+  await markAll.click();
+  await expect(rows).toHaveCount(0);
+
+  // Wait for the SDK's saved sync to contain both receipts, including the finishing edit.
+  await expect
+    .poll(
+      async () => {
+        const saved = await readJoinedRoomFromSavedSync(page, roomId);
+        const content = saved?.ephemeral.events.find(
+          (event) => event.type === 'm.receipt'
+        )?.content;
+        return {
+          ordinary: content?.[ordinary]?.['m.read']?.[reader.userId]?.thread_id,
+          finish: content?.[finish]?.['m.read']?.[reader.userId]?.thread_id,
+        };
+      },
+      { timeout: 75_000 }
+    )
+    .toEqual({ ordinary: ordinaryRoot, finish: streamRoot });
+
+  // Show the cached rows before a fresh sync can repair their unread state.
+  const resumeSync = deferred<void>();
+  let reloaded = false;
+  let heldSyncs = 0;
+  page.on('framenavigated', (frame) => {
+    if (frame === page.mainFrame()) reloaded = true;
+  });
+  await page.route(/\/_matrix\/client\/[^/]+\/sync(?:\?|$)/, async (route) => {
+    if (reloaded) heldSyncs += 1;
+    await resumeSync.promise;
+    await route.continue().catch(() => undefined);
+  });
+  try {
+    await page.reload();
+    await replies.click({ timeout: 30_000 });
+    await expect(ordinaryPreview).toBeVisible({ timeout: 30_000 });
+    await expect(finishedPreview).toBeVisible();
+    await unread.click();
+    await expect(rows).toHaveCount(0);
+    await expect.poll(() => heldSyncs).toBeGreaterThan(0);
+  } finally {
+    resumeSync.resolve();
+  }
 });

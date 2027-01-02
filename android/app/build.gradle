@@ -83,8 +83,27 @@ dependencies {
     implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
     implementation project(':capacitor-android')
     testImplementation "junit:junit:$junitVersion"
+    testImplementation "org.robolectric:robolectric:4.18.1"
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
+}
+
+// Stage Robolectric 4.18.1's API 33 and 35 sandbox jars outside the test classpath.
+// Resolve each version separately so Gradle does not select only the newer SDK.
+def robolectricSdkJars = ['13-robolectric-9030017-i7', '15-robolectric-14663667-2-i7'].collect { version ->
+    configurations.detachedConfiguration(dependencies.create("org.robolectric:android-all-instrumented:$version")).tap {
+        transitive = false
+    }
+}
+def robolectricSdkDir = layout.buildDirectory.dir('robolectric-sdks')
+def stageRobolectricSdks = tasks.register('stageRobolectricSdks', Sync) {
+    from(robolectricSdkJars)
+    into(robolectricSdkDir)
+}
+tasks.withType(Test).configureEach {
+    dependsOn(stageRobolectricSdks)
+    inputs.dir(robolectricSdkDir).withPathSensitivity(PathSensitivity.RELATIVE)
+    systemProperty 'robolectric.dependency.dir', robolectricSdkDir.get().asFile.absolutePath
 }
 
 apply from: 'capacitor.build.gradle'

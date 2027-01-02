@@ -1,5 +1,6 @@
 import { style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
+import { corner } from '../../ui/styles/corners';
 import { glassSurface } from '../../ui/styles/Glass.css';
 
 const quiet = color.SurfaceVariant;
@@ -17,7 +18,7 @@ export const Row = style([
     maxWidth: `min(100%, ${toRem(560)})`,
     paddingBlock: config.space.S200,
     paddingInline: config.space.S300,
-    borderRadius: config.radii.R400,
+    borderRadius: corner.card,
     color: quiet.OnContainer,
   },
 ]);

@@ -198,6 +198,9 @@ export const Row = style({
   ':focus-visible': { outline: `2px solid ${color.Primary.Main}`, outlineOffset: -2 },
 });
 
+// Give iOS one hit target for the option, even when fallback text or search marks change.
+globalStyle(`${Palette}[data-ios] ${Row}[data-kind="thread"] > *`, { pointerEvents: 'none' });
+
 export const RowIcon = style({
   display: 'flex',
   alignItems: 'center',

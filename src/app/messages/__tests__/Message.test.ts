@@ -980,8 +980,7 @@ describe('Message reply stats menu item', () => {
     expect(hasSpanText(renderer, 'Output')).toBe(true);
     const setReturnFocus = getDialogFocusTrapOptions(renderer).setReturnFocus as () =>
       HostNodeMock | false;
-    expect(messageBaseNode).toBeDefined();
-    expect(setReturnFocus).toBeTypeOf('function');
+    expect(setReturnFocus()).toBe(messageBaseNode);
   });
 
   it('opens reply stats from the hover toolbar RunStatsIcon button with dialog ARIA attributes', async () => {

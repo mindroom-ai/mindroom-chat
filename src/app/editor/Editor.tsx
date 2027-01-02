@@ -11,10 +11,11 @@ import React, {
 } from 'react';
 import classNames from 'classnames';
 import { Box, Scroll, Text } from 'folds';
-import { createEditor, Descendant, Editor } from 'slate';
+import { createEditor, Descendant, Editor, Transforms } from 'slate';
 import { withHistory } from 'slate-history';
 import {
   Editable,
+  ReactEditor,
   RenderElementProps,
   RenderLeafProps,
   RenderPlaceholderProps,
@@ -44,7 +45,12 @@ import { useOptionalMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { useMediaAuthentication } from '../matrix/hooks/useMediaAuthentication';
 import { useAvatarImage } from '../avatars/useAvatarImage';
 import { mxcUrlToHttp } from '../matrix/mediaUrl';
-import { findShortcut, usesCommandKey } from '../shortcuts/shortcuts';
+import {
+  findShortcut,
+  isComposingKey,
+  matchesHotkey,
+  usesCommandKey,
+} from '../shortcuts/shortcuts';
 import { openOverlay } from '../shortcuts/shortcutDom';
 import { hasShortcutHandler } from '../shortcuts/useShortcut';
 import { revealDirectionControls } from '../ui/directional';
@@ -310,7 +316,7 @@ export function CustomEditor({ ref, ...props }: CustomEditorProps) {
   // Slate indexes nodes by identity in module-level WeakMaps; shared nodes retain old editors and their React trees.
   const [emptyDocument] = useState<Descendant[]>(() => [createParagraphElement()]);
   const { editor, onChange, top, bottom, before, after, className, style } = props;
-  const { placeholder, ariaLabel = placeholder, editableName, maxHeight = '50vh', layout } = props;
+  const { placeholder, ariaLabel = placeholder, editableName, maxHeight, layout } = props;
   const { readOnly, onKeyDown, onKeyUp, onPaste, onDrop, initialValue = emptyDocument } = props;
   const { styleMarkdown, linkSchemes, markdownCommands, inlineBottom } = props;
   const decorate = useMemo(
@@ -334,6 +340,16 @@ export function CustomEditor({ ref, ...props }: CustomEditorProps) {
         event.preventDefault();
         editor.undo();
         return true;
+      }
+      if (
+        !readOnly &&
+        matchesHotkey('mod+a', event.nativeEvent) &&
+        !isComposingKey(event.nativeEvent) &&
+        !ReactEditor.isComposing(editor)
+      ) {
+        // Leave native Select All intact, but update Slate now so a render before
+        // selectionchange cannot restore the old caret.
+        Transforms.select(editor, []);
       }
       return shortcut !== undefined;
     },

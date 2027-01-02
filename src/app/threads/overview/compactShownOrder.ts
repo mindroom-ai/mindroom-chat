@@ -1,4 +1,9 @@
 type OrderGroup<Id extends string> = { id: Id; rootIds: string[] };
+type OrderBypass<Id extends string> = {
+  bypassIds?: ReadonlySet<string>;
+  orderBypassIds?: ReadonlySet<string>;
+  sortGroup?: { id: Id; compare: (left: string, right: string) => number };
+};
 
 // Section headers share a scroll order with the cards, but are not card IDs.
 const SECTION_ROW_PREFIX = 'section:';
@@ -38,6 +43,7 @@ export const holdCompactRowOrder = (
 /**
  * While held, keep each surviving card in its own shown group and order so it cannot move under
  * the pointer. New and bypassed cards join their live groups. A shown header stays even if empty.
+ * An explicitly sorted group can sort its held members without changing membership.
  * Use the fixed group order because the live list can omit empty sections.
  */
 export const step = <Id extends string>(
@@ -45,8 +51,7 @@ export const step = <Id extends string>(
   live: OrderGroup<Id>[],
   held: boolean,
   groupOrder: readonly Id[],
-  bypassIds?: ReadonlySet<string>,
-  orderBypassIds = bypassIds
+  { bypassIds, orderBypassIds = bypassIds, sortGroup }: OrderBypass<Id> = {}
 ): OrderGroup<Id>[] => {
   if (!held) return live;
   const reservedIds = orderBypassIds?.size ? orderBypassIds : undefined;
@@ -64,6 +69,10 @@ export const step = <Id extends string>(
       const keptEmpty = live.some((group) => group.id === id && group.rootIds.length === 0);
       return members.length > 0 || keptEmpty ? [{ id, rootIds: members }] : [];
     }
-    return [{ id, rootIds: holdCompactRowOrder(shownGroup.rootIds, members, reservedIds) }];
+    const rootIds =
+      id === sortGroup?.id
+        ? members.sort(sortGroup.compare)
+        : holdCompactRowOrder(shownGroup.rootIds, members, reservedIds);
+    return [{ id, rootIds }];
   });
 };

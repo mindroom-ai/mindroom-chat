@@ -50,6 +50,82 @@ const toggle = async (open: boolean) => {
 };
 const rendered = () => JSON.stringify(renderer.toJSON());
 
+const keyEdit = {
+  approval_id: 'key-rule',
+  tool_name: 'edit_egress_service',
+  agent_name: 'research',
+  status: 'pending',
+  requested_at: '2026-09-12T12:00:00Z',
+  expires_at: '2026-09-12T12:30:00Z',
+  explicit_confirmation: true,
+  approval_target: 'background_script',
+  background_run_id: 'tool-job:key-rule',
+};
+
+it('shows the entire literal Agent Keys edit above decisions without a disclosure', () => {
+  const host = 'partner-regional-documentation.integration.delivery.example.org';
+  const path = '/v1/customer-managed-integrations/partner-api/long-exact-path/';
+  const auth = 'header "X-Partner-Integration-Authorization" (key as-is)';
+  const argumentsForReview = {
+    target: 'Shared key store (anyone using this agent); service "partner-api" on agent "research"',
+    rule: `Update rule 2: "${host}", any port, path prefix "/" → "${host}", port 8443, path prefix "${path}"; ${auth}`,
+    effect: '  {"shared":  true,\n  "note": "Key stays saved"}  ',
+  };
+  const edit = parseToolApprovalContent('io.mindroom.tool_approval', {
+    ...keyEdit,
+    arguments: argumentsForReview,
+  })!;
+  act(() => {
+    renderer = create(
+      <ApprovalArguments
+        approval={edit}
+        actions={
+          <>
+            <button type="button">Deny</button>
+            <button type="button">Approve</button>
+          </>
+        }
+      />
+    );
+  });
+
+  const keys = renderer.root.findAllByType('dt').map((node) => node.children.join(''));
+  const values = renderer.root.findAllByType('dd');
+  expect([...keys].sort()).toEqual(Object.keys(argumentsForReview).sort());
+  for (const [key, value] of Object.entries(argumentsForReview)) {
+    const field = values[keys.indexOf(key)]!;
+    expect(field.props.className).toBe('Value Literal');
+    expect(field.findByType('span').children).toEqual([value]);
+    expect(field.findByType('span').props.className).not.toContain('Clamped');
+  }
+  expect(renderer.root.findAllByType('button').map((node) => node.children)).toEqual([
+    ['Deny'],
+    ['Approve'],
+  ]);
+  expect(rendered().indexOf(JSON.stringify(argumentsForReview.rule))).toBeLessThan(
+    rendered().indexOf('"Deny"')
+  );
+});
+
+it.each([
+  ['a policy approval', { explicit_confirmation: undefined }],
+  ['a resolved receipt', { status: 'approved' }],
+  ['a partial preview', { arguments_truncated: true }],
+  ['an attachment', { full_arguments_url: 'mxc://example.org/key-edit' }],
+])('keeps the normal disclosure for %s of the key edit', (_kind, fields) => {
+  const edit = parseToolApprovalContent('io.mindroom.tool_approval', {
+    ...keyEdit,
+    ...fields,
+    arguments: { service: 'partner-api', edit_service: { description: 'New description' } },
+  })!;
+  act(() => {
+    renderer = create(<ApprovalArguments approval={edit} />);
+  });
+  expect(rendered()).toContain('Show all arguments');
+  expect(renderer.root.findByType('button').props['aria-expanded']).toBe(false);
+  expect(mocks.download).not.toHaveBeenCalled();
+});
+
 describe('exact approval arguments', () => {
   it('loads on expansion, retries a failure, and retains the complete result after collapse', async () => {
     mocks.download

@@ -1,8 +1,8 @@
 import { abortDeadline } from '../../lib/combineAbortSignals';
 import type { ActiveMeetingSession, MeetingCaptureEvent } from '../../lib/meetingCaptureTypes';
 import { isMindroomAbort, MindroomServerError, untilAborted } from '../../lib/mindroomRequestError';
+import { abortableDelay } from '../../lib/waitForScheduledWork';
 import type { ExternalJoinAnswer } from './api';
-import { sleep } from './liveCallPoll';
 import { codeOf, createSpeechUploader, retryFloor } from './meetingSpeech';
 import type { MeetingSpool } from './meetingSpool';
 
@@ -251,7 +251,7 @@ export function startExternalCall({
           if (error instanceof MindroomServerError && !error.outcomeUnknown) {
             const code = codeOf(error.body);
             if (error.status === 503 && code === 'unavailable') {
-              if (await sleep(1_000, retry)) continue;
+              if (await abortableDelay(1_000, retry)) continue;
               if (stopStartRetry.signal.aborted && !budget.signal.aborted) {
                 startCancelled = true;
                 return;

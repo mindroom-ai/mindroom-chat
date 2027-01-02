@@ -135,7 +135,7 @@ const matrixClientMock = {
 };
 vi.mock('../matrix/hooks/useMatrixClient', () => ({ useMatrixClient: () => matrixClientMock }));
 
-const pendingApproval = {
+const pendingApproval: ToolApprovalData = {
   approvalId: 'approval-1',
   toolName: 'web_search',
   toolCallId: 'approval-1',
@@ -161,7 +161,8 @@ const pendingApproval = {
   argumentsTruncated: false,
   fullArguments: null,
   argumentSource: null,
-} as unknown as ToolApprovalData;
+  schedule: null,
+};
 
 const timedPendingApproval: ToolApprovalData = {
   ...pendingApproval,

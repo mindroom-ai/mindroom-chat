@@ -4,6 +4,7 @@ import { KnownMembership, type Room } from 'matrix-js-sdk';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import { allRoomsAtom } from '../../matrix/state/roomList';
 import {
+  hasCompleteServerThreadList,
   loadRoomThreads,
   roomThreadListHasFirstPage,
   roomThreadListIsListed,
@@ -65,6 +66,13 @@ export const useJoinedRoomThreadLists = (
   );
   const priority = useLatestRef(priorityRoomIds);
   const [finished, setFinished] = useState<{ rooms: Room[]; withinDays?: number | null }>();
+  const foregroundAllPages = allPages && mode === 'foreground';
+
+  useEffect(() => {
+    // Activity reconnects effects without remounting. Recheck Space lists then, not when
+    // the room set changes or a still-mounted list pauses. Keep the evidence cursor.
+    if (foregroundAllPages) attemptsRef.current?.rooms.clear();
+  }, [foregroundAllPages]);
 
   useEffect(() => {
     if (!enabled) return undefined;
@@ -86,10 +94,19 @@ export const useJoinedRoomThreadLists = (
     const finish = () => setFinished({ rooms: targetRooms, withinDays });
     if (allPages) {
       if (waiting.length === 0) finish();
-      else setFinished(undefined);
+      else {
+        // Keep a settled Space usable on offline Back while its listing retries.
+        setFinished((previous) =>
+          foregroundAllPages &&
+          previous?.rooms === targetRooms &&
+          previous.withinDays === withinDays
+            ? previous
+            : undefined
+        );
+      }
     }
     if (waiting.length === 0) return undefined;
-    if (resume && onListed) {
+    if ((resume || foregroundAllPages) && onListed) {
       // Start before the first-page pass. A shared load can also finish while we are paused.
       for (const room of waiting) {
         if (!initialRevisions.has(room)) initialRevisions.set(room, roomThreadListRevision(room));
@@ -140,18 +157,21 @@ export const useJoinedRoomThreadLists = (
       const page = new AbortController();
       const leave = () => page.abort();
       visit.signal.addEventListener('abort', leave, { once: true });
+      // A complete server listing can report readiness without any new page. Keep
+      // the existing fetch for other foreground lists, including the fallback.
+      const resumeRoom = resume || (foregroundAllPages && hasCompleteServerThreadList(room));
       try {
         await loadRoomThreads(
           room,
-          allPages ? (resume ? onResumePage(room) : onPage) : leave,
+          allPages ? (resumeRoom ? onResumePage(room) : onPage) : leave,
           page.signal,
-          resume ? { resume, cutoff } : undefined
+          resumeRoom ? { resume: true, cutoff } : undefined
         );
         if (
           !visit.signal.aborted &&
           onListed &&
           roomThreadListIsListed(room) &&
-          (!resume || initialRevisions.get(room) !== roomThreadListRevision(room))
+          (!resumeRoom || initialRevisions.get(room) !== roomThreadListRevision(room))
         ) {
           initialRevisions.set(room, roomThreadListRevision(room));
           onListed(room);
@@ -219,7 +239,18 @@ export const useJoinedRoomThreadLists = (
     // A room the room list changed under, or the page left, before its first page arrived is
     // listed by the next run; the shared load keeps a room from being requested twice meanwhile.
     return () => visit.abort();
-  }, [mx, targetRooms, allPages, enabled, mode, priority, onListed, onPage, withinDays]);
+  }, [
+    mx,
+    targetRooms,
+    allPages,
+    enabled,
+    mode,
+    priority,
+    onListed,
+    onPage,
+    withinDays,
+    foregroundAllPages,
+  ]);
 
   return (
     (allPages && finished?.rooms === targetRooms && finished.withinDays === withinDays) ||

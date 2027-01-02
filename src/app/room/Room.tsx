@@ -594,8 +594,12 @@ function RoomContent() {
   };
   const openLocalAction = (action: LocalRoomAction) => {
     if (action.roomId !== roomId || !isHere()) return;
-    if (action.id === 'triggers' || matchPanelRequest(action)?.showHere)
-      openLocalRoomAction(store, action);
+    if (
+      action.id === 'triggers' ||
+      action.id === 'schedules' ||
+      matchPanelRequest(action)?.showHere
+    )
+      openLocalRoomAction(store, action, threadId ?? null);
     else handoffLocalAction(action, 'in-place');
   };
   const panelHandoff = matchPanelRequest(store.get(pendingRoomDestinationAtom))?.showHere;
@@ -1134,9 +1138,9 @@ function RoomContent() {
     if (!pending || !('id' in pending) || !ownsPanelVisit(pending)) return;
     const match = matchPanelRequest(pending);
     const { id, mode, request: payload, threadId: target } = pending;
-    if (pending.visitId && id === 'triggers' && match?.atTarget) {
+    if (pending.visitId && (id === 'triggers' || id === 'schedules') && match?.atTarget) {
       store.set(pendingRoomDestinationAtom, undefined);
-      openLocalRoomAction(store, { id, roomId, request: match.run });
+      openLocalRoomAction(store, { id, roomId, threadId, request: match.run });
     } else if (match?.showHere) {
       store.set(pendingRoomDestinationAtom, undefined);
       const { run } = match;

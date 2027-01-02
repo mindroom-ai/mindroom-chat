@@ -220,10 +220,6 @@
       "empty": "No visible read receipts yet.",
       "privacyNote": "Only shows people whose public read receipt reached this message or later. People with private or disabled read receipts aren't listed, and a receipt doesn't guarantee they read or acknowledged the content."
     },
-    "imagePackContent": {
-      "uploadFailed": "Couldn't upload the images. Try again.",
-      "noImages": "No images yet."
-    },
     "imagePackView": {
       "close": "Close",
       "back": "Back"
@@ -949,7 +945,7 @@
     },
     "spaceNav": {
       "openingPage": "Open space to",
-      "resumeOpeningPage": "Resume where I left off",
+      "resumeOpeningPage": "Last view",
       "toggleSpaceRooms": "Toggle rooms in {{name}}",
       "allThreadsIn": "All threads in {{name}}",
       "overview": "Overview",
@@ -2273,6 +2269,12 @@
         "hide_one": "Hide {{count}} message",
         "hide_other": "Hide {{count}} messages"
       },
+      "threadActivityFold": {
+        "prUpdates_one": "{{count}} PR update",
+        "prUpdates_other": "{{count}} PR updates",
+        "workflows_one": "{{count}} workflow",
+        "workflows_other": "{{count}} workflows"
+      },
       "silentRun": {
         "checksOnce": "Checked once",
         "checks_one": "Checked {{count, number}} time",
@@ -2583,8 +2585,12 @@
       "compactCount_other": "{{count}} jobs",
       "jobCountShowing": "{{count}} background jobs (showing {{shown}})",
       "finished": "Finished: {{tool}}",
+      "ended": "Ended",
+      "heldStatus": "{{status}}: {{tool}}",
       "awaitingAnswer": "Waiting for your answer: {{tool}}",
       "jobCountFinished": "{{count}} background jobs finished",
+      "jobCountEnded": "{{count}} background jobs ended",
+      "jobCountEndedWithFailures": "{{failed}} failed · {{count}} background jobs ended",
       "groupWorkflows": "Workflows · {{number}}",
       "groupSubagents": "Sub-agents · {{number}}",
       "groupTools": "Tools · {{number}}",
@@ -3783,6 +3789,7 @@
     }
   },
   "roomSchedules": {
+    "openDialog": "Open scheduled tasks: {{schedules}}",
     "thisThread": "This thread",
     "elsewhereInRoom": "Elsewhere in this room",
     "filterAll": "All",
@@ -3961,7 +3968,16 @@
     "showDiagram": "Show diagram",
     "showSource": "Show source",
     "mermaidDiagram": "Mermaid diagram",
-    "diagramUnavailable": "Showing source"
+    "showingSource": "Showing source",
+    "diagramUnavailable": "Diagram unavailable",
+    "askToFix": "Ask to fix",
+    "diagramSyntax": "This diagram has a syntax error.",
+    "diagramRenderFailed": "This diagram could not be rendered.",
+    "fixSending": "Sending…",
+    "fixRequested": "Requested",
+    "fixTooLarge": "This diagram is too large to send in one request.",
+    "fixPrompt": "Please reply only with a corrected Mermaid diagram that preserves the original meaning.",
+    "fixContext": "Original source and parser details"
   },
   "timelineFind": {
     "label": "Find in conversation",
@@ -3977,14 +3993,12 @@
     "close": "Close find"
   },
   "recall": {
-    "automaticNotice": "Meaning search is on using {{host}}.",
     "meaningOffer": "Also search by meaning using {{host}}",
     "meaningDisclosure": "Sends your searches and messages and titles from unencrypted rooms, including direct messages.",
     "turnMeaningOn": "Turn on",
-    "turnMeaningOff": "Turn off meaning search",
     "dismissMeaning": "Dismiss",
     "title": "Search downloaded history",
-    "description": "Keywords is on by default. Find old messages and thread titles in Find anything using history on this device.",
+    "description": "Find anything can search old messages and thread titles saved on this device.",
     "off": "Off",
     "keywords": "Keywords",
     "meaning": "Keywords + meaning",

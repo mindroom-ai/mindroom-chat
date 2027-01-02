@@ -23,6 +23,7 @@ import {
   ThreadApprovals,
   useThreadApprovals,
 } from './ThreadApprovalProvider';
+import { hydrateThreadApprovalEvents, mergeThreadApprovalEvents } from './threadApprovalEvents';
 
 const mocks = vi.hoisted(() => ({ backfill: vi.fn(), abort: vi.fn(), persist: vi.fn() }));
 let mx: ReturnType<typeof createClient>;
@@ -879,6 +880,79 @@ it('leaves ordinary-message encrypted replacement bundles with their timeline ow
   expect(
     (mocks.persist.mock.lastCall![2] as MatrixEvent[]).some((item) => item.getId() === '$ordinary')
   ).toBe(false);
+});
+
+it('leaves the edit on a message that turns out to be an ordinary one', async () => {
+  const encrypted = (id: string, ts: number, relation: IEventRelation): Partial<IEvent> => ({
+    ...event(id).event,
+    type: 'm.room.encrypted',
+    origin_server_ts: ts,
+    content: { ciphertext: id, 'm.relates_to': relation },
+  });
+  const edit = encrypted('$edit', 2, { rel_type: 'm.replace', event_id: '$message' });
+  const cached = new MatrixEvent({
+    ...encrypted('$message', 1, { rel_type: 'm.thread', event_id: '$thread' }),
+    unsigned: { 'm.relations': { 'm.replace': edit } },
+  });
+  hydrateCachedEvents({ room, events: [cached] });
+  vi.spyOn(mx, 'decryptEventIfNeeded').mockResolvedValue(undefined);
+  await mount();
+  await act(async () => current.ingestTimeline([cached]));
+
+  const text = (body: string) => ({ msgtype: 'm.text', body });
+  const decrypt = (item: MatrixEvent, clear: object) =>
+    item.attemptDecryption({
+      decryptEvent: async () => ({ clearEvent: { type: 'm.room.message', content: clear } }),
+    } as unknown as CryptoBackend);
+  await act(async () => {
+    await decrypt(cached, text('before'));
+    await decrypt(cached.replacingEvent()!, { ...text('* after'), 'm.new_content': text('after') });
+  });
+  expect(cached.getContent().body).toBe('after');
+  expect(cached.getUnsigned()['m.relations']?.['m.replace']).toEqual(edit);
+});
+
+it('keeps an encrypted edit off a timeline copy that is readable before the retained one', async () => {
+  const edit: Partial<IEvent> = {
+    ...event('$edit').event,
+    type: 'm.room.encrypted',
+    origin_server_ts: 3,
+    content: {
+      ciphertext: 'edit',
+      'm.relates_to': { rel_type: 'm.replace', event_id: '$approval' },
+    },
+  };
+  const retained = new MatrixEvent({
+    ...event().event,
+    type: 'm.room.encrypted',
+    content: {
+      ciphertext: 'approval',
+      'm.relates_to': { rel_type: 'm.thread', event_id: '$thread' },
+    },
+    unsigned: { 'm.relations': { 'm.replace': edit } },
+  });
+  const evidence = mergeThreadApprovalEvents(
+    { events: new Map(), scopedEventIds: new Set() },
+    [retained],
+    room.roomId,
+    '$thread'
+  );
+  const readable = event();
+  const older = new MatrixEvent({
+    ...event('$older').event,
+    origin_server_ts: 2,
+    content: {
+      'm.new_content': { ...content, status: 'approved' },
+      'm.relates_to': { rel_type: 'm.replace', event_id: '$approval' },
+    },
+  });
+  readable.makeReplaced(older);
+
+  expect(hydrateThreadApprovalEvents(room, evidence, [readable])).toEqual([readable]);
+  expect(readable.replacingEvent()).toBe(older);
+  expect(JSON.stringify(serializeEventsForCache(room, [readable]))).not.toContain(
+    'm.room.encrypted'
+  );
 });
 
 it('applies a standalone redaction to a cached ciphertext approval before keys arrive', async () => {

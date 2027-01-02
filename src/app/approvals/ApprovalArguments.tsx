@@ -53,6 +53,21 @@ export function ApprovalArguments({
     };
   }, [mx, open, complete, sourceKey, retry]);
   const shown = complete ?? approval.arguments;
+  if (
+    approval.status === 'pending' &&
+    approval.toolName === 'edit_egress_service' &&
+    approval.explicitConfirmation &&
+    !approval.argumentsTruncated &&
+    !approval.argumentSource
+  )
+    return (
+      <div className={css.Arguments} data-approval-arguments="">
+        <div className={css.Expanded}>
+          <ApprovalArgumentFields value={shown} wideCode literal />
+        </div>
+        {actions}
+      </div>
+    );
   const total = Object.keys(shown).length;
   if (total === 0 && approval.argumentsTruncated && !approval.argumentSource)
     return (

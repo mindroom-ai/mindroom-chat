@@ -1,8 +1,8 @@
 diff --git a/node_modules/livekit-client/dist/livekit-client.esm.mjs b/node_modules/livekit-client/dist/livekit-client.esm.mjs
-index 6d5ee3cac..c72a5ac4a 100644
+index c3d05d7ec..9f2b01602 100644
 --- a/node_modules/livekit-client/dist/livekit-client.esm.mjs
 +++ b/node_modules/livekit-client/dist/livekit-client.esm.mjs
-@@ -21928,6 +21928,7 @@
+@@ -22766,6 +22766,7 @@ class RTCEngine extends eventsExports.EventEmitter {
            }
            const decryptedPacket = EncryptedPacketPayload.fromBinary(decryptedData.payload);
            const newDp = new DataPacket({
@@ -10,7 +10,7 @@ index 6d5ee3cac..c72a5ac4a 100644
              value: decryptedPacket.value,
              participantIdentity: dp.participantIdentity,
              participantSid: dp.participantSid
-@@ -23509,6 +23510,7 @@
+@@ -24361,6 +24362,7 @@ class RTCEngine extends eventsExports.EventEmitter {
            packet.value = {
              case: 'encryptedPacket',
              value: new EncryptedPacket({
@@ -18,7 +18,7 @@ index 6d5ee3cac..c72a5ac4a 100644
                encryptedValue: encryptedData.payload,
                iv: encryptedData.iv,
                keyIndex: encryptedData.keyIndex
-@@ -27696,6 +27698,7 @@
+@@ -28557,6 +28559,7 @@ class Participant extends eventsExports.EventEmitter {
          });
          const packet = new DataPacket({
            kind: dataPacketKind,

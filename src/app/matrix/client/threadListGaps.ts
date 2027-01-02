@@ -3,6 +3,7 @@ import {
   ClientEvent,
   Direction,
   FeatureSupport,
+  MatrixEvent,
   RoomEvent,
   SyncState,
   THREAD_RELATION_TYPE,
@@ -18,8 +19,17 @@ import {
   type SyncStateData,
 } from 'matrix-js-sdk';
 import { appJotaiStore } from '../../lib/state/jotaiStore';
-import { getBundledEditActivityTs, getSameSenderBundledEdit } from '../editEvent';
-import { isKnownRedactedEventId } from '../eventRevision';
+import {
+  cloneRawEvent,
+  getBundledEditActivityTs,
+  getSameSenderBundledEdit,
+  isKnownRedactedEventId,
+  getSerializedReplacementEvent,
+  isEventOrderedAfter,
+} from '../editEvent';
+import { getReadableReplacementRevision } from '../eventRevision';
+import { isFinishingEdit, isStreamedReply, rememberReplyFinish } from './syncedEdits';
+import { isClientDeactivated } from './closeClient';
 import { watchRoomThreads } from '../watchRoomThreads';
 import { threadListRetryDelay } from './threadListRetryDelay';
 import { pendingThreadReplyCount } from './threadReplyCounts';
@@ -93,6 +103,15 @@ const isUsableWireEvent = (
   !event.unsigned?.redacted_because &&
   !isKnownRedactedEventId(room, event.event_id);
 
+const getWireBundle = (raw: Partial<IEvent>) =>
+  raw.unsigned?.['m.relations']?.[THREAD_RELATION_TYPE.name] as ThreadBundle | undefined;
+
+/** Whether a listed root still shows one of these redaction targets. */
+const showsRedacted = (raw: Partial<IEvent>, targets: Set<unknown>): boolean =>
+  [raw, ...bundleKeys.map((key) => getWireBundle(raw)?.[key])]
+    .flatMap((event) => (event ? [event, getSameSenderBundledEdit(event)] : []))
+    .some((event) => event && targets.has(event.event_id) && !event.unsigned?.redacted_because);
+
 const missesWireReply = (room: Room, thread: Thread, raw?: IEvent): boolean => {
   if (!isUsableWireEvent(room, raw)) return false;
   const held = thread.findEventById(raw.event_id);
@@ -108,6 +127,60 @@ const missesWireReply = (room: Room, thread: Thread, raw?: IEvent): boolean => {
       .map((candidate) => finiteTs(candidate?.origin_server_ts))
   );
   return finiteTs(edit.origin_server_ts) > heldEditTs;
+};
+
+/** Feed a held plaintext reply's SDK relation collection, not its timeline or summary. */
+const recoverListedEdit = async (
+  mx: MatrixClient,
+  room: Room,
+  thread: Thread,
+  isStopped: () => boolean,
+  raw?: IEvent
+) => {
+  if (isStopped() || !isUsableWireEvent(room, raw)) return;
+  const edit = getSameSenderBundledEdit(raw);
+  const held = thread.findEventById(raw.event_id);
+  if (!held || held.status || held.isRedacted() || !isStreamedReply(held)) return;
+  const relation = held.getRelation();
+  if (relation?.rel_type !== THREAD_RELATION_TYPE.name || relation.event_id !== thread.id) return;
+  if (raw.type !== 'm.room.message' || held.getWireType() !== raw.type || edit?.type !== raw.type)
+    return;
+  if ((raw.room_id !== undefined && raw.room_id !== room.roomId) || raw.state_key !== undefined)
+    return;
+  const valid = (candidate: MatrixEvent) =>
+    candidate.getWireType() === held.getWireType() &&
+    candidate.getRoomId() === room.roomId &&
+    !candidate.isState() &&
+    getReadableReplacementRevision(room, raw.event_id, held.getSender(), candidate, raw.type);
+  if (edit.room_id !== undefined && edit.room_id !== room.roomId) return;
+  const incoming = new MatrixEvent(cloneRawEvent({ ...edit, room_id: room.roomId }));
+  if (!valid(incoming)) return;
+  const bundled = getSerializedReplacementEvent(held);
+  const applied = held.replacingEvent();
+  if (
+    [bundled, applied].some(
+      (known) => known && valid(known) && isEventOrderedAfter(known, incoming)
+    )
+  )
+    return;
+  const add = async (edit: MatrixEvent) => {
+    if (isStopped() || held.isRedacted() || !valid(edit)) return;
+    const current = held.replacingEvent();
+    if (edit === incoming && current && valid(current) && isEventOrderedAfter(current, edit))
+      return;
+    const placed = room.findEventById(edit.getId()!);
+    if (placed && !valid(placed)) return;
+    const candidate = placed ?? edit;
+    await room.relations.aggregateChildEvent(candidate, thread.timelineSet, held);
+    if (isStopped() || held.isRedacted() || !valid(candidate)) return;
+    rememberReplyFinish(mx, raw.event_id, candidate);
+  };
+  // A correction must not discard an already known finish and its activity.
+  const finish = [applied, bundled].find(
+    (known) => known && known.getId() !== incoming.getId() && valid(known) && isFinishingEdit(known)
+  );
+  if (finish) await add(finish);
+  await add(incoming);
 };
 
 type GapState = { preGap: EventTimeline; gap: number; unfinished: boolean };
@@ -211,19 +284,37 @@ const relistSince = async (
   let from: string | null = null;
   let page1MaxListedTs = 0;
   while (!isStopped()) {
-    // eslint-disable-next-line no-await-in-loop
-    const page = await mx.createThreadListMessagesRequest(
-      room.roomId,
-      from,
-      PAGE_SIZE,
-      Direction.Backward,
-      ThreadFilterType.All
-    );
+    // The SDK forgets a redaction whose target it does not hold, and only ClientEvent.Event reports it.
+    const redacted = new Set<unknown>();
+    const noteRedaction = (event: MatrixEvent) => {
+      const target: unknown = event.event.redacts ?? event.getWireContent().redacts;
+      if (target && event.isRedaction() && event.getRoomId() === room.roomId) redacted.add(target);
+    };
+    mx.on(ClientEvent.Event, noteRedaction);
+    let page;
+    try {
+      // eslint-disable-next-line no-await-in-loop
+      page = await mx.createThreadListMessagesRequest(
+        room.roomId,
+        from,
+        PAGE_SIZE,
+        Direction.Backward,
+        ThreadFilterType.All
+      );
+      // A sync batch reports its events only after all of them, which can wait for a parent fetch.
+      while (room.waitForLiveEventBatch?.()) {
+        // eslint-disable-next-line no-await-in-loop
+        await room.waitForLiveEventBatch()?.then(() => new Promise((done) => setTimeout(done)));
+      }
+    } finally {
+      mx.removeListener(ClientEvent.Event, noteRedaction);
+    }
     if (isStopped()) break;
+    // Let the server decide whether a redaction counts: read the same page again.
+    if (page.chunk.some((raw) => showsRedacted(raw, redacted))) continue;
     // The mapper can update an existing root's unsigned bundle. Compare all wire evidence first.
     const entries = page.chunk.map((raw) => {
-      const bundle = raw.unsigned?.['m.relations']?.[THREAD_RELATION_TYPE.name] as
-        ThreadBundle | undefined;
+      const bundle = getWireBundle(raw);
       if (from === null) {
         // Edits and preview slots can be newer without changing the server's list order.
         page1MaxListedTs = Math.max(
@@ -255,16 +346,24 @@ const relistSince = async (
       if (!catchUp && state?.gap === listingGap && !state.unfinished && !hasPendingReset(thread))
         gaps.delete(thread);
       const stale = catchUp || summaryChanged(previousBundle, bundle);
-      return { raw, ts, stale, existing: { thread, previous, catchUp } };
+      return { raw, ts, stale, existing: { thread, previous, catchUp, bundle } };
     });
     const news = entries.filter(({ ts, stale }) => since === 0 || ts > since || stale);
     const wire = news.map(({ raw }) => raw);
     const roots = wire.map((raw) => mapper({ ...raw, room_id: room.roomId }));
     if (roots.length) room.processListedThreadRoots(roots, false, wire);
     if (isStopped()) break;
-    const existing = news.flatMap((entry) => entry.existing ?? []);
-    for (const { thread, previous } of existing) {
+    // An already listed summary can still carry a newer replacement for a held reply.
+    const existing = entries.flatMap((entry) => entry.existing ?? []);
+    for (const { thread, previous, bundle } of existing) {
       if (isStopped()) break;
+      if (isThreadLoaded(thread) && bundle) {
+        for (const key of replyKeys) {
+          // eslint-disable-next-line no-await-in-loop
+          await recoverListedEdit(mx, room, thread, isStopped, bundle[key]);
+        }
+        if (isStopped()) break;
+      }
       if (summaryChanged(previous, thread.serverThreadSummary))
         thread.emit(ThreadEvent.Update, thread);
     }
@@ -292,7 +391,8 @@ const relistSince = async (
 };
 
 /**
- * Reads a room's thread list again after each limited sync, for the client's whole life, in the
+ * Reads a room's thread list again after a limited sync gap, even when one already loaded thread
+ * overlaps the sync and the SDK keeps its timelines. Runs for the client's whole life, in the
  * rooms whose list the app read or with loaded threads on a server that lists them;
  * call it before the client starts. Returns a function that stops it.
  */
@@ -307,29 +407,24 @@ export const relistThreadsAfterGaps = (mx: MatrixClient): (() => void) =>
       let pendingTs: number | undefined;
       let reading = false;
       let stopped = false;
+      const isStopped = () =>
+        stopped || isClientDeactivated(mx) || mx.getRoom(room.roomId) !== room;
       let retryTimer: ReturnType<typeof setTimeout> | undefined;
       const read = async () => {
-        if (stopped || reading || retryTimer !== undefined || pendingTs === undefined) return;
+        if (isStopped() || reading || retryTimer !== undefined || pendingTs === undefined) return;
         mx.removeListener(ClientEvent.Sync, onSync);
         reading = true;
         const ready = threadListGapReadyAtom(room);
         appJotaiStore.set(ready, false);
-        while (!stopped && pendingTs !== undefined) {
+        while (!isStopped() && pendingTs !== undefined) {
           const since = pendingTs;
           pendingTs = undefined;
           try {
             // eslint-disable-next-line no-await-in-loop
-            const listedTs = await relistSince(
-              mx,
-              room,
-              since,
-              gaps,
-              () => gapSeq,
-              () => stopped
-            );
-            if (!stopped) lastListedTs = Math.max(lastListedTs, listedTs);
+            const listedTs = await relistSince(mx, room, since, gaps, () => gapSeq, isStopped);
+            if (!isStopped()) lastListedTs = Math.max(lastListedTs, listedTs);
           } catch (error) {
-            if (stopped) break;
+            if (isStopped()) break;
             // eslint-disable-next-line no-console
             console.warn('[threadList] reading the thread list after a sync gap failed:', error);
             pendingTs = Math.min(pendingTs ?? since, since);
@@ -350,37 +445,44 @@ export const relistThreadsAfterGaps = (mx: MatrixClient): (() => void) =>
           }
         }
         reading = false;
-        if (!stopped && pendingTs === undefined) appJotaiStore.set(ready, true);
+        if (!isStopped() && pendingTs === undefined) appJotaiStore.set(ready, true);
       };
       const onSync = (state: SyncState, _previous: SyncState | null, data?: SyncStateData) => {
         if (state === SyncState.Syncing && data?.fromCache !== true && data?.catchingUp !== true) {
           void read();
         }
       };
-      const onReset = (_room: Room | undefined, timelineSet: EventTimelineSet | undefined) => {
-        // Only the room's own timeline resets at a gap; a thread's timeline resets for other reasons.
-        if (timelineSet !== room.getUnfilteredTimelineSet()) return;
+      const queueRelist = (reset: boolean) => {
         const threads = room.getThreads();
         const hasLoadedThreads =
           Thread.hasServerSideListSupport !== FeatureSupport.None && threads.some(isThreadLoaded);
         if (room.threadsTimelineSets.length === 0 && !hasLoadedThreads) return;
-        // The reset comes before the events after the gap, so the threads still show what the
-        // room knew before it.
-        gapSeq += 1;
-        for (const thread of threads) {
-          if (!isThreadLoaded(thread)) continue;
-          markGap(gaps, thread, gapSeq, gaps.get(thread)?.unfinished ?? false);
+        if (reset) {
+          // The reset comes before the events after the gap, so the threads still show what the
+          // room knew before it. An overlap did not fork any timelines, so leave their anchors alone.
+          gapSeq += 1;
+          for (const thread of threads) {
+            if (!isThreadLoaded(thread)) continue;
+            markGap(gaps, thread, gapSeq, gaps.get(thread)?.unfinished ?? false);
+          }
         }
         const knownTs = Math.max(lastListedTs, confirmedThreadsTs(threads));
         pendingTs = Math.min(pendingTs ?? knownTs, knownTs);
         if (!mx.listeners(ClientEvent.Sync).includes(onSync)) void read();
       };
+      const onReset = (_room: Room | undefined, timelineSet: EventTimelineSet | undefined) => {
+        // Only the room's own timeline resets at a gap; a thread's timeline resets for other reasons.
+        if (timelineSet === room.getUnfilteredTimelineSet()) queueRelist(true);
+      };
+      const onOverlap = () => queueRelist(false);
       room.on(RoomEvent.TimelineReset, onReset);
+      room.on(RoomEvent.LimitedSyncThreadOverlap, onOverlap);
       return () => {
         stopped = true;
         clearTimeout(retryTimer);
         mx.removeListener(ClientEvent.Sync, onSync);
         room.removeListener(RoomEvent.TimelineReset, onReset);
+        room.removeListener(RoomEvent.LimitedSyncThreadOverlap, onOverlap);
       };
     },
   });

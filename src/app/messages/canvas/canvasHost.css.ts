@@ -1,12 +1,8 @@
-import { keyframes, style } from '@vanilla-extract/css';
+import { style } from '@vanilla-extract/css';
 import { color, config } from 'folds';
 import { TouchControl } from '../../ui/kit/Fields.css';
+import { corner } from '../../ui/styles/corners';
 import { footerInset } from '../../ui/styles/RoomOverlay.css';
-
-const countdown = keyframes({
-  from: { transform: 'scaleX(1)' },
-  to: { transform: 'scaleX(0)' },
-});
 
 export const Error = style({
   color: color.Critical.Main,
@@ -58,24 +54,6 @@ export const AnswerCard = style({
   // Programmatic tabIndex={-1} focus target: suppress the outer ring so it never stacks
   // a second purple line above CountdownTrack (child buttons keep their own :focus-visible).
   ':focus': { outline: 'none' },
-});
-
-export const CountdownTrack = style({
-  backgroundColor: color.Primary.Main,
-  blockSize: '2px',
-  insetBlockStart: 0,
-  insetInline: 0,
-  pointerEvents: 'none',
-  position: 'absolute',
-  transformOrigin: '0% 50%',
-  selectors: { '[dir="rtl"] &': { transformOrigin: '100% 50%' } },
-  '@media': {
-    '(prefers-reduced-motion: no-preference)': {
-      animationFillMode: 'forwards',
-      animationName: countdown,
-      animationTimingFunction: 'linear',
-    },
-  },
 });
 
 export const StagedRow = style({
@@ -176,17 +154,18 @@ export const SentIcon = style({
 export const InlineCard = style({
   backgroundColor: color.Surface.Container,
   border: `${config.borderWidth.B300} solid ${color.Surface.ContainerLine}`,
-  borderRadius: config.radii.R400,
+  borderRadius: corner.card,
   boxSizing: 'border-box',
   marginBlockStart: config.space.S100,
   minWidth: 0,
   width: '100%',
 });
 
+const innerCardRadius = `calc(${corner.card} - ${config.borderWidth.B300})`;
 export const InlineCardHeader = style({
   ...barHeader,
-  borderStartEndRadius: `calc(${config.radii.R400} - ${config.borderWidth.B300})`,
-  borderStartStartRadius: `calc(${config.radii.R400} - ${config.borderWidth.B300})`,
+  borderStartEndRadius: innerCardRadius,
+  borderStartStartRadius: innerCardRadius,
 });
 
 export const InlineCardTitle = style({

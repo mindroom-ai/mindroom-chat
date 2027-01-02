@@ -1,10 +1,18 @@
 import type { MatrixEvent } from 'matrix-js-sdk';
+import type { ClientConfig } from '../config/useClientConfig';
+import { CHAT_UI_ACTION_KEY } from '../matrix/protocol/chatUiProtocol';
+import {
+  parseWorkflowRunCard,
+  WORKFLOW_RUN_CONTENT_KEY,
+} from '../matrix/protocol/workflowRunContent';
+import { readTriggerHealth } from '../matrix/protocol/triggerHealth';
+import { pickRenderer } from '../plugins/messageRenderers';
 import {
   getTimelineMessageKind,
   isRowlessTimelineEvent,
 } from '../event-store/timeline/timelineRowTypes';
 import { isTrustedAgentSender } from '../matrix/protocol/untrustedContent';
-import { planFolds } from './membershipFolds';
+import { planFolds, type QuietUpdateFold } from './membershipFolds';
 import type { FoldBreakRow } from './timelineRowFold';
 import { isTrustedMindroomAgent, type RoomTrustContext } from '../matrix/protocol/agentTrustStore';
 
@@ -32,6 +40,38 @@ export const threadRowAuthor = (
   return fromAgent ? 'agent' : 'person';
 };
 
+/**
+ * Whether a row stays visible in a folded turn (`ThreadTurnRules.keepsRow`): plugin cards,
+ * notices with buttons, and agent trigger health notices.
+ */
+export const isTurnCard = (
+  event: MatrixEvent,
+  content: Record<string, unknown>,
+  config: ClientConfig | undefined,
+  viewerId: string | undefined,
+  room?: RoomTrustContext
+): boolean => {
+  // As RenderMessageContent hands the row to its renderers.
+  const row = {
+    eventId: event.getId(),
+    roomId: event.getRoomId(),
+    type: event.getType(),
+    sender: event.getSender() ?? '',
+    content,
+  };
+  // As renderAgentMessageContent draws a notice's action as a button. It keeps an edited one too,
+  // whose action may no longer draw: a row in view that need not be beats a card folded away.
+  const action = content.msgtype === 'm.notice' && !!content[CHAT_UI_ACTION_KEY];
+  return (
+    action ||
+    (WORKFLOW_RUN_CONTENT_KEY in content &&
+      isTrustedMindroomAgent(event.getSender(), viewerId, room) &&
+      !!parseWorkflowRunCard(content)) ||
+    (readTriggerHealth(content) !== null && threadRowAuthor(event, viewerId, room) === 'agent') ||
+    !!pickRenderer(config, row, viewerId)
+  );
+};
+
 /** A finished turn's intermediate rows or a run of scheduled prompts. */
 export type ThreadTurnFold = {
   /** The group's rows in order; the first draws the break. */
@@ -39,6 +79,7 @@ export type ThreadTurnFold = {
   /** How many of them are messages, not quiet markers: what the break counts. */
   count: number;
   scheduled?: { firstTs: number; lastTs: number };
+  quiet?: Pick<QuietUpdateFold, 'lastTs' | 'activity'>;
 };
 
 export type ScheduledTurnRules = {
@@ -64,6 +105,8 @@ export type ThreadTurnRules = {
   answerRank: (event: MatrixEvent) => 0 | 1 | 2;
   /** A row that renders as a quiet marker line, such as the thread's title. */
   isQuietMarker: (event: MatrixEvent) => boolean;
+  /** A row owned by the separate quiet update disclosure. */
+  isQuietUpdate?: (event: MatrixEvent) => boolean;
   /** A row that keeps its turn unfolded: a reply still streaming, a request waiting on the reader. */
   holdsTurn: (event: MatrixEvent) => boolean;
   /** Rows that must stay in view: one the route or a jump opened, one a fork's line sits on. */
@@ -79,8 +122,10 @@ const MIN_FOLDED_MESSAGES = 2;
  * A turn runs from a person's message or a wake-up to the next.
  * Its answer is the last agent message of the best `answerRank`, and everything after it stays visible.
  * Before the answer, visible anchors split the rows into groups that fold if they have at least two messages.
+ * Quiet updates split groups and cap folding at the last strong real answer within the ordinary range.
  * Unfinished turns and turns that would hide a pinned row stay unfolded.
- * Edits, reactions and rows other plans hide take no part.
+ * Edits and reactions take no part.
+ * Skipped rows can hold the turn but cannot be grouped.
  * Scheduled prompts fold separately, even if their turns have not finished.
  */
 export const planThreadTurnFolds = (
@@ -115,7 +160,18 @@ export const planThreadTurnFolds = (
       answerAt = index;
       answerRank = rank;
     });
-    if (answerAt < 0) return;
+    const { isQuietUpdate } = rules;
+    const foldUntil =
+      isQuietUpdate && rows.some(isQuietUpdate)
+        ? rows.findLastIndex(
+            (event, index) =>
+              index <= answerAt &&
+              !isQuietUpdate(event) &&
+              rules.isAnswer(event) &&
+              (rules.answerRank(event) === 0 || rules.keepsRow(event))
+          )
+        : answerAt;
+    if (foldUntil < 0) return;
     const groups: ThreadTurnFold[] = [];
     let group: MatrixEvent[] = [];
     const finishGroup = () => {
@@ -135,8 +191,8 @@ export const planThreadTurnFolds = (
       return true;
     };
     for (const [index, event] of rows.entries()) {
-      if (index === answerAt) break;
-      if (!rules.keepsRow(event)) group.push(event);
+      if (index === foldUntil) break;
+      if (!isQuietUpdate?.(event) && !rules.keepsRow(event)) group.push(event);
       else if (!finishGroup()) return;
     }
     // A pin in any foldable group keeps the whole turn open.
@@ -205,12 +261,13 @@ export const viewThreadTurnFolds = (
       closedAnchorById.set(id, breakRowId);
       if (id !== breakRowId) hiddenIds.add(id);
     }
-    if (fold.scheduled) {
+    const dated = fold.scheduled ?? fold.quiet;
+    if (dated) {
       state.row = {
         dated: true,
         unread: true,
-        replyAnchorId: fold.hiddenIds.at(-1) ?? breakRowId,
-        lastTs: fold.scheduled.lastTs,
+        replyAnchorId: fold.scheduled && (fold.hiddenIds.at(-1) ?? breakRowId),
+        lastTs: dated.lastTs,
       };
     }
   }

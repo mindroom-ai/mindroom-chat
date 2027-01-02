@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { getHomeserver, getPrimaryCredentials } from '../env';
+import { getHomeserver, getPrimaryCredentials, hasPrimaryCredentials } from '../env';
 import { expectLoggedInShellStable, loginWithPassword } from '../helpers/auth';
 import {
   createDefaultThreadFilterState,
@@ -12,8 +12,6 @@ import {
   sendRoomMessage,
 } from '../helpers/matrix';
 import { readThreadEventCacheRecords } from '../helpers/storage';
-
-const hasCredentials = !!process.env.E2E_USERNAME;
 
 // ISSUE-207 P5.2 (AC2): seeded stale-cache divergence converges after
 // open without reload, in place, scroll anchored.
@@ -108,7 +106,7 @@ const hasCredentials = !!process.env.E2E_USERNAME;
 // Regression: streamed-edit-cache and stop-emoji-redaction both
 // remain green.
 test.describe('ISSUE-207 stale-cache divergence reconcile', () => {
-  test.skip(!hasCredentials, 'E2E_USERNAME / E2E_PASSWORD not set');
+  test.skip(!hasPrimaryCredentials(), 'E2E_USERNAME / E2E_PASSWORD not set');
 
   test('stale edit / stale reaction / missed redaction converge after open without reload, in place, scroll anchored (AC2)', async ({
     page,

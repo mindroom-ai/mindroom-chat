@@ -11,6 +11,7 @@ import {
 } from '@playwright/test';
 import { loginWithPassword } from '../helpers/auth';
 import {
+  allowBackgroundJobsState,
   joinRoom,
   matrixFetch,
   registerAgentAccount,
@@ -19,6 +20,8 @@ import {
   type MatrixSession,
 } from '../helpers/matrix';
 import { onWebKitPage, WEBKIT_EXECUTABLE } from '../helpers/webkit';
+import { standInVisualViewport } from '../helpers/keyboardViewport';
+import { settlePaint } from '../helpers/threadHistory';
 import {
   DISPOSABLE_HOMESERVER as HOMESERVER,
   disposableHomeserverIsUp,
@@ -196,7 +199,7 @@ const seed = async () => {
     },
     ...inThread(tall, tallReply),
   });
-  return { reader, roomId, roots, wall, tall };
+  return { reader, agent, roomId, roots, wall, tall };
 };
 type World = Awaited<ReturnType<typeof seed>>;
 // One room for the file's tests: the desktop reads a thread the phone leaves as it was.
@@ -813,9 +816,465 @@ for (const viewport of [PHONE.viewport!, SMALL]) {
   }
 }
 
+const publishReplyActivity = async ({ reader, agent, roomId, roots }: World, running: boolean) => {
+  if (running) await allowBackgroundJobsState(HOMESERVER, reader.accessToken, roomId);
+  await sendStateEvent(
+    HOMESERVER,
+    agent.accessToken,
+    roomId,
+    'io.mindroom.background_jobs',
+    agent.userId,
+    {
+      jobs: running
+        ? [
+            {
+              job_id: 'sample-review',
+              thread_id: roots.long,
+              kind: 'tool',
+              tool: 'sample_review',
+              status: 'running',
+              requester_id: reader.userId,
+              started_at: new Date().toISOString(),
+            },
+          ]
+        : [],
+    }
+  );
+};
+
+/** The unobstructed full-width band between the thread banner and the footer or activity dock. */
+const replySpace = (page: Page) =>
+  banner(page).evaluate((element) => {
+    const pane = element.closest('[data-conversation-pane]');
+    const footer = pane?.querySelector('[data-room-footer]')?.getBoundingClientRect();
+    const dock = pane?.querySelector('[data-room-dock]')?.getBoundingClientRect();
+    const label = element.querySelector('[data-thread-context-summary]');
+    const { top, bottom } = element.getBoundingClientRect();
+    return {
+      bannerTop: top,
+      titleHeight: label?.getBoundingClientRect().height ?? NaN,
+      footerHeight: footer?.height ?? NaN,
+      gap: Math.min(footer?.top ?? NaN, dock?.height ? dock.top : Infinity) - bottom,
+    };
+  });
+
+const checkCrampedReply = async (
+  page: Page,
+  world: World,
+  viewport: Size,
+  visible: number,
+  zoom: number,
+  visualOnly: boolean
+) => {
+  const setVisibleHeight = (height: number) =>
+    visualOnly
+      ? page.evaluate((px) => window.__setKeyboardViewport?.(px, 0, 'resize'), height)
+      : page.setViewportSize({ ...viewport, height });
+  const showKeyboard = async () => {
+    if (!visualOnly) {
+      // Let the viewport owner see each small resize in the keyboard animation.
+      for (let height = viewport.height - 40; height > visible; height -= 40) {
+        // eslint-disable-next-line no-await-in-loop
+        await setVisibleHeight(height);
+        // eslint-disable-next-line no-await-in-loop
+        await settlePaint(page);
+      }
+    }
+    await setVisibleHeight(visible);
+  };
+  const open = async (pageZoom: number) => {
+    await openThread(page, world, 'long');
+    await page.addStyleTag({ content: '#root { --app-inset-top: 60px; }' });
+    await expect(page.locator('html')).toHaveCSS('font-size', `${(16 * pageZoom) / 100}px`);
+  };
+  const chrome = page.locator('#phone-nav-menu-button');
+  const roomHeader = page.locator('[data-room-header="true"]');
+  const draft = composer(page);
+  const placeholder = draft.locator('[data-slate-placeholder]');
+  const stop = page.getByRole('button', { name: /^Stop task:/ });
+
+  // At normal zoom this same keyboard leaves enough room, so no chrome or editor row changes.
+  await open(100);
+  const normalResting = await replySpace(page);
+  await draft.tap();
+  await expect
+    .poll(async () => (await replySpace(page)).footerHeight)
+    .toBeGreaterThan(normalResting.footerHeight);
+  const normal = await replySpace(page);
+  await setVisibleHeight(visible);
+  await expect(page.locator('#root')).toHaveCSS('height', `${visible}px`);
+  await expect(roomHeader).toBeVisible();
+  await expect(chrome).toBeVisible();
+  await expect.poll(async () => (await replySpace(page)).footerHeight).toBe(normal.footerHeight);
+  await setVisibleHeight(viewport.height);
+
+  await setPageZoom(page, zoom);
+  await open(zoom);
+  await expect(stop).toBeVisible();
+  const resting = await replySpace(page);
+  await draft.tap();
+  await expect(draft).toBeFocused();
+  await expect
+    .poll(async () => (await replySpace(page)).footerHeight)
+    .toBeGreaterThan(resting.footerHeight);
+  const roomy = await replySpace(page);
+  await expect(roomHeader).toBeVisible();
+  if (visualOnly) await expect(placeholder).toHaveCSS('text-overflow', 'clip');
+
+  await showKeyboard();
+  await expect(page.locator('#root')).toHaveCSS('height', `${visible}px`);
+  // Leave at least seven full message lines even with the job dock showing.
+  const minGap = (9 * 16 * zoom) / 100;
+  await expect.poll(async () => (await replySpace(page)).gap).toBeGreaterThanOrEqual(minGap);
+  const cramped = await replySpace(page);
+  console.log(`reply space (${viewport.width}, ${zoom}%): ${JSON.stringify({ roomy, cramped })}`);
+  expect(cramped.bannerTop).toBeGreaterThanOrEqual(59);
+  expect(cramped.titleHeight).toBeLessThan(roomy.titleHeight);
+  expect(cramped.footerHeight).toBeLessThan(roomy.footerHeight);
+  await expect(roomHeader).toBeHidden();
+  await expect(banner(page).getByRole('button', { name: 'Back', exact: true })).toBeVisible();
+  await expect(chrome).toBeHidden();
+  await expect(page.locator('[data-phone-overlay-layer]').first()).toHaveCSS(
+    'inset-block-start',
+    '0px'
+  );
+  if (visualOnly) {
+    // The old owner can remain mounted during navigation. Its marker must stop hiding chrome
+    // as soon as the pane becomes inactive, before another viewport or focus event.
+    const restoredChrome = await draft.evaluate((editor) => {
+      const pane = editor.closest('[data-conversation-pane="active"]');
+      const bar = pane?.closest('[data-phone-stage]')?.querySelector('#phone-nav-menu-button');
+      const header = pane?.parentElement?.querySelector(':scope > [data-room-header]');
+      if (!pane || !bar || !header) throw new Error('Expected an active reply and its chrome');
+      pane.setAttribute('data-conversation-pane', 'inactive');
+      try {
+        return { bar: bar.getClientRects().length > 0, header: header.getClientRects().length > 0 };
+      } finally {
+        pane.setAttribute('data-conversation-pane', 'active');
+      }
+    });
+    expect(restoredChrome).toEqual({ bar: true, header: true });
+    const owner = page.locator('[data-phone-thread-reply]');
+    await expect(owner).toHaveCount(1);
+    await expect(owner).toHaveAttribute('data-conversation-pane', 'active');
+    await expect(placeholder).toHaveCSS('text-overflow', 'ellipsis');
+    expect(await placeholder.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+
+    const scrollport = page.locator('[data-composer-editor-scrollport]');
+    const draftSize = () =>
+      scrollport.evaluate((element) => ({
+        height: element.clientHeight,
+        content: element.scrollHeight,
+      }));
+    await page.keyboard.insertText('Bring paper.');
+    await draft.press('Shift+Enter');
+    await page.keyboard.insertText('Bring tape.');
+    const twoLines = await draftSize();
+    expect(twoLines.height).toBe(twoLines.content);
+
+    for (const line of ['Third line.', 'Fourth line.', 'Fifth line.']) {
+      // eslint-disable-next-line no-await-in-loop
+      await draft.press('Shift+Enter');
+      // eslint-disable-next-line no-await-in-loop
+      await page.keyboard.insertText(line);
+    }
+    await draft.blur();
+    await setVisibleHeight(viewport.height);
+    await expect(chrome).toBeVisible();
+    await draft.getByText('Fifth line.', { exact: true }).tap();
+    await expect(draft).toBeFocused();
+    await setVisibleHeight(visible);
+    await expect(chrome).toBeHidden();
+    await expect
+      .poll(
+        () =>
+          scrollport.evaluate((element) => {
+            const selection = document.getSelection();
+            if (!selection?.isCollapsed || selection.anchorNode?.textContent !== 'Fifth line.')
+              return Infinity;
+            const caret = selection.getRangeAt(0).getBoundingClientRect();
+            const port = element.getBoundingClientRect();
+            return caret.height
+              ? Math.max(port.top - caret.top, caret.bottom - port.bottom)
+              : Infinity;
+          }),
+        { message: 'the last-line caret stays visible when the keyboard opens, before typing' }
+      )
+      .toBeLessThanOrEqual(1);
+
+    await page.keyboard.insertText(` ${'Bring enough paper for every prototype. '.repeat(40)}`);
+    await settlePaint(page);
+    const longDraft = { ...(await replySpace(page)), ...(await draftSize()) };
+    const hitTargets = await Promise.all(
+      [
+        banner(page).getByRole('button', { name: 'Back', exact: true }),
+        banner(page).getByRole('button', { name: 'Thread options', exact: true }),
+        stop,
+        page.getByRole('button', { name: 'Send message', exact: true }),
+      ].map((button) =>
+        button.evaluate((element) => {
+          const { x, y, width, height } = element.getBoundingClientRect();
+          return element.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+        })
+      )
+    );
+    const scrolled = await scrollport.evaluate((element) => {
+      element.scrollTop = 0;
+      element.scrollTop = element.scrollHeight;
+      return element.scrollTop;
+    });
+    console.log(`draft space: ${JSON.stringify({ twoLines, longDraft, hitTargets, scrolled })}`);
+    expect(longDraft.gap, 'space for at least three message lines').toBeGreaterThanOrEqual(
+      (4 * 16 * zoom) / 100
+    );
+    expect(hitTargets).toEqual([true, true, true, true]);
+    expect(scrolled).toBeGreaterThan(0);
+    await page.keyboard.press('ControlOrMeta+a');
+    await page.keyboard.press('Backspace');
+    await expect(placeholder).toBeVisible();
+
+    // On iOS, pressing a button can blur the editor before the click reaches it.
+    await stop.evaluate((button) => {
+      button.addEventListener(
+        'pointerdown',
+        () => (document.activeElement as HTMLElement | null)?.blur(),
+        { once: true }
+      );
+    });
+    const box = await stop.boundingBox();
+    if (!box) throw new Error('The stop button has no box');
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await expect(draft).not.toBeFocused();
+    // Hold past the viewport hook's 80 ms blur settle delay, without moving the pointer.
+    await page.waitForTimeout(120);
+    await expect(chrome).toBeHidden();
+    await expect(placeholder).toHaveCSS('text-overflow', 'ellipsis');
+    await page.mouse.up();
+    await expect(page.locator('[data-jobs-bar]')).toContainText('Stopping…');
+    await draft.tap();
+    await expect(chrome).toBeHidden();
+  }
+  await expect(draft).toBeFocused();
+  const scroller = page.locator('[data-thread-header-scroller]');
+  const jump = page.getByRole('button', { name: 'Jump to Latest', exact: true });
+  await expect
+    .poll(async () => {
+      await scroller.evaluate((element) => {
+        element.scrollTop = 0;
+      });
+      await settlePaint(page);
+      return jump.isVisible();
+    })
+    .toBe(true);
+  await jump.tap();
+  await expect(jump).toBeHidden();
+  await expect(draft).toBeFocused();
+
+  await page.keyboard.insertText('Bring paper for the prototype.');
+  await expect(draft).toBeFocused();
+  await expect(draft).toHaveText('Bring paper for the prototype.');
+  await expect
+    .poll(async () => (await replySpace(page)).footerHeight)
+    .toBeGreaterThan(cramped.footerHeight);
+  await setVisibleHeight(viewport.height);
+  await expect(roomHeader).toBeVisible();
+  await expect.poll(async () => (await replySpace(page)).titleHeight).toBe(resting.titleHeight);
+  await expect(draft).toBeFocused();
+  await expect(chrome).toBeVisible();
+  await setVisibleHeight(visible);
+  await expect(roomHeader).toBeHidden();
+  await openMenuWithTags(page, THREADS.long.tags);
+};
+
+test('a cramped phone thread keeps reading space when the keyboard shrinks the layout in steps', async ({
+  browser,
+  baseURL,
+}) => {
+  test.setTimeout(420_000);
+  const world = await seedOnce();
+  const viewport = { width: 430, height: 932 };
+  const { context, page } = await signIn(browser, baseURL, world, { ...PHONE, viewport });
+  await publishReplyActivity(world, true);
+  try {
+    await checkCrampedReply(page, world, viewport, 590, 125, false);
+  } finally {
+    await context.close();
+    await publishReplyActivity(world, false);
+  }
+});
+
+test('a cramped portrait reply survives rotation with the keyboard open', async ({
+  browser,
+  baseURL,
+}) => {
+  test.setTimeout(420_000);
+  const world = await seedOnce();
+  const { context, page } = await signIn(browser, baseURL, world, PHONE);
+  try {
+    await setPageZoom(page, 125);
+    await openThread(page, world, 'long');
+    const chrome = page.locator('#phone-nav-menu-button');
+    const draft = composer(page);
+    const isLandscape = () => page.evaluate(() => matchMedia('(orientation: landscape)').matches);
+    expect(await isLandscape()).toBe(false);
+    await expect(chrome).toBeVisible();
+
+    await draft.tap();
+    await page.setViewportSize({ width: 390, height: 375 });
+    expect(await isLandscape()).toBe(true);
+    await expect(draft).toBeFocused();
+    await expect(chrome).toBeHidden();
+    await expect(banner(page).getByRole('button', { name: 'Back', exact: true })).toBeVisible();
+
+    const portraitWithKeyboard = { width: 390, height: 508 };
+    await page.setViewportSize(portraitWithKeyboard);
+    await expect(chrome).toBeHidden();
+    const portraitGap = (await replySpace(page)).gap;
+
+    await page.setViewportSize({ width: 650, height: 330 });
+    await expect(draft).toBeFocused();
+    await expect(chrome).toBeVisible();
+
+    await page.setViewportSize(portraitWithKeyboard);
+    await expect(draft).toBeFocused();
+    await expect(chrome, 'the cramped layout returns with the keyboard still open').toBeHidden();
+    await expect.poll(async () => (await replySpace(page)).gap).toBe(portraitGap);
+    console.log(`portrait reply after turning back: ${portraitGap}px of reading space`);
+
+    await page.setViewportSize(PHONE.viewport!);
+    await expect(chrome).toBeVisible();
+    await expect(draft).toBeFocused();
+    await draft.blur();
+    await page.setViewportSize({ width: 650, height: 390 });
+    expect(await isLandscape()).toBe(true);
+    await expect(chrome).toBeVisible();
+
+    await draft.tap();
+    await page.setViewportSize({ width: 650, height: 330 });
+    await expect(page.locator('#root')).toHaveCSS('height', '330px');
+    await expect(draft).toBeFocused();
+    await expect(chrome).toBeVisible();
+    await expect(page.locator('[data-room-header="true"]')).toBeHidden();
+
+    await page.keyboard.insertText('I can check that.');
+    await page.setViewportSize(portraitWithKeyboard);
+    await expect(draft).toBeFocused();
+    await expect(draft).toHaveText('I can check that.');
+    await expect(chrome, 'a reply begun sideways compacts when turned upright').toBeHidden();
+    await page.setViewportSize(PHONE.viewport!);
+    await expect(chrome).toBeVisible();
+  } finally {
+    await context.close();
+  }
+});
+
+test('a same-room fork draft keeps its headers with a cramped portrait keyboard', async ({
+  browser,
+  baseURL,
+}) => {
+  test.setTimeout(420_000);
+  const world = await seedOnce();
+  const { context, page } = await signIn(browser, baseURL, world, PHONE);
+  try {
+    await standInVisualViewport(context);
+    await setPageZoom(page, 125);
+    await openThread(page, world, 'long');
+    const forkPoint = await page
+      .locator('[data-message-item]')
+      .filter({ hasText: LAST_REPLY })
+      .first()
+      .getAttribute('data-message-id');
+    if (!forkPoint) throw new Error('The fork point has no message ID');
+    await page.goto(
+      `${threadUrl(world, world.roots.long)}&forkAt=${encodeURIComponent(forkPoint)}`
+    );
+
+    const draft = page.locator('[data-fork-draft-composer] [data-editable-name="RoomInput"]');
+    const chrome = page.locator('#phone-nav-menu-button');
+    const roomHeader = page.locator('[data-room-header="true"]');
+    await expect(page.locator('[data-fork-draft-banner]')).toBeVisible();
+    await expect(roomHeader).toBeVisible();
+    await draft.tap();
+    await page.evaluate(() => window.__setKeyboardViewport?.(508, 0, 'resize'));
+    await expect(page.locator('#root')).toHaveCSS('height', '508px');
+    await expect(draft).toBeFocused();
+    await expect(chrome).toBeVisible();
+    await expect(roomHeader).toBeVisible();
+  } finally {
+    await context.close();
+  }
+});
+
 // WebKit is the engine of these phones. Skipped without PLAYWRIGHT_WEBKIT_EXECUTABLE.
 const IPHONE_SAFARI =
   'Mozilla/5.0 (iPhone; CPU iPhone OS 26_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.5 Mobile/15E148 Safari/604.1';
+test('a cramped phone thread keeps reading space with a visual-only keyboard (WebKit)', async ({
+  baseURL,
+}) => {
+  test.skip(!WEBKIT_EXECUTABLE, 'Set PLAYWRIGHT_WEBKIT_EXECUTABLE to run the WebKit case.');
+  test.setTimeout(420_000);
+  const world = await seedOnce();
+  await publishReplyActivity(world, true);
+  try {
+    await onWebKitPage({ ...PHONE, baseURL, userAgent: IPHONE_SAFARI }, async (page) => {
+      await standInVisualViewport(page.context());
+      await prepare(page, world);
+      await checkCrampedReply(page, world, PHONE.viewport!, 508, 150, true);
+
+      const snoozeKey = JSON.stringify([world.roots.long, 'snoozed']);
+      await sendStateEvent(
+        HOMESERVER,
+        world.reader.accessToken,
+        world.roomId,
+        'com.mindroom.thread.tags',
+        snoozeKey,
+        {
+          set_by: world.reader.userId,
+          set_at: new Date().toISOString(),
+          data: { until: new Date(Date.now() + 86_400_000).toISOString() },
+        }
+      );
+      await openThread(page, world, 'long');
+      await page.addStyleTag({ content: '#root { --app-inset-top: 60px; }' });
+      const status = banner(page).locator('[data-thread-snoozed]');
+      const unsnooze = banner(page).getByRole('button', { name: 'Unsnooze', exact: true });
+      await expect(status).toContainText('Snoozed until');
+      await expect(unsnooze).toBeVisible();
+      const metadataFit = () =>
+        status.evaluate((indicator) => {
+          const row = indicator.parentElement?.parentElement?.getBoundingClientRect();
+          const label = indicator.lastElementChild;
+          const action = indicator.nextElementSibling?.getBoundingClientRect();
+          if (!row || !label || !action) throw new Error('Expected snooze metadata and action');
+          return {
+            available: Math.round(row.width),
+            label: label.clientWidth,
+            used: Math.round(action.right - row.left),
+            clipped: label.scrollWidth > label.clientWidth + 1,
+          };
+        });
+      const normal = await metadataFit();
+      await composer(page).tap();
+      await page.evaluate(() => window.__setKeyboardViewport?.(508, 0, 'resize'));
+      await expect(page.locator('#phone-nav-menu-button')).toBeHidden();
+      const cramped = await metadataFit();
+      console.log(`snoozed reply (${JSON.stringify({ normal, cramped })})`);
+      expect(cramped.used).toBeLessThanOrEqual(cramped.available);
+      expect(cramped.clipped).toBe(false);
+      await banner(page).getByRole('button', { name: 'Thread options', exact: true }).tap();
+      await expect(page.getByRole('menu', { name: 'Thread options' })).toBeVisible();
+      await page.keyboard.press('Escape');
+      await composer(page).tap();
+      await expect(page.locator('#phone-nav-menu-button')).toBeHidden();
+      await unsnooze.tap();
+      await expect(status).toHaveCount(0);
+    });
+  } finally {
+    await publishReplyActivity(world, false);
+  }
+});
+
 test('in WebKit: at 150% Page Zoom on a 320 px phone the title shows whole and the row stays on screen', async ({
   baseURL,
 }) => {

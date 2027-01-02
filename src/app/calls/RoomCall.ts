@@ -362,6 +362,8 @@ export class RoomCall {
   /** Wake the steps that wait until the page shows (`shown`). */
   private readonly shownWaiters = new Set<() => void>();
 
+  private withdrawingLeftover = false;
+
   /** Ends the wait for a leftover membership to go (`withdrawLeftover`); the teardown runs it. */
   private endLeftoverWait?: () => void;
 
@@ -669,7 +671,9 @@ export class RoomCall {
 
   private attachAudio(track: RemoteTrack) {
     // Once: a membership change can find a track before LiveKit reports its subscription.
-    if (track.kind !== Track.Kind.Audio || track.attachedElements.length > 0) return;
+    // LiveKit startAudio unmutes attached elements, including on its own autoplay retries.
+    if (!this.state.sound || track.kind !== Track.Kind.Audio || track.attachedElements.length > 0)
+      return;
     if (!this.audioHost) {
       const host = document.createElement('div');
       host.hidden = true;
@@ -680,7 +684,6 @@ export class RoomCall {
     this.audioElements.get(track)?.remove();
     const element = track.attach();
     this.audioElements.set(track, element);
-    element.muted = !this.state.sound;
     this.audioHost.append(element);
   }
 
@@ -723,11 +726,15 @@ export class RoomCall {
     if (!media) return;
     const members = this.memberIdentities();
     this.updateSubscriptions(media, members);
+    this.syncAudio(media, members);
+  }
+
+  private syncAudio(media: MediaRoom, members: Set<string>) {
     media.remoteParticipants.forEach((participant) => {
-      const member = members.has(participant.identity);
+      const plays = this.state.sound && members.has(participant.identity);
       participant.audioTrackPublications.forEach(({ track }) => {
         if (!track) return;
-        if (member) this.attachAudio(track);
+        if (plays) this.attachAudio(track);
         else this.detachAudio(track);
       });
     });
@@ -797,7 +804,7 @@ export class RoomCall {
     [RoomEvent.EncryptionError]: (error, participant) => {
       const { copilot: share, media, agentDevice } = this;
       const agent = this.options.agentUserId;
-      // LiveKit 2.26.2 exposes the worker's reason only as a fixed Error message prefix.
+      // LiveKit 2.26.3 exposes the worker's reason only as a fixed Error message prefix.
       if (
         share instanceof NativeAgentCamera &&
         agent &&
@@ -1076,9 +1083,14 @@ export class RoomCall {
 
   private onMembershipError = () => this.fail('connection');
 
-  /** Left, or given up: a join still on its way stops at its next step. */
-  private get stopped(): boolean {
+  /** Leaving or failed, even while the membership withdrawal is still in flight. */
+  get stopped(): boolean {
     return this.leaving !== undefined || this.state.phase === 'failed';
+  }
+
+  /** This call handles its own membership or is withdrawing one from an earlier page. */
+  get ownsMembership(): boolean {
+    return this.withdrawingLeftover || this.ownMembership !== undefined || this.hasConnected;
   }
 
   /**
@@ -1106,24 +1118,29 @@ export class RoomCall {
         (membership) => membership.userId === userId && membership.deviceId === deviceId
       );
     if (!listed()) return true;
-    if (!rejoin) await withdrawOwnMemberships(this.mx, [this.room]);
-    const timeout = rejoin ? rejoin.deadline - Date.now() : LEFTOVER_TIMEOUT_MS;
-    await new Promise<void>((resolve) => {
-      let timer = 0;
-      const check = () => {
-        if (!listed()) this.endLeftoverWait?.();
-      };
-      this.endLeftoverWait = () => {
-        window.clearTimeout(timer);
-        this.session.off(MatrixRTCSessionEvent.MembershipsChanged, check);
-        this.endLeftoverWait = undefined;
-        resolve();
-      };
-      timer = window.setTimeout(this.endLeftoverWait, timeout);
-      this.session.on(MatrixRTCSessionEvent.MembershipsChanged, check);
-      check();
-    });
-    return !listed();
+    this.withdrawingLeftover = true;
+    try {
+      if (!rejoin) await withdrawOwnMemberships(this.mx, [this.room]);
+      const timeout = rejoin ? rejoin.deadline - Date.now() : LEFTOVER_TIMEOUT_MS;
+      await new Promise<void>((resolve) => {
+        let timer = 0;
+        const check = () => {
+          if (!listed()) this.endLeftoverWait?.();
+        };
+        this.endLeftoverWait = () => {
+          window.clearTimeout(timer);
+          this.session.off(MatrixRTCSessionEvent.MembershipsChanged, check);
+          this.endLeftoverWait = undefined;
+          resolve();
+        };
+        timer = window.setTimeout(this.endLeftoverWait, timeout);
+        this.session.on(MatrixRTCSessionEvent.MembershipsChanged, check);
+        check();
+      });
+      return !listed();
+    } finally {
+      this.withdrawingLeftover = false;
+    }
   }
 
   /** A grant for the call service: the one asked for while preparing, or a new one. */
@@ -1794,11 +1811,10 @@ export class RoomCall {
   }
 
   setSound(on: boolean) {
-    this.audioHost?.querySelectorAll('audio').forEach((element) => {
-      // eslint-disable-next-line no-param-reassign
-      element.muted = !on;
-    });
+    if (this.state.sound === on) return;
     this.update({ sound: on });
+    // Leave subscriptions alone; just remove or restore their playback elements.
+    if (this.media) this.syncAudio(this.media, this.memberIdentities());
   }
 
   async setDevice(kind: CallDeviceKind, deviceId: string) {
@@ -1942,9 +1958,16 @@ export class RoomCall {
   /** Leaves the call; resolves once the membership is withdrawn (or the wait timed out). */
   leave(): Promise<void> {
     if (!this.leaving) {
-      this.leaving = this.teardown().finally(() => {
-        if (this.state.phase !== 'failed') this.update({ phase: 'ended' });
+      // Publish the leave before teardown notifies subscribers that it cleared the media.
+      let finish!: (result: Promise<void>) => void;
+      this.leaving = new Promise((resolve) => {
+        finish = resolve;
       });
+      finish(
+        this.teardown().finally(() => {
+          if (this.state.phase !== 'failed') this.update({ phase: 'ended' });
+        })
+      );
     }
     return this.leaving;
   }

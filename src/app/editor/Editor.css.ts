@@ -1,8 +1,20 @@
-import { createContainer, createVar, fallbackVar, globalStyle, style } from '@vanilla-extract/css';
+import {
+  createContainer,
+  createVar,
+  fallbackVar,
+  globalStyle,
+  style,
+  type GlobalStyleRule,
+} from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
 import { corner } from '../ui/styles/corners';
 import { glassFloating, glassSurface } from '../ui/styles/Glass.css';
-import { shortRoomArea } from '../ui/styles/roomArea.css';
+import {
+  crampedPhoneReply,
+  phoneThreadReply,
+  roomArea,
+  shortRoomArea,
+} from '../ui/styles/roomArea.css';
 import { shortViewport } from '../ui/styles/shortViewport';
 import { MIN_TARGET } from '../ui/styles/touchTarget';
 
@@ -116,6 +128,7 @@ const rowLayout = {
     [controlsWrap]: 'nowrap',
   },
   gridTemplateAreas: rowAreas,
+  alignItems: 'start',
 };
 
 /**
@@ -126,24 +139,24 @@ export const EditorGrid = style({
   ...rowLayout,
   display: 'grid',
   gridTemplateColumns: 'auto minmax(0, 1fr) auto',
-  alignItems: 'start',
 });
 
+const twoTextLines = `calc(2 * ${config.lineHeight.T400} + ${textPaddingTop} + ${textPaddingBottom})`;
 const stackedText = {
   [textPaddingTop]: config.space.S300,
   [textPaddingBottom]: config.space.S100,
   [textPaddingInline]: config.space.S300,
-  [textMinHeight]: `calc(2 * ${config.lineHeight.T400} + ${textPaddingTop} + ${textPaddingBottom})`,
+  [textMinHeight]: twoTextLines,
 };
 
-// Phones and Home keep the bottom slot in its own row, and compact into one row in short areas.
+// Keep the legacy short-viewport and short-room fallbacks outside the cramped reply mode.
 export const EditorGridStacked = style({
   vars: { ...stackedText, [controlsWrap]: 'wrap' },
   gridTemplateAreas: stackedAreas,
   alignItems: 'center',
-  '@media': { [shortViewport]: { ...rowLayout, alignItems: 'start' } },
+  '@media': { [shortViewport]: rowLayout },
   '@container': {
-    [shortRoomArea]: { ...rowLayout, alignItems: 'start' },
+    [shortRoomArea]: rowLayout,
     // A narrow Home composer leaves the text above the controls even when short.
     [`${stackedFrame} ${narrowWidth}`]: {
       gridTemplateAreas: stackedAreas,
@@ -151,6 +164,13 @@ export const EditorGridStacked = style({
     },
   },
 });
+
+// Only an empty, otherwise idle reply borrows the resting editor's one-row grid. Keep at least
+// a typical phone's width for its existing controls and restore the stacked grid as text grows.
+const simplePhoneReply = `${phoneThreadReply} [data-simple-thread-reply]`;
+const whenCompactReplyRow = (rule: GlobalStyleRule) =>
+  crampedPhoneReply({ '@container': { [`${roomArea} (width >= max(360px, 16rem))`]: rule } });
+globalStyle(`${simplePhoneReply} ${EditorGridStacked}`, whenCompactReplyRow(rowLayout));
 
 const shortInlineText = { vars: { [textMinHeight]: '0px' } };
 const singleRowHeight = `max(${MIN_TARGET}, ${config.lineHeight.T400})`;
@@ -257,6 +277,8 @@ export const EditorSlotBottom = style({
   },
 });
 
+export const crampedReplyDraftCap = '--cramped-reply-draft-cap';
+
 // The text box scrolls only once its text is taller than it, so no scrollbar shows while the text
 // fits. Chromium ignores the ::-webkit-scrollbar styles while scrollbar-width or scrollbar-color
 // is set (index.css sets both everywhere) and draws its standard thin scrollbar, which has arrow
@@ -264,6 +286,7 @@ export const EditorSlotBottom = style({
 export const EditorTextareaScroll = style({
   flexGrow: 1,
   minWidth: 0,
+  maxHeight: `var(${crampedReplyDraftCap}, 50vh)`,
   paddingInline: fallbackVar(textPaddingInline, '0px'),
   // Over folds' Scroll, which always scrolls.
   selectors: { '&&': { overflowY: 'auto' } },
@@ -271,6 +294,12 @@ export const EditorTextareaScroll = style({
     'selector(::-webkit-scrollbar)': { scrollbarWidth: 'auto', scrollbarColor: 'auto' },
   },
 });
+
+// Keep the banner and job dock clear by capping long drafts against the room's visible height.
+globalStyle(
+  `${phoneThreadReply} [data-footer-of="thread"] ${EditorTextareaScroll}`,
+  crampedPhoneReply({ vars: { [crampedReplyDraftCap]: `max(${twoTextLines}, 25cqh)` } })
+);
 
 // The text writes at the size of a message body (MessageTextBody's T400), so it keeps its size
 // from the composer to the thread.
@@ -300,6 +329,12 @@ export const EditorPlaceholder = style({
   userSelect: 'none',
   '@media': { '(forced-colors: active)': { opacity: 1 } },
 });
+
+// Keep the ellipsis in the narrow text column even when a held press blurs the editor.
+globalStyle(
+  `${simplePhoneReply} ${EditorPlaceholder}`,
+  whenCompactReplyRow({ overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' })
+);
 
 // Chips, code and spoilers share one tinted, rounded surface.
 const tintedSurface = {

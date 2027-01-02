@@ -18,7 +18,7 @@ struct RoomPickerView: View {
                         Button("Retry") {
                             Task {
                                 if let sync = session.syncService { await rooms.start(sync) }
-                                await session.setActive(true)
+                                await session.retrySync()
                             }
                         }
                     } else {

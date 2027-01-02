@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, createRef } from 'react';
+import { Activity, act, createRef } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { InsetScrollbar } from './InsetScrollbar';
@@ -13,23 +13,31 @@ describe('InsetScrollbar', () => {
   let resize: () => void;
   let frame: FrameRequestCallback | undefined;
   let trackHeight: number;
+  let viewportHeight: number;
   let contentHeight: number;
   let scrollRef = createRef<HTMLDivElement>();
   let contentRef = createRef<HTMLDivElement>();
   const disconnect = vi.fn();
-  const mountBar = (beforeEnd?: () => void) =>
+  const mountBar = (
+    beforeEnd?: () => void,
+    beforeDragEnd?: () => void,
+    mode: 'visible' | 'hidden' = 'visible'
+  ) =>
     act(() =>
       root.render(
-        <div ref={scrollRef}>
-          <div ref={contentRef} />
-          <InsetScrollbar
-            scrollRef={scrollRef}
-            contentRef={contentRef}
-            label="Messages"
-            className="placement"
-            beforeEnd={beforeEnd}
-          />
-        </div>
+        <Activity mode={mode}>
+          <div ref={scrollRef}>
+            <div ref={contentRef} />
+            <InsetScrollbar
+              scrollRef={scrollRef}
+              contentRef={contentRef}
+              label="Messages"
+              className="placement"
+              beforeEnd={beforeEnd}
+              beforeDragEnd={beforeDragEnd}
+            />
+          </div>
+        </Activity>
       )
     );
 
@@ -47,6 +55,15 @@ describe('InsetScrollbar', () => {
     });
     track.dispatchEvent(event);
     return event;
+  };
+  const pointerAt = (type: string, clientY: number, target: HTMLElement = track) => {
+    const event = new MouseEvent(type, { button: 0, clientY, bubbles: true, cancelable: true });
+    Object.defineProperties(event, { isPrimary: { value: true }, pointerId: { value: 1 } });
+    target.dispatchEvent(event);
+  };
+  const capturePointer = () => {
+    track.setPointerCapture = vi.fn();
+    track.hasPointerCapture = vi.fn(() => false);
   };
 
   beforeEach(() => {
@@ -78,11 +95,12 @@ describe('InsetScrollbar', () => {
       }
     );
     trackHeight = 300;
+    viewportHeight = 500;
     contentHeight = 1500;
     vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function getHeight(
       this: HTMLElement
     ) {
-      return this.getAttribute('role') === 'scrollbar' ? trackHeight : 500;
+      return this.getAttribute('role') === 'scrollbar' ? trackHeight : viewportHeight;
     });
     vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(() => contentHeight);
     host = document.createElement('div');
@@ -125,6 +143,20 @@ describe('InsetScrollbar', () => {
     flush();
     expect(track.getAttribute('aria-valuenow')).toBe('1000');
     vi.advanceTimersByTime(900);
+    expect(track.dataset.active).toBe('false');
+  });
+
+  it('does not keep the revealed thumb active when React Activity hides and restores the scrollbar', () => {
+    key('Home');
+    expect(scroll.scrollTop).toBe(0);
+    expect(track.dataset.active).toBe('true');
+
+    mountBar(undefined, undefined, 'hidden');
+    vi.advanceTimersByTime(900);
+    mountBar();
+
+    expect(host.querySelector('[role="scrollbar"]')).toBe(track);
+    expect(scroll.scrollTop).toBe(0);
     expect(track.dataset.active).toBe('false');
   });
 
@@ -171,9 +203,10 @@ describe('InsetScrollbar', () => {
     expect(scroll.scrollTop).toBe(300);
   });
 
-  it('runs beforeEnd only on unmodified End and preserves an active drag across prop changes', () => {
+  it('prepares keyboard End and preserves an active drag across prop changes', () => {
+    let measured = 2100;
     const beforeEnd = vi.fn(() => {
-      contentHeight = 2100;
+      contentHeight = measured;
     });
     mountBar(beforeEnd);
     key('PageDown');
@@ -184,24 +217,255 @@ describe('InsetScrollbar', () => {
     expect(scroll.scrollTop).toBe(1600);
     key('End', { ctrlKey: true });
     expect(beforeEnd).toHaveBeenCalledTimes(1);
+    key('ArrowUp');
+    expect(scroll.scrollTop).toBe(1560);
+    key('Home');
+    expect(scroll.scrollTop).toBe(0);
+    measured = 1100;
+    key('End');
+    expect(scroll.scrollTop).toBe(600);
+    expect(beforeEnd).toHaveBeenCalledTimes(2);
+    key('ArrowUp');
+    expect(scroll.scrollTop).toBe(560);
+    key('Home');
+    expect(scroll.scrollTop).toBe(0);
 
     mountBar();
-    track.setPointerCapture = vi.fn();
-    track.hasPointerCapture = vi.fn(() => false);
-    const pointer = (type: string, clientY: number) => {
-      const event = new MouseEvent(type, { button: 0, clientY, bubbles: true, cancelable: true });
-      Object.defineProperties(event, { isPrimary: { value: true }, pointerId: { value: 1 } });
-      track.dispatchEvent(event);
-    };
+    capturePointer();
     const blocked = () => document.documentElement.hasAttribute('data-drag-no-select');
-    pointer('pointerdown', 100);
+    pointerAt('pointerdown', 100);
     const pressed = scroll.scrollTop;
     mountBar(() => {});
     expect(blocked()).toBe(true);
-    pointer('pointermove', 200);
+    pointerAt('pointermove', 200);
     expect(scroll.scrollTop).toBeGreaterThan(pressed);
-    pointer('pointerup', 200);
+    pointerAt('pointerup', 200);
     expect(blocked()).toBe(false);
+  });
+
+  it.each([false, true])('keeps live thumb travel with keyboard End preparation %s', (prepare) => {
+    const beforeEnd = vi.fn();
+    mountBar(prepare ? beforeEnd : undefined);
+    contentHeight = 1400;
+    resize();
+    flush();
+    capturePointer();
+    pointerAt('pointerdown', 20, thumb);
+    pointerAt('pointermove', 120);
+    expect(scroll.scrollTop).toBe(400);
+
+    contentHeight = 1100;
+    resize();
+    flush();
+    expect(thumb.style.height).toBe('100px');
+    pointerAt('pointermove', 120);
+    expect(scroll.scrollTop).toBe(300);
+    scroll.dispatchEvent(new Event('scroll'));
+    flush();
+    expect(thumb.style.transform).toBe('translateY(100px)');
+    pointerAt('pointermove', 300);
+    pointerAt('pointerup', 300);
+    expect(beforeEnd).not.toHaveBeenCalled();
+    expect(scroll.scrollTop).toBe(600);
+    key('End');
+    expect(beforeEnd).toHaveBeenCalledTimes(Number(prepare));
+  });
+
+  it.each([
+    { input: 'thumb', measured: 2000 },
+    { input: 'track', measured: 2000 },
+    { input: 'thumb', measured: 1100 },
+  ])('prepares a $input gesture to the measured end ($measured px)', ({ input, measured }) => {
+    contentHeight = 1400;
+    resize();
+    flush();
+    let beforeJump = input === 'thumb' ? 400 : 0;
+    const prepare = () => {
+      expect(scroll.scrollTop).toBe(beforeJump);
+      contentHeight = measured;
+    };
+    const beforeDragEnd = vi.fn(prepare);
+    mountBar(undefined, beforeDragEnd);
+    capturePointer();
+
+    const endY = input === 'thumb' ? 245 : 300;
+    if (input === 'thumb') {
+      // With a 75 px thumb grabbed 20 px from its top, the travel ends at y = 245.
+      pointerAt('pointerdown', 20, thumb);
+      pointerAt('pointermove', 120);
+      expect(scroll.scrollTop).toBe(400);
+      expect(beforeDragEnd).not.toHaveBeenCalled();
+      pointerAt('pointermove', endY);
+    } else {
+      pointerAt('pointerdown', endY);
+    }
+    const maximum = measured - scroll.clientHeight;
+    expect(scroll.scrollTop).toBe(maximum);
+    pointerAt('pointermove', endY);
+    expect(beforeDragEnd).toHaveBeenCalledOnce();
+    resize();
+    flush();
+    expect(track.getAttribute('aria-valuemax')).toBe(String(maximum));
+    expect(thumb.style.height).toBe('75px');
+    expect(thumb.style.transform).toBe('translateY(225px)');
+
+    if (input === 'thumb') {
+      pointerAt('pointermove', endY - 1);
+      expect(scroll.scrollTop).toBeCloseTo((224 / 225) * maximum);
+      scroll.dispatchEvent(new Event('scroll'));
+      flush();
+      expect(thumb.style.transform).toBe('translateY(224px)');
+    }
+    pointerAt('pointermove', 0);
+    expect(scroll.scrollTop).toBe(0);
+    expect(beforeDragEnd).toHaveBeenCalledOnce();
+
+    const latest = vi.fn(prepare);
+    mountBar(undefined, latest);
+    beforeJump = 0;
+    pointerAt('pointermove', endY);
+    expect(scroll.scrollTop).toBe(maximum);
+    pointerAt('pointermove', endY);
+    expect(beforeDragEnd).toHaveBeenCalledOnce();
+    expect(latest).toHaveBeenCalledOnce();
+    scroll.dispatchEvent(new Event('scroll'));
+    flush();
+    pointerAt('pointerup', endY);
+    expect(scroll.scrollTop).toBe(maximum);
+    flush();
+    const liveHeight = 90_000 / (maximum + 300);
+    expect(Number.parseFloat(thumb.style.height)).toBeCloseTo(liveHeight);
+    expect(thumb.style.transform).toBe(`translateY(${300 - liveHeight}px)`);
+    contentHeight += 100;
+    resize();
+    flush();
+    expect(scroll.scrollTop).toBe(maximum);
+  });
+
+  it.each(['pointerup', 'pagehide'])('paints the projected drag request until %s', (end) => {
+    mountBar(undefined, vi.fn());
+    capturePointer();
+    contentHeight = 1400;
+    resize();
+    flush();
+    pointerAt('pointerdown', 20, thumb);
+    pointerAt('pointermove', 120);
+    flush();
+    const requestedPaint = 'translateY(100px)';
+    // The pointer command can paint without a native scroll event.
+    expect.soft(thumb.style.transform).toBe(requestedPaint);
+
+    for (const height of [1700, 1100]) {
+      contentHeight = height;
+      resize();
+      flush();
+      expect(scroll.scrollTop).toBe(400);
+      expect(track.getAttribute('aria-valuemax')).toBe(String(height - viewportHeight));
+      expect(track.getAttribute('aria-valuenow')).toBe('400');
+      expect.soft(thumb.style.transform).toBe(requestedPaint);
+    }
+
+    if (end === 'pagehide') window.dispatchEvent(new Event(end));
+    else pointerAt(end, 120);
+    flush();
+    expect(scroll.scrollTop).toBe(400);
+    expect(thumb.style.height).toBe('100px');
+    expect(Number.parseFloat(thumb.style.transform.slice('translateY('.length))).toBeCloseTo(
+      (400 / 600) * 200
+    );
+  });
+
+  it.each([
+    { measured: 1700, direction: -1, perPixel: 4 },
+    { measured: 1100, direction: 1, perPixel: 1.6 },
+  ])(
+    'keeps projected movement continuous after measuring $measured px',
+    ({ measured, direction, perPixel }) => {
+      const beforeDragEnd = vi.fn();
+      mountBar(undefined, beforeDragEnd);
+      capturePointer();
+      contentHeight = 1400;
+      resize();
+      flush();
+      pointerAt('pointerdown', 20, thumb);
+      pointerAt('pointermove', 120);
+      expect(scroll.scrollTop).toBe(400);
+
+      contentHeight = measured;
+      resize();
+      flush();
+      expect(scroll.scrollTop).toBe(400);
+      pointerAt('pointermove', 120);
+      expect.soft(scroll.scrollTop).toBe(400);
+      for (let distance = 1; distance <= 5; distance++) {
+        pointerAt('pointermove', 120 + direction * distance);
+        expect.soft(scroll.scrollTop).toBeCloseTo(400 + direction * distance * perPixel);
+      }
+      pointerAt('pointermove', 120);
+      expect.soft(scroll.scrollTop).toBe(400);
+      expect(beforeDragEnd).not.toHaveBeenCalled();
+
+      const maximum = measured - viewportHeight;
+      pointerAt('pointermove', 245);
+      expect(scroll.scrollTop).toBe(maximum);
+      expect(beforeDragEnd).toHaveBeenCalledOnce();
+      pointerAt('pointermove', 20);
+      expect(scroll.scrollTop).toBe(0);
+      pointerAt('pointermove', 120);
+      expect.soft(scroll.scrollTop).toBe(400);
+      pointerAt('pointerup', 120);
+      flush();
+      const liveTravel = trackHeight - (trackHeight * trackHeight) / (maximum + trackHeight);
+      expect(Number.parseFloat(thumb.style.transform.slice('translateY('.length))).toBeCloseTo(
+        (400 / maximum) * liveTravel
+      );
+    }
+  );
+
+  it('reattains the projected bottom on pointer input after the extent grows', () => {
+    const beforeDragEnd = vi.fn();
+    mountBar(undefined, beforeDragEnd);
+    capturePointer();
+    contentHeight = 1400;
+    resize();
+    flush();
+    pointerAt('pointerdown', 20, thumb);
+    pointerAt('pointermove', 245);
+    expect(scroll.scrollTop).toBe(900);
+
+    contentHeight = 1700;
+    resize();
+    flush();
+    expect(scroll.scrollTop).toBe(900);
+    pointerAt('pointermove', 246);
+    expect.soft(scroll.scrollTop).toBe(1200);
+    expect(beforeDragEnd).toHaveBeenCalledOnce();
+    pointerAt('pointermove', 244);
+    expect(scroll.scrollTop).toBeCloseTo((224 / 225) * 1200);
+    pointerAt('pointerup', 244);
+  });
+
+  it('keeps an opted-in thumb draggable when its track shrinks mid-drag', () => {
+    const beforeDragEnd = vi.fn();
+    mountBar(undefined, beforeDragEnd);
+    capturePointer();
+    contentHeight = 800;
+    viewportHeight = 700;
+    trackHeight = 600;
+    resize();
+    flush();
+    pointerAt('pointerdown', 50, thumb);
+
+    viewportHeight = 550;
+    trackHeight = 450;
+    resize();
+    flush();
+    expect(track.dataset.overflow).toBe('true');
+    expect(Number.parseFloat(thumb.style.height)).toBeLessThan(trackHeight);
+    pointerAt('pointermove', 450);
+    expect(beforeDragEnd).toHaveBeenCalledOnce();
+    expect(scroll.scrollTop).toBe(250);
+    pointerAt('pointerup', 450);
   });
 
   it.each([0, -1] as const)('preserves composite focus when tabIndex is %s', (tabIndex) => {

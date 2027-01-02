@@ -1,6 +1,8 @@
 import React from 'react';
 import { act } from 'react-test-renderer';
 import { afterEach, expect, it, vi } from 'vitest';
+import { STREAM_STATUS_KEY } from '../../matrix/protocol/aiRun';
+import { SOURCE_KIND_KEY } from '../../matrix/protocol/triggerWake';
 import { parseWorkflowRunGraph } from '../../matrix/protocol/workflowFrame';
 import { parseWorkflowRunCard } from '../../matrix/protocol/workflowRunContent';
 import {
@@ -20,6 +22,7 @@ import {
   createControlledRoomTimelineHarness,
   DEFAULT_THREAD_FILTER_STATE,
   flushAsyncWork,
+  getClickableByText,
   getRenderedEventIds,
   inSameDayMock,
   makeEvent,
@@ -55,6 +58,7 @@ afterEach(() => {
   if (renderer) act(() => renderer?.unmount());
   renderer = undefined;
   store.clear();
+  inSameDayMock.mockImplementation(() => true);
   roomUnreadState.value = false;
   threadLastActivityTsMapMock.clear();
   vi.mocked(useFindTarget).mockClear();
@@ -62,6 +66,13 @@ afterEach(() => {
 });
 
 const sampleReactions = { getRelations: () => [makeEvent('$sample-reaction')] };
+
+type ExtraRow = {
+  id: string;
+  content: Record<string, unknown>;
+  sender?: string;
+  day?: number;
+};
 
 const openTimeline = async ({
   thread = false,
@@ -74,6 +85,8 @@ const openTimeline = async ({
   attachments = false,
   find = false,
   runCount = 2,
+  extraRows = [],
+  readThrough,
 }: {
   thread?: boolean;
   target?: string;
@@ -85,6 +98,8 @@ const openTimeline = async ({
   attachments?: boolean;
   find?: boolean;
   runCount?: number;
+  extraRows?: ExtraRow[];
+  readThrough?: string;
 } = {}) => {
   const { RoomTimeline } = await import('../RoomTimeline');
   const Harness = createControlledRoomTimelineHarness(RoomTimeline as never);
@@ -132,6 +147,16 @@ const openTimeline = async ({
         threadRootId: thread ? threadId : undefined,
       })
     );
+  extraRows.forEach(({ id, content, sender, day = 0 }, index) => {
+    rows.push(
+      makeEvent(id, {
+        sender: sender ?? timelineAgent,
+        ts: START + (runCount + index + 1) * 1000 + day * 86_400_000,
+        content,
+        threadRootId: thread ? threadId : undefined,
+      })
+    );
+  });
   const timeline = makeTimeline(rows, { backwardToken: null });
   const room = makeRoom({
     liveEvents: thread ? [root] : rows,
@@ -152,10 +177,15 @@ const openTimeline = async ({
     : undefined;
   Object.assign(room.getUnfilteredTimelineSet(), { relations });
   if (thread) {
+    Object.assign(room, { myUserId: room.client.getUserId() });
     room.getThread = () =>
       ({
+        id: threadId,
         rootEvent: root,
         events: rows.slice(1),
+        ...(readThrough && {
+          serverThreadSummary: { count: rows.length - 1, latest_event: rows.at(-1)!.event },
+        }),
         getUnfilteredTimelineSet: () => ({
           getLiveTimeline: () => timeline,
           getTimelineForEvent: () => undefined,
@@ -171,7 +201,12 @@ const openTimeline = async ({
     roomUnreadState.value = true;
     room.getEventReadUpTo = () => '$run1';
   }
-  if (differentDay) inSameDayMock.mockImplementation((a, b) => Math.abs(a - b) < 86_400_000);
+  if (readThrough) {
+    const ts = rows.find((row) => row.getId() === readThrough)!.getTs();
+    Object.assign(room, { getLastUnthreadedReceiptFor: () => ({ ts }) });
+  }
+  if (differentDay || extraRows.some(({ day }) => day))
+    inSameDayMock.mockImplementation((a, b) => Math.abs(a - b) < 86_400_000);
   await act(async () => {
     renderer = create(
       React.createElement(Harness, {
@@ -199,6 +234,172 @@ const replyEstimate = () => {
 
 const drawn = () => getRenderedEventIds(renderer!);
 const shelves = () => renderer!.root.findAllByProps({ 'data-workflow-run-shelf': '' });
+
+const pullRequest = (
+  id: string,
+  items: object[] = [{ type: 'comment' }],
+  truncated = false
+): ExtraRow => {
+  const payload = JSON.stringify({
+    source_type: 'github_pr',
+    data: { items },
+  });
+  return {
+    id,
+    content: {
+      msgtype: 'm.text',
+      [SOURCE_KIND_KEY]: 'reactive_trigger',
+      body: `Check this PR update.\n<untrusted_event_data>\n${truncated ? payload.slice(0, -8) : payload}\n</untrusted_event_data>`,
+    },
+  };
+};
+const workflow = (index: number, status?: Parameters<typeof workflowContent>[1]): ExtraRow => ({
+  id: `$run${index}`,
+  content: workflowContent(index, status),
+});
+const quietReply = (target: string): ExtraRow => ({
+  id: '$quiet',
+  content: {
+    msgtype: 'm.text',
+    body: 'NO_REPLY',
+    [STREAM_STATUS_KEY]: 'completed',
+    'm.relates_to': { 'io.mindroom.in_reply_to': { event_id: target } },
+  },
+});
+const disclose = (label: string) => getClickableByText(renderer!, label);
+const labels = async () => {
+  const { TimelineDisclosure } = await import('../TimelineDisclosure');
+  return renderer!.root
+    .findAllByType(TimelineDisclosure)
+    .flatMap(({ props }) =>
+      typeof props.label === 'string' && props.label.includes('PR update') ? [props.label] : []
+    );
+};
+
+it('opens mixed activity to the original rows and keeps the workflow shelf intact', async () => {
+  const summary = '3 PR updates · 3 workflows';
+  await openTimeline({
+    thread: true,
+    extraRows: [
+      pullRequest('$first'),
+      quietReply('$first'),
+      pullRequest('$ci', [{ type: 'comment' }, { type: 'ci_failure' }]),
+      workflow(3),
+      pullRequest('$last'),
+    ],
+  });
+  expect(await labels()).toEqual([summary]);
+  expect(drawn()).toEqual([threadId]);
+  expect(shelves()).toHaveLength(0);
+
+  act(() => (disclose(summary).props.onClick as () => void)());
+  expect(drawn()).toEqual([threadId, '$run1', '$first', '$quiet', '$ci', '$run3', '$last']);
+  expect(shelves()).toHaveLength(1);
+  act(() => (shelves()[0]!.findByType('button').props.onClick as () => void)());
+  expect(drawn()).toEqual([
+    threadId,
+    '$run1',
+    '$run2',
+    '$first',
+    '$quiet',
+    '$ci',
+    '$run3',
+    '$last',
+  ]);
+
+  act(() => (disclose(summary).props.onClick as () => void)());
+  expect(drawn()).toEqual([threadId]);
+});
+
+it.each([
+  ['changes requested', pullRequest('$boundary', [{ type: 'review', state: 'changes_requested' }])],
+  ['truncated payload', pullRequest('$boundary', undefined, true)],
+  ['failed workflow', { ...workflow(3, 'failed'), id: '$boundary' }],
+  ['running workflow', { ...workflow(3, 'running'), id: '$boundary' }],
+  [
+    'human message',
+    {
+      id: '$boundary',
+      sender: '@reader:example.org',
+      content: { msgtype: 'm.text', body: 'Can we wait for the result?' },
+    },
+  ],
+])('keeps a %s visible between two activity disclosures', async (_name, boundary) => {
+  await openTimeline({
+    thread: true,
+    runCount: 0,
+    extraRows: [workflow(1), pullRequest('$before'), boundary, pullRequest('$after'), workflow(2)],
+  });
+  expect(await labels()).toEqual(['1 PR update · 1 workflow', '1 PR update · 1 workflow']);
+  expect(drawn()).toEqual([threadId, '$boundary']);
+});
+
+it.each([
+  { boundary: 'none', readThrough: undefined, day: 0 },
+  { boundary: 'opening receipt', readThrough: '$pr', day: 0 },
+  { boundary: 'day divider', readThrough: undefined, day: 1 },
+])(
+  'keeps a single routine PR wake and its NO_REPLY together ($boundary)',
+  async ({ readThrough, day }) => {
+    await openTimeline({
+      thread: true,
+      runCount: 0,
+      extraRows: [pullRequest('$pr'), { ...quietReply('$pr'), day }],
+      readThrough,
+    });
+    expect(await labels()).toEqual([]);
+    expect(drawn()).toEqual([threadId]);
+    expect(disclose('nothing to report')).toBeDefined();
+  }
+);
+
+it('does not fold adjacent PR wakes across the day divider', async () => {
+  await openTimeline({
+    thread: true,
+    runCount: 0,
+    extraRows: [pullRequest('$first'), { ...pullRequest('$tomorrow'), day: 1 }],
+  });
+  expect(await labels()).toEqual([]);
+  expect(drawn()).toEqual([threadId, '$first', '$tomorrow']);
+});
+
+it.each([
+  { readThrough: threadId, folded: true },
+  { readThrough: '$pr', folded: false },
+])(
+  'only folds rows on the same side of the opening receipt (read through $readThrough)',
+  async ({ readThrough, folded }) => {
+    await openTimeline({
+      thread: true,
+      runCount: 0,
+      extraRows: [pullRequest('$pr'), workflow(1)],
+      readThrough,
+    });
+    expect(await labels()).toEqual(folded ? ['1 PR update · 1 workflow'] : []);
+    expect(drawn()).toEqual(folded ? [threadId] : [threadId, '$pr', '$run1']);
+    expect(
+      renderer!.root.findAllByProps({ role: 'separator', 'aria-label': 'New Messages' })
+    ).toHaveLength(1);
+  }
+);
+
+it('does not take successful workflows out of a shelf that also contains a failed one', async () => {
+  await openTimeline({
+    thread: true,
+    runCount: 0,
+    extraRows: [pullRequest('$before'), workflow(1), workflow(2, 'failed'), pullRequest('$after')],
+  });
+  expect(await labels()).toEqual([]);
+  expect(shelves()).toHaveLength(1);
+  expect(drawn()).toEqual([threadId, '$before', '$run1', '$after']);
+});
+
+it('does not add an activity disclosure to room timelines', async () => {
+  await openTimeline({ extraRows: [pullRequest('$first'), pullRequest('$last'), workflow(3)] });
+  expect(await labels()).toEqual([]);
+  expect(shelves()).toHaveLength(1);
+  expect(drawn()).toEqual([threadId, '$run1', '$first', '$last', '$run3']);
+});
 
 it.each([false, true])(
   'projects one shelf at the first row and reacts to a resumed run (thread=%s)',

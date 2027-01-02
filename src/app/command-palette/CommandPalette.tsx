@@ -8,6 +8,8 @@ import {
 import { Icon, Icons } from 'folds';
 import { useTranslation } from 'react-i18next';
 import { type TFunction } from 'i18next';
+import { useIOSThreadTap } from '../lib/hooks/useIOSThreadTap';
+import { isIOS } from '../lib/user-agent';
 import {
   KeyboardEventHandler,
   type RefObject,
@@ -332,6 +334,8 @@ export function CommandPalette({
   const parsed = useMemo(() => parseRecallQuery(query), [query]);
   const searchText = parsed.text;
   const pageId = page?.id;
+  const listScope = [tab, pageId, chatStart?.person.id, query].join();
+  const threadTap = useIOSThreadTap('[role="option"][data-kind="thread"]', listScope);
   const pageTitle = pageId ? source.pages[pageId].title : undefined;
   // A page lists only its own choices, so the server is not asked.
   const messages = useMessages(parsed, !page && (tab === 'all' || tab === 'messages'));
@@ -834,6 +838,8 @@ export function CommandPalette({
   return (
     <div
       className={css.Palette}
+      data-ios={isIOS() || undefined}
+      {...threadTap}
       style={{ paddingBottom: mobileSheet ? 'env(safe-area-inset-bottom, 0px)' : undefined }}
     >
       <div className={css.Search}>
@@ -910,7 +916,7 @@ export function CommandPalette({
           label={t('commandPalette.resultsLabel')}
           sections={displayedSections}
           scrollRef={resultsRef}
-          listed={[tab, pageId, chatStart?.person.id, query].join()}
+          listed={listScope}
           selectedItemId={selectedItem?.id}
           selectedIndex={cursor.interacted ? selectedIndex : undefined}
           onHighlight={(itemId) => {

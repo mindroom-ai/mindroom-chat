@@ -765,6 +765,21 @@ export const useTimelineScrollLedgerController = ({
       imperativeSpacerRef.current = false;
     }
   });
+  const readEndOffset = (instance: Virtualizer<HTMLDivElement, Element>) =>
+    Math.max(
+      0,
+      instance.getTotalSize() -
+        (getScrollElement()?.clientHeight ||
+          (typeof window !== 'undefined' ? window.innerHeight : 640))
+    );
+  // A list that was empty or only loading fixed its offset at the top before it had rows.
+  const firstOpeningRows =
+    openingThread &&
+    opensAtLatest &&
+    bottomFollow?.canAutoWrite() &&
+    readerIndex === undefined &&
+    !prev?.scrollOffset &&
+    itemCount > (previousOptions?.count ?? itemCount);
   const virtualizer = useVirtualizer<HTMLDivElement, Element>({
     count: itemCount,
     getScrollElement,
@@ -818,13 +833,7 @@ export const useTimelineScrollLedgerController = ({
     ...(opensAtLatest && itemCount > 0
       ? {
           // Core calls this from getScrollOffset, after setOptions, and reuses its measurements.
-          initialOffset: (instance: Virtualizer<HTMLDivElement, Element>) =>
-            Math.max(
-              0,
-              instance.getTotalSize() -
-                (getScrollElement()?.clientHeight ||
-                  (typeof window !== 'undefined' ? window.innerHeight : 640))
-            ),
+          initialOffset: readEndOffset,
         }
       : {}),
     observeElementRect: observeTimelineRect,
@@ -848,6 +857,18 @@ export const useTimelineScrollLedgerController = ({
       key: survivingAnchor.key,
       index: survivingAnchor.newIndex,
     };
+  }
+  // Start at the newest rows, like an open with its rows at hand, or the top ones mount for nothing.
+  if (
+    firstOpeningRows &&
+    canWriteScroll(virtualizer) &&
+    readVirtualizerHoldOffset(virtualizer) === 0
+  ) {
+    const delta = readEndOffset(virtualizer);
+    if (delta > 0) {
+      virtualizer.scrollOffset = delta;
+      setPendingVirtualizerAnchor(virtualizer, { kind: 'anchor', delta });
+    }
   }
   // Align before this render's getVirtualItems() so the right rows mount on the first frame.
   if (replaceCoreAnchor && survivingAnchor) {

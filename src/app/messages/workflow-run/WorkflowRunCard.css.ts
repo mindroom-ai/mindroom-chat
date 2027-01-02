@@ -1,6 +1,7 @@
 import { globalStyle, keyframes, style, styleVariants } from '@vanilla-extract/css';
 import { DefaultReset, color, config, toRem } from 'folds';
 import { textFieldInset } from '../../ui/kit/Fields.css';
+import { corner } from '../../ui/styles/corners';
 import * as disclosure from '../../ui/styles/MessageDisclosure.css';
 
 const { space, radii, borderWidth, fontWeight } = config;
@@ -9,6 +10,7 @@ const nonCoarse = 'not (pointer: coarse)';
 const reducedMotion = '(prefers-reduced-motion: reduce)';
 const forcedColors = '(forced-colors: active)';
 const hairline = `${borderWidth.B300} solid color-mix(in srgb, ${color.Surface.ContainerLine} 75%, ${color.Surface.Container})`;
+const innerCardRadius = `calc(${corner.card} - ${borderWidth.B300})`;
 const small = toRem(11.5);
 // Keep small, muted text readable even on lower-contrast tinted palettes.
 const mutedInk = `color-mix(in srgb, ${color.Surface.OnContainer} 70%, CanvasText)`;
@@ -20,7 +22,7 @@ export const Surface = style({
   minInlineSize: 0,
   maxInlineSize: toRem(540),
   border: hairline,
-  borderRadius: radii.R400,
+  borderRadius: corner.card,
   backgroundColor: color.Surface.Container,
   color: color.Surface.OnContainer,
   overflow: 'hidden',
@@ -289,13 +291,13 @@ export const Toggle = style([
         outlineOffset: '-2px',
       },
       [`${Surface} > ${ReceiptHeader} > &`]: {
-        borderStartStartRadius: radii.R400,
-        borderStartEndRadius: radii.R400,
+        borderStartStartRadius: innerCardRadius,
+        borderStartEndRadius: innerCardRadius,
       },
       [`${Surface} > ${ReceiptHeader} > &[aria-expanded="false"], ${ShelfItem}:last-child &[aria-expanded="false"]`]:
         {
-          borderEndStartRadius: radii.R400,
-          borderEndEndRadius: radii.R400,
+          borderEndStartRadius: innerCardRadius,
+          borderEndEndRadius: innerCardRadius,
         },
     },
     '@media': {
@@ -326,7 +328,7 @@ export const ShelfToggle = style([
     flex: 1,
     minInlineSize: 0,
     paddingBlock: toRem(9),
-    borderRadius: radii.R400,
+    borderRadius: innerCardRadius,
     overflow: 'hidden',
     selectors: {
       '&[aria-expanded="true"]': { borderEndStartRadius: 0, borderEndEndRadius: 0 },

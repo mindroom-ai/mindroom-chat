@@ -1,5 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 
+test.use({ locale: 'en-US' });
+
 test('thinking artwork keeps host DOM small', async ({ page }) => {
   await page.goto('/e2e/fixtures/thinking-marker.html');
   await expect(page.getByRole('status')).toHaveCount(2);
@@ -104,26 +106,50 @@ for (const { title, query, maxPaints } of [
   test(`thinking motion does not continuously repaint ${title}`, async ({ page, browserName }) => {
     test.skip(browserName !== 'chromium', 'Paint tracing uses the Chromium protocol');
     await page.goto(`/e2e/fixtures/thinking-marker.html${query}`);
-    await expect(page.getByRole('status')).toHaveCount(2);
+    const statuses = page.getByRole('status');
+    await expect(statuses).toHaveCount(2);
+    await waitForArtwork(page);
     await page.evaluate(() => document.fonts.ready);
     await page.waitForTimeout(1000);
+    const hasCounters = query === '?elapsed=0';
+    const readElapsed = () =>
+      statuses.locator(':scope > span:last-child > span:first-child').evaluateAll((labels) =>
+        labels.map((label) => Number(/\((\d+\.\d)s\)$/.exec(label.textContent ?? '')?.[1]))
+      );
     const cdp = await page.context().newCDPSession(page);
     let paintCount = 0;
+    let frameCount = 0;
     cdp.on('Tracing.dataCollected', ({ value }) => {
       paintCount += value.filter((event) => event.name === 'Paint' && event.ph === 'X').length;
+      frameCount += value.filter((event) => event.name === 'DrawFrame').length;
     });
     await cdp.send('Tracing.start', {
-      categories: 'devtools.timeline',
+      categories: 'devtools.timeline,disabled-by-default-devtools.timeline.frame',
       transferMode: 'ReportEvents',
     });
+    const elapsedBefore = hasCounters ? await readElapsed() : [];
     // Cover a complete flip / glowing-core / flip cycle.
     await page.waitForTimeout(9500);
+    const elapsedAfter = hasCounters ? await readElapsed() : [];
     const complete = new Promise<void>((resolve) => {
       cdp.once('Tracing.tracingComplete', () => resolve());
     });
     await cdp.send('Tracing.end');
     await complete;
     await cdp.detach();
+    expect(
+      frameCount,
+      'the trace must contain rendered frames even without paints'
+    ).toBeGreaterThan(0);
+    if (hasCounters) {
+      expect(elapsedBefore).toHaveLength(2);
+      expect(elapsedAfter).toHaveLength(2);
+      for (const [index, before] of elapsedBefore.entries()) {
+        expect(before).toBeGreaterThanOrEqual(0);
+        expect(elapsedAfter[index], `counter ${index + 1} must advance`).toBeGreaterThan(before);
+      }
+      expect(paintCount, 'the advancing counters must produce paints').toBeGreaterThan(0);
+    }
     expect(paintCount).toBeLessThan(maxPaints);
   });
 }
@@ -166,7 +192,7 @@ for (const { label, query } of [
           transform: getComputedStyle(sweep).transform,
           mask: getComputedStyle(sweep).maskImage,
           text: [base.textContent, highlight.textContent],
-          hidden: sweep.getAttribute('aria-hidden'),
+          hidden: host.getAttribute('aria-hidden'),
         };
       }, time);
       expect(Math.abs(frame.offsetX)).toBeLessThan(0.1);

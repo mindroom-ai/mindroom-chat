@@ -918,6 +918,8 @@ export const useTimelineMessageFeature = ({
         ts: event.getTs(),
         edited: kind !== 'approval' && (!!editedEvent || !!event.replacingEvent()),
         contentRevisionTs: workflowRunCardUpdatedAt(event, editedEvent),
+        editedEvent,
+        editTimelineSet: timelineSet,
         pendingSend,
         failedSend,
         getContent: (() => content) as <T>() => T,
@@ -964,7 +966,6 @@ export const useTimelineMessageFeature = ({
               showThreadRepliesInRoom &&
               !threadId && {
                 getReaderScrollWait,
-                editedEvent,
               })}
             hydrateLongText={hydrateLongText}
           />

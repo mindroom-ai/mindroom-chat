@@ -118,7 +118,10 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       'reply-in-thread',
       'threads',
       'How do I reply in a thread?',
-      `Open the thread and send your reply from its composer, not from the room composer. In Compact view, use a thread card to open it.`,
+      `Open the thread and send your reply from its composer, not from the room composer.
+In Compact view, use a thread card to open it.
+If the keyboard leaves little room on your phone, the thread keeps “${t('thread.back')}” and ${threadMenu} at the top and makes more space for replies.
+Dismiss the keyboard to bring the top bars and full title back.`,
       ['respond', 'continue'],
     ],
     title: [
@@ -174,7 +177,7 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       'compact-view',
       'threads',
       'What does the Compact view switch do?',
-      `Use “${t('mindroomUi.threads.mindroomRoomViewHeader.compactView')}” in the room header or the ${roomMenu} when offered; it isn’t shown inside an open thread. Compact displays cards you can open, while the other view shows the room’s messages. Choose “${t('mindroomUi.threads.mindroomRoomViewHeader.useRoomDefault')}” in the menu when offered to clear your personal choice.`,
+      `Use “${t('mindroomUi.threads.mindroomRoomViewHeader.compactView')}” in the room header or the ${roomMenu} when offered; it isn’t shown inside an open thread. Compact displays cards you can open, while the other view shows the room’s messages. When a thread fills the room, use “${t('thread.back')}” in its header to leave it, or swipe back from inside the thread on a phone, iPad, or Android tablet. Choose “${t('mindroomUi.threads.mindroomRoomViewHeader.useRoomDefault')}” in the menu when offered to clear your personal choice.`,
       ['layout', 'toggle', 'timeline'],
     ],
     activity: [
@@ -258,6 +261,13 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       'How do I log out of Chat?',
       `Open your account menu by clicking your avatar in the sidebar or tapping it in the phone’s top bar. Choose “${t('featureUi.accountMenu.logOut')}” and confirm with “${t('sharedUi.logoutDialog.logout')}”. You can also choose “${t('settings.logout')}” at the bottom of ${t('settings.title')} and confirm.`,
       ['sign out', 'session', 'disconnect']
+    ),
+    guide(
+      'drag-scrollbar-on-phone',
+      'navigation',
+      'Can I drag the scrollbar on my phone?',
+      'Scroll a little to reveal the scrollbar at the edge of a room, thread, or page. Then press and drag the visible thumb up or down before it fades.',
+      ['scroll bar', 'thumb', 'touch', 'iOS', 'Compact']
     ),
     guide(
       'share-link',
@@ -365,6 +375,13 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       ['price', 'spend', 'usage', 'billing', 'answered']
     ),
     guide(
+      'fix-mermaid-diagram',
+      'agent-replies',
+      'How do I fix a broken Mermaid diagram?',
+      `If you can reply and the agent’s finished diagram has a syntax error, choose “${t('messageCodeBlock.askToFix')}” beside “${t('messageCodeBlock.diagramUnavailable')}”. This sends the agent the original source and parser details; choose “${t('mindroomUi.canvas.undo')}” before it sends to cancel. If the action isn’t available, open “${t('messageCodeBlock.diagramUnavailable')}” to see the source and any “${t('mindroomUi.messages.runError.technicalDetails')}”, or select “${t('messageCodeBlock.copy')}” there to fix the source yourself.`,
+      ['mermaid', 'broken diagram', 'syntax error', 'ask to fix']
+    ),
+    guide(
       'ai-spending',
       'agent-replies',
       'How much have I spent on AI this week or month, and what is left of my plan?',
@@ -419,10 +436,19 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       link('page/activity', t('featureUi.reminders.tab'), { tab: 'reminders' })
     ),
     guide(
+      'sort-later',
+      'threads',
+      'How do I sort the Later section?',
+      `In a room with a MindRoom agent, open Compact view. If the filter bar is hidden, use the filter icon in the room header or look for “${t('mindroomUi.threads.roomThreadOverview.threadFilters')}” or “${t('mindroomUi.threads.mindroomRoomViewHeader.threadFiltersActive')}” in the ${roomMenu}. ` +
+        `Select “${t('threadNav.group')}” from the layout picker in the filter bar, then expand “${t('thread.workflow.later')}”. ` +
+        `Open “${t('mindroomUi.threads.compactRoomView.sortLater')}” (the current sort next to the section name), then choose “${t('mindroomUi.threads.compactRoomView.laterLastReply')}” for newest replies first or “${t('mindroomUi.threads.compactRoomView.laterNextUp')}” for soonest snooze end or scheduled run first.`,
+      ['order', 'grouped', 'scheduled', 'snoozed']
+    ),
+    guide(
       'scheduled-tasks',
       'automation',
       'Can I schedule a message to send automatically tomorrow at 9?',
-      `Chat cannot send your own draft later. Ask an agent to schedule a task for that time instead; an agent runs it, not your Chat composer. In a room with a MindRoom agent, look for “${t('roomSchedules.title')}” and its count in the room header or ${roomMenu} to see scheduled tasks.`,
+      `Chat cannot send your own draft later. Ask an agent to schedule a task for that time instead; an agent runs it, not your Chat composer. In a room with a MindRoom agent, look for “${t('roomSchedules.title')}” and its count in the room header or ${roomMenu} to see scheduled tasks. Click the schedule in a thread’s header to find its tasks directly.`,
       ['send later', 'recurring', 'reminder', 'delay'],
       link('room/dialog/schedules', t('roomSchedules.title'))
     ),
@@ -433,6 +459,13 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       `In a room that has triggers, look for “${t('roomTriggers.title')}” and its count in the room header or ${roomMenu}. Triggers that are off are under “${t('roomTriggers.stateOff')}” or “${t('roomTriggers.filterAll')}”. Expand a trigger to see what it runs; if you can manage it, use “${t('roomTriggers.disable')}” or “${t('roomTriggers.enable')}” when offered.`,
       ['automation', 'event', 'webhook'],
       link('room/dialog/triggers', t('roomTriggers.title'))
+    ),
+    guide(
+      'quiet-agent-replies',
+      'automation',
+      'How do I see what an agent did when there was nothing to report?',
+      `Press the “${t('mindroomUi.messages.silentRun.nothingToReport')}” disclosure in the room or thread to see the original reply, its tools, and any paired automated prompt. In a thread, press the PR updates disclosure to see the original trigger messages and any grouped workflows.`,
+      ['quiet check', 'no reply', 'tool work']
     ),
     guide(
       'edit-delete-message',
@@ -453,7 +486,7 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       'message-search',
       'navigation',
       'How do I search messages? Does it work in encrypted rooms?',
-      `Press ${keys('messageSearch')} to search messages in all your rooms, or choose “${t('nav.messageSearch')}” in the ${roomMenu} for one room. The server cannot search encrypted rooms, so “${t('nav.messageSearch')}” is not available there. The shortcut and “${t('commandPalette.findAnything')}” still find encrypted messages that are saved and readable on this device, unless “${t('recall.title')}” is turned off in ${t('settings.title')} → ${t('featureUi.settings.menu.pages.storage')}.`,
+      `Press ${keys('messageSearch')} to search messages in all your rooms, or choose “${t('nav.messageSearch')}” in the ${roomMenu} for one room. The server cannot search encrypted rooms, so “${t('nav.messageSearch')}” is not available there. To find encrypted messages saved and readable on this device, go to ${t('settings.title')} → ${t('featureUi.settings.menu.pages.storage')} → “${t('recall.title')}” and choose “${t('recall.keywords')}”, then use the shortcut or “${t('commandPalette.findAnything')}”.`,
       ['find', 'look', 'lookup', 'history', 'private'],
       link('dialog/command-palette', t('commandPalette.findAnything'), { mode: 'messages' }),
       link('page/search', t('nav.messageSearch')),
@@ -505,7 +538,7 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       'voice-call',
       'rooms-and-spaces',
       'How do I start a voice call?',
-      `Use the phone icon in the room header, shown when calls are available. If it says “${t('featureUi.calls.header.startCall')}” or “Join the call”, it opens the call panel; press “${t('featureUi.call.prescreenControls.join')}” there to enter. During a call it says “${t('featureUi.calls.header.showCall')}” or “${t('featureUi.calls.header.hideCall')}”, and “${t('featureUi.call.callControls.end')}” in the panel leaves the call. In a room with agents that can take voice calls, the icon can instead say “Call” with an agent’s name, which calls that agent, or “${t('mindroomUi.calls.agentCallHeaderButton.call')}”, which lets you choose one. Separately, on a supported Mac in an eligible unencrypted room, the ${roomMenu} can offer “${t('featureUi.calls.meeting.start')}”; in the Mac prompt, pick the meeting app, microphone, and conversation, then press “Transcribe”. In a regular call, use “${t('featureUi.call.controls.startScreenshare')}” to share your screen when offered, or the gear (“${t('featureUi.call.callControls.settings')}”) to choose a microphone or camera when available.`,
+      `Use the phone icon in the room header, shown when calls are available. If it says “${t('featureUi.calls.header.startCall')}” or “Join the call”, it opens the call panel; press “${t('featureUi.call.prescreenControls.join')}” there to enter. During a call it says “${t('featureUi.calls.header.showCall')}” or “${t('featureUi.calls.header.hideCall')}”, and “${t('featureUi.call.callControls.end')}” in the panel leaves the call. If the call view could not load, choose “${t('sharedUi.partUnavailable.retry')}” to try again or “${t('featureUi.calls.panel.dismiss')}” to close the view without leaving. In a room with agents that can take voice calls, the icon can instead say “Call” with an agent’s name, which calls that agent, or “${t('mindroomUi.calls.agentCallHeaderButton.call')}”, which lets you choose one. Separately, on a supported Mac in an eligible unencrypted room, the ${roomMenu} can offer “${t('featureUi.calls.meeting.start')}”; in the Mac prompt, pick the meeting app, microphone, and conversation, then press “Transcribe”. In a regular call, use “${t('featureUi.call.controls.startScreenshare')}” to share your screen when offered, or the gear (“${t('featureUi.call.callControls.settings')}”) to choose a microphone or camera when available.`,
       ['talk', 'ring', 'join', 'meeting', 'phone', 'agent']
     ),
     guide(
@@ -514,6 +547,16 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       'How do I attach files to a message?',
       `Choose “${t('composer.attach')}” from the plus menu (“${t('composer.moreActions')}”) by the composer, or press the plus directly if it is labeled “${t('composer.attach')}”. You can also drop files onto the conversation or paste them into the composer before sending.`,
       ['add', 'upload', 'image', 'photo', 'picture', 'pdf', 'document', 'attachment']
+    ),
+    guide(
+      'fit-image',
+      'messages',
+      'How do I swipe to another photo after zooming in?',
+      'Open a photo in a conversation and pinch to zoom. ' +
+        `To swipe between photos again, tap “${t('sharedUi.imageViewer.fit')}” at the top of the viewer, or double-tap the zoomed photo. ` +
+        'If the controls are hidden, tap the photo once to show them. ' +
+        'Then swipe left or right to see another photo.',
+      ['viewer', 'picture', 'gallery', 'pan', 'pinch', 'double tap', 'reset zoom']
     ),
     guide(
       'connect-service',
@@ -546,7 +589,7 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       'add-api-key',
       'connections',
       'How do I add or replace an API key?',
-      `${openConnections}. Under “Agent Keys”, if your server offers it, expand an agent whose keys you can manage. For a service in its list, choose “Set key”, or open its “More actions” menu (⋯) for “Replace key” or “Use an API key instead” (“Use an API key instead of the account” if an account is connected); paste the key and press “Save”. For a new service, choose “Add service” and pick a preset or fill in the details. Choose “Paste a token instead” if the form offers it, enter the key, and press “Save service”. If the form shows accounts instead of a key field, choose “The account your tools use”, save the service, and add the key from its row as above. Services with a separate account or a GitHub App don’t take keys. MindRoom adds each key to matching requests the agent’s commands make; it doesn’t change which model the agent uses.`,
+      `${openConnections}. Under “Agent Keys”, if your server offers it, expand an agent whose keys you can manage. For a service in its list, choose “Set key”, or open its “More actions” menu (⋯) for “Replace key” or “Use an API key instead” (“Use an API key instead of the account” if an account is connected); paste the key and press “Save”. For a new service, choose “Add service” and pick a preset or fill in the details. Choose “Paste a token instead” if the form offers it, enter the key, and press “Save service”. If the form shows accounts instead of a key field, choose “The account your tools use”, save the service, and add the key from its row as above. Services with a separate account or a GitHub App don’t take keys. MindRoom adds each key to matching requests the agent’s commands make; it doesn’t change which model the agent uses. If you ask the agent in chat to change a rule, read the destination and how the key is sent before choosing “${t('mindroomUi.messages.approvalDecisionControls.approve')}” or “${t('mindroomUi.messages.approvalDecisionControls.deny')}”.`,
       ['connect', 'credential', 'provider', 'token', 'secret', 'openai'],
       link('connections/keys', 'Agent Keys')
     ),
@@ -578,7 +621,7 @@ export function agentGuides(t: Translate, keys: (id: ShortcutId) => string): Gui
       'background-jobs',
       'automation',
       'Where are sub-agents and background jobs, and how do I stop them?',
-      `Use “${t('mindroomUi.subagents.show')}” in the header or ${roomMenu} when sub-agent runs are present. If you can stop a running job, use its square stop button in the job bar or list (“${t('mindroomUi.backgroundJobs.stopTask')}”), or “${t('mindroomUi.backgroundJobs.stopAll')}” in the bar when offered. ${stopReplyJobs(t)}`,
+      `Use “${t('mindroomUi.subagents.show')}” in the header or ${roomMenu} when sub-agent runs are present. If you can stop a running job, use its square stop button in the job bar or list (“${t('mindroomUi.backgroundJobs.stopTask')}”), or “${t('mindroomUi.backgroundJobs.stopAll')}” in the bar when offered. If a sub-agent job says “${t('mindroomUi.subagents.failed')}”, press the arrow beside its name in the job bar or press its name in the list to see why it failed. ${stopReplyJobs(t)}`,
       ['worker', 'delegate', 'cancel'],
       link('room/panel/subagents', t('mindroomUi.subagents.show'))
     ),

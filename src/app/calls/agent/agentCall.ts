@@ -172,7 +172,7 @@ const inviteAgent = async (mx: MatrixClient, roomId: string, agentUserId: string
     await mx.invite(roomId, agentUserId);
   } catch (error) {
     const member = await mx
-      .getStateEvent(roomId, StateEvent.RoomMember as never, agentUserId)
+      .getStateEvent(roomId, StateEvent.RoomMember, agentUserId)
       .catch(() => undefined);
     const membership: unknown = member?.membership;
     if (membership !== Membership.Join && membership !== Membership.Invite) throw error;

@@ -18,7 +18,7 @@ import { settingsAtom } from '../preferences/settings';
 import { Surface } from '../ui/glass/GlassPrimitives';
 import { MINDROOM_FAVICON_SRC } from '../ui/branding/branding';
 import { activeMemberships } from './callMemberships';
-import { declineRing, watchRings, type IncomingRing } from './callRings';
+import { declineRing, rememberHandledRing, watchRings, type IncomingRing } from './callRings';
 import {
   desktopBridge,
   isAppWindowFocused,
@@ -280,8 +280,12 @@ export function IncomingCalls() {
   const room = ring ? mx.getRoom(ring.roomId) : undefined;
   if (!ring || !room || active) return null;
 
-  const answer = () => {
+  const dismiss = () => {
+    rememberHandledRing(mx.getSafeUserId(), ring.eventId, ring.expiresAt);
     setRing(undefined);
+  };
+  const answer = () => {
+    dismiss();
     navigateRoom(room.roomId);
     void startCall({ room, kind: 'room', microphone: true, video: ring.video }).then((result) => {
       // Another tab of this session is in a call, or the call could not start: the room's call
@@ -290,7 +294,7 @@ export function IncomingCalls() {
     });
   };
   const decline = () => {
-    setRing(undefined);
+    dismiss();
     declineRing(mx, ring).catch(() => undefined);
   };
 
@@ -301,7 +305,7 @@ export function IncomingCalls() {
       onAnswer={answer}
       onDecline={decline}
       onOpen={() => navigateRoom(room.roomId)}
-      onIgnore={() => setRing(undefined)}
+      onIgnore={dismiss}
     />
   );
 }

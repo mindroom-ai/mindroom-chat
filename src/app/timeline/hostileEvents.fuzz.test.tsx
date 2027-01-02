@@ -5,6 +5,7 @@ import {
   EventType,
   MatrixEvent,
   RelationType,
+  type EventTimelineSet,
   type IEvent,
   type MatrixClient,
 } from 'matrix-js-sdk';
@@ -206,7 +207,10 @@ const parse = (target: MatrixEvent, edit: MatrixEvent | undefined) => {
   void target.threadRootId;
   void target.replyEventId;
   void target.relationEventId;
-  const edited = getEditedEvent(target.getId() ?? '', target, undefined, edit);
+  const relations = {
+    getChildEventsForEvent: () => ({ getRelations: () => (edit ? [edit] : []) }),
+  } as unknown as EventTimelineSet['relations'];
+  const edited = getEditedEvent(target.getId() ?? '', target, { relations });
   const content = getLatestMessageContent(target, edited) as Record<string, unknown>;
   estimateThreadRowHeight(target, undefined, { compact: false });
   estimateThreadRowHeight(target, undefined, { compact: true });

@@ -46,6 +46,7 @@ import {
   collectRoomSilentWakeBreaks,
   isSilentScheduledWake,
   usePluginGroupPlan,
+  keepsGroupedSourceRow,
 } from './pluginMessageGroups';
 import { isSilentScheduledEvent } from '../matrix/protocol/silentScheduleRun';
 import { getAiRunInfo } from '../matrix/protocol/aiRun';
@@ -505,6 +506,53 @@ export function RoomRowsTimeline({
     readUptoAbsoluteIndex,
   ]);
   const workflowRunShelves = useWorkflowRunShelfPlan(shelfRows, !findSearching);
+  const groupRows = useMemo(
+    () => ({
+      ...shelfRows,
+      approvalTimeline,
+      voiceTranscripts,
+      pasteAttachments,
+      attachmentSends,
+      workflowRunShelves,
+      forksByPoint: feature.forksByPoint,
+      editingEventId: feature.editingEventId,
+      hasThreadReplies: (id: string) =>
+        (threadReplyCountMap.get(id) ?? 0) > 0 ||
+        (room.getThread(id)?.length ?? 0) > 0 ||
+        hasThreadReplies(threadIndex.threadRecordMap.get(id)),
+    }),
+    [
+      shelfRows,
+      approvalTimeline,
+      voiceTranscripts,
+      pasteAttachments,
+      attachmentSends,
+      workflowRunShelves,
+      feature.forksByPoint,
+      feature.editingEventId,
+      threadReplyCountMap,
+      room,
+      threadIndex.threadRecordMap,
+    ]
+  );
+  const isHiddenOrShelved = useCallback(
+    (event: MatrixEvent) =>
+      isHiddenBeforeFolding(event) || workflowRunShelves.hiddenEventIds.has(event.getId() ?? ''),
+    [isHiddenBeforeFolding, workflowRunShelves]
+  );
+  const quiet = useMemo(
+    () => ({
+      room,
+      timelineSetFor: groupRows.timelineSetFor,
+      pinnedIds: groupRows.pinnedIds,
+      isSkipped: isHiddenOrShelved,
+      // In overview order or a filtered list, only individual replies can fold.
+      breakBefore: () => !chronological,
+      contextFor: showThreadRepliesInRoom ? (event: MatrixEvent) => event.threadRootId : undefined,
+      protects: (event: MatrixEvent, id: string) => keepsGroupedSourceRow(groupRows, event, id),
+    }),
+    [chronological, groupRows, isHiddenOrShelved, room, showThreadRepliesInRoom]
+  );
   const membershipFolds = useMembershipFolds({
     mx,
     roomId: room.roomId,
@@ -514,6 +562,7 @@ export function RoomRowsTimeline({
     isSkipped: isHiddenBeforeFolding,
     pinnedIds: membershipPinnedIds,
     openState: state.membershipOpenState,
+    quiet,
   });
   const { loadedWindowRows } = state;
   const collectBreakBeforeEventIds = useCallback(() => {
@@ -528,34 +577,10 @@ export function RoomRowsTimeline({
   const pluginGroups = usePluginGroupPlan(
     useMemo(
       () => ({
-        ...shelfRows,
-        approvalTimeline,
-        voiceTranscripts,
-        pasteAttachments,
-        attachmentSends,
-        workflowRunShelves,
-        forksByPoint: feature.forksByPoint,
-        editingEventId: feature.editingEventId,
+        ...groupRows,
         isFoldBreak: (id: string) => membershipFolds.view.breaks.get(id)?.open === false,
-        hasThreadReplies: (id: string) =>
-          (threadReplyCountMap.get(id) ?? 0) > 0 ||
-          (room.getThread(id)?.length ?? 0) > 0 ||
-          hasThreadReplies(threadIndex.threadRecordMap.get(id)),
       }),
-      [
-        shelfRows,
-        approvalTimeline,
-        voiceTranscripts,
-        pasteAttachments,
-        attachmentSends,
-        workflowRunShelves,
-        feature.forksByPoint,
-        feature.editingEventId,
-        membershipFolds.view,
-        threadReplyCountMap,
-        room,
-        threadIndex.threadRecordMap,
-      ]
+      [groupRows, membershipFolds.view]
     ),
     !findSearching && !latestAtTop,
     collectBreakBeforeEventIds
@@ -573,12 +598,12 @@ export function RoomRowsTimeline({
       const id = event.getId() ?? '';
       return (
         !!groupedTailIds?.has(id) ||
-        isHiddenBeforeFolding(event) ||
-        !!workflowRunShelves?.hiddenEventIds.has(id) ||
+        isHiddenOrShelved(event) ||
+        membershipFolds.rows.foldedRows.has(id) ||
         feature.editingEventId === id
       );
     },
-    [feature.editingEventId, groupedTailIds, isHiddenBeforeFolding, workflowRunShelves]
+    [feature.editingEventId, groupedTailIds, isHiddenOrShelved, membershipFolds.rows.foldedRows]
   );
   const {
     placement: canvasPlacement,
@@ -747,9 +772,7 @@ export function RoomRowsTimeline({
       hiddenIds: rowHiddenIds,
       disclosureMinPx,
       hasContentAfter: hasContentAfterRoomRow,
-      isHiddenForContext: (event) =>
-        isHiddenBeforeFolding(event) ||
-        !!workflowRunShelves?.hiddenEventIds.has(event.getId() ?? ''),
+      isHiddenForContext: isHiddenOrShelved,
       renderedRoomRowsRef,
       readHistoricalActivity,
       wrapChars,
@@ -788,7 +811,7 @@ export function RoomRowsTimeline({
     groupedTailIds,
     hasContentAfterRoomRow,
     hasRoomLeadingTile,
-    isHiddenBeforeFolding,
+    isHiddenOrShelved,
     membershipFolds.view,
     membershipFoldsRef,
     mx,
@@ -806,7 +829,6 @@ export function RoomRowsTimeline({
     showToolCalls,
     threadIndex.threadRecordMap,
     threadRecordMapRef,
-    workflowRunShelves,
     wrapChars,
   ]);
   const anchorBelowLatestEnd = useCallback(() => {
@@ -1091,12 +1113,12 @@ export function RoomRowsTimeline({
     void rowDataRevision;
     if (!findSearching) return [];
     return timelineFindEntries({
-      events: roomRows,
+      // Index messages before folding so Find can reveal the original row.
+      events: loadedRoomRows,
       hasContentAfter: hasContentAfterRoomRow,
       readHistoricalActivity,
       isSkipped: (event) =>
         isHiddenBeforeFolding(event) || hiddenCanvasIds.has(event.getId() ?? ''),
-      membershipFolds: membershipFolds.view,
       roomFor: () => room,
       timelineSetFor: timelineSetForRow,
       voiceEchoes: voiceTranscripts.byVoiceId,
@@ -1104,7 +1126,7 @@ export function RoomRowsTimeline({
       chronologicalRoom,
       sanitizeOptions,
       canvasTitlesFor,
-      getAbsoluteIndex: (index) => roomProjection.entries[index]?.absoluteIndex,
+      getAbsoluteIndex: (index) => loadedRoomEntries[index]?.absoluteIndex,
       readUptoAbsoluteIndex: latestAtTop ? undefined : windowState.readUptoAbsoluteIndex,
     });
   }, [
@@ -1116,10 +1138,9 @@ export function RoomRowsTimeline({
     hiddenCanvasIds,
     hasContentAfterRoomRow,
     latestAtTop,
-    membershipFolds.view,
+    loadedRoomEntries,
+    loadedRoomRows,
     room,
-    roomProjection.entries,
-    roomRows,
     readHistoricalActivity,
     rowDataRevision,
     sanitizeOptions,

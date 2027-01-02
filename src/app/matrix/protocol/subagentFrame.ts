@@ -63,12 +63,6 @@ export type SubagentMeta = {
 export type SubagentFrame = { run: string; meta: SubagentMeta } & LiveOrder &
   ({ snapshot: LiveDocs } | { delta: LiveDelta });
 
-const ACTIVE_STATUSES: ReadonlySet<SubagentStatus> = new Set([
-  'running',
-  'awaiting_approval',
-  'paused',
-]);
-
 const isNullableString = (value: unknown): value is string | null =>
   value === null || typeof value === 'string';
 
@@ -145,8 +139,8 @@ export const parseSubagentFrame = (content: unknown): SubagentFrame | null => {
   return { ...order, run, meta };
 };
 
-export const isActiveSubagentStatus = (status: SubagentStatus): boolean =>
-  ACTIVE_STATUSES.has(status);
+export const isActiveSubagentStatus = (status: SubagentStatus) =>
+  status === 'running' || status === 'awaiting_approval' || status === 'paused';
 
 /** Whether a restart cut the turn short: it failed, and MindRoom marked it so, as it may continue it. */
 export const isRestartInterrupted = (meta: SubagentMeta): boolean =>

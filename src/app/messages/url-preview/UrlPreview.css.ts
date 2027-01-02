@@ -1,6 +1,7 @@
 import { style } from '@vanilla-extract/css';
 import { recipe } from '@vanilla-extract/recipes';
 import { DefaultReset, color, config } from 'folds';
+import { corner } from '../../ui/styles/corners';
 import { glassOutline, glassSurface } from '../../ui/styles/Glass.css';
 import { UrlPreviewHolderTrack } from './UrlPreviewCard.css';
 
@@ -13,7 +14,7 @@ export const Card = style([
     maxWidth: '100%',
     overflow: 'hidden',
     alignItems: 'stretch',
-    borderRadius: config.radii.R400,
+    borderRadius: corner.card,
     color: color.SurfaceVariant.OnContainer,
     selectors: {
       [`${UrlPreviewHolderTrack} > &:not(:only-child)`]: {

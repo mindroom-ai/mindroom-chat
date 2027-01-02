@@ -17,15 +17,15 @@ enum BackgroundRefresh {
         defer { schedule() }
         await session.restore()
         guard let client = session.client, let userId = try? client.userId(),
-              let roomId = DefaultRoom.get(userId: userId), let room = try? client.getRoom(roomId: roomId) else { return }
-        await session.setActive(true)
-        // Room state and threads arrive with the first sync; give it a few seconds.
-        try? await Task.sleep(nanoseconds: 8_000_000_000)
-        let model = RoomModel(room: room, userId: userId, client: client)
-        await model.refreshInBackground()
-        model.stop()
-        // The person may have opened the app meanwhile: its sync stays on.
-        if WKApplication.shared().applicationState != .active { await session.setActive(false) }
+              let roomId = DefaultRoom.get(userId: userId) else { return }
+        await session.withTemporarySync(for: client) {
+            // Room state and threads arrive with the first sync; give it a few seconds.
+            do { try await Task.sleep(for: .seconds(8)) } catch { return }
+            guard session.client === client, let room = try? client.getRoom(roomId: roomId) else { return }
+            let model = RoomModel(room: room, userId: userId, client: client)
+            await model.refreshInBackground()
+            model.stop()
+        }
     }
 }
 
@@ -33,7 +33,7 @@ extension RoomModel {
     /// Writes what the complications show when it changed, and asks them to redraw.
     func publishWidgetSnapshot() {
         // The complications show the default room; a room a notification opened has a model too.
-        guard DefaultRoom.get(userId: userId) == room.id() else { return }
+        guard isCurrentClient, DefaultRoom.get(userId: userId) == room.id() else { return }
         let snapshot = WidgetSnapshot(roomName: roomName, states: rows.map(\.state), at: Date())
         let old = WidgetSnapshot.read()
         guard old?.roomName != snapshot.roomName || old?.needsYou != snapshot.needsYou || old?.running != snapshot.running else { return }

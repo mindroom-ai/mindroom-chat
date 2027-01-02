@@ -121,6 +121,7 @@ const makeRelations = (): MockRelations => {
 
   // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion -- the types do not check without it
   return Object.assign(emitter, {
+    getRelations: (): MatrixEvent[] => [],
     setGroupedAnnotations: (annotations: [string, Set<MatrixEvent>][]) => {
       groupedAnnotations = annotations;
     },
@@ -632,11 +633,6 @@ describe('a reply whose shown edit borrows metadata from its older edits', () =>
 
   /** A reply, the edits the sync brings it, and those its relations hold. */
   const setup = (replyId: string, staleStopReaction = true) => {
-    const roomStub = { redactedBundledEdits: new Set<string>() };
-    const mx = Object.assign(new EventEmitter(), {
-      getRoom: () => roomStub,
-    }) as unknown as MatrixClient;
-    keepSyncedEdits(mx);
     const loaded: MatrixEvent[] = [];
     const relations = Object.assign(makeRelations(), { getRelations: () => loaded });
     if (staleStopReaction) {
@@ -646,6 +642,11 @@ describe('a reply whose shown edit borrows metadata from its older edits', () =>
       relations.setGroupedAnnotations([['🛑', new Set([stopReaction])]]);
     }
     const timelineSet = makeTimelineSet(new Map([[replyId, relations]]), () => []);
+    const roomStub = { relations: timelineSet.relations, redactedBundledEdits: new Set<string>() };
+    const mx = Object.assign(new EventEmitter(), {
+      getRoom: () => roomStub,
+    }) as unknown as MatrixClient;
+    keepSyncedEdits(mx);
     const reply = makeThreadReplyEvent(replyId, 200, {
       body: 'Thinking...',
       'io.mindroom.stream_status': 'pending',

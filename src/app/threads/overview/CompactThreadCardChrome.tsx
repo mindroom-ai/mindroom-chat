@@ -30,7 +30,7 @@ import * as css from './CompactRoomView.css';
 import { CompactStaleThreadsDivider, type StaleCleanupAction } from './CompactStaleThreadsDivider';
 import { CompactTimeBandDivider } from './CompactTimeBandDivider';
 import type { CompactBlockGroup } from './compactBlockGroups';
-import { CompactSectionHeader } from './CompactSectionHeader';
+import { CompactSectionHeader, type CompactSectionHeaderProps } from './CompactSectionHeader';
 import { sectionRowKey } from './compactShownOrder';
 import type { CompactThreadSectionId } from './compactThreadSections';
 import type { WorkflowBucketMotion } from './WorkflowBucketChrome';
@@ -148,6 +148,7 @@ function CompactBlockSpacer(props: {
 export const renderCompactSections = (p: {
   groups: readonly { group: CompactBlockGroup; rows: readonly CompactBlockRow[] }[];
   quietStaleAction?: StaleCleanupAction;
+  laterSort?: CompactSectionHeaderProps['laterSort'];
   folded: readonly CompactThreadSectionId[];
   fixedDone: boolean;
   emptyNeedsYouLabel?: string;
@@ -186,6 +187,7 @@ export const renderCompactSections = (p: {
         motionRow={sectionRowKey(section.id)}
         motion={p.bucketMotion}
         staleAction={p.quietStaleAction}
+        laterSort={p.laterSort}
       />
     );
     return [

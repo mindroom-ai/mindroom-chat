@@ -46,11 +46,11 @@ import {
   type ThreadSortFreezeState,
 } from '../../event-store/threads/roomThreadOverviewModel';
 import type { RoomViewMode } from '../../navigation/roomViewMode';
+import { getThreadRecordActivityTs } from '../../event-store/threads/threadRecordActivity';
 import {
   computeThreadRecordStatusCounts,
-  countIgnoredThreadRecords,
-  getThreadRecordActivityTs,
   computeThreadRecordTagCounts,
+  countIgnoredThreadRecords,
   resolveThreadRecordOverviewRootIds,
 } from '../../event-store/threads/threadRecordOverview';
 import {

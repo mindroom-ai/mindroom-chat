@@ -76,6 +76,17 @@ describe('registered i18n namespaces', () => {
     ]);
   });
 
+  it('switches pack editor strings with the app and uses their lazy English fallback', async () => {
+    stubCatalogs();
+    const { imagePackText } = await import('../emoji/packs/useImagePackTranslation');
+    expect(i18n.exists('sharedUi.imagePackContent.staleDraft')).toBe(false);
+    expect(imagePackText(i18n.t, 'staleDraft')).toBe('Pack changed. Reset to discard edits.');
+    await i18n.changeLanguage('de');
+    expect(imagePackText(i18n.t, 'staleDraft')).toContain('Zurücksetzen');
+    await i18n.changeLanguage('en');
+    expect(imagePackText(i18n.t, 'noImages')).toBe('No images yet.');
+  });
+
   it('loads a namespace registered after a change of language for that language', async () => {
     stubCatalogs();
     await i18n.changeLanguage('de');

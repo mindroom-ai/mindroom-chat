@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest';
 import { copyFiles } from '../../../vite.config';
 import en from './locales/en.json';
 import enAdditions from './locales/additions/en.json';
+import imagePackContent from './imagePackContent.en.json';
+import imagePackAdditions from './imagePackContent.additions.en.json';
 import { englishCatalog, mergeLocaleTrees } from './englishResources';
 
 type LocaleTree = { [key: string]: string | LocaleTree };
@@ -51,6 +53,15 @@ describe('English overlay (locales/additions/en.json)', () => {
     const text = new Map(merged);
     additions.forEach(([path, value]) => {
       expect(text.get(path)).toBe(value);
+    });
+  });
+
+  it('keeps the lazy pack editor group out of the eager catalog without losing keys', () => {
+    expect(englishCatalog.sharedUi).not.toHaveProperty('imagePackContent');
+    const baseKeys = Object.keys(imagePackContent);
+    Object.entries(imagePackAdditions).forEach(([key, value]) => {
+      expect(baseKeys, key).not.toContain(key);
+      expect(value.trim(), key).not.toBe('');
     });
   });
 

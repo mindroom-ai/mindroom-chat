@@ -100,6 +100,7 @@ export const CACHE_BYTE_BUDGET_PRESETS = [
   2 * 1_073_741_824,
   4 * 1_073_741_824,
   8 * 1_073_741_824,
+  16 * 1_073_741_824,
 ] as const;
 export type CacheByteBudgetPreset = (typeof CACHE_BYTE_BUDGET_PRESETS)[number];
 

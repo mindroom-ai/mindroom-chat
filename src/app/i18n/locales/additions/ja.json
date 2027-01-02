@@ -216,6 +216,8 @@
       "privacyNote": "このメッセージまたはそれ以降のメッセージに公開の既読通知を送った人だけが表示されます。既読通知を非公開またはオフにしている人は表示されません。既読通知があっても、本人が内容を読んだり確認したりしたとは限りません。"
     },
     "imagePackContent": {
+      "staleDraft": "このパックは別の場所で変更されました。「リセット」を選ぶと、編集内容を破棄して最新版を表示します。",
+      "staleForm": "このパックは別の場所で変更されました。保留中のパックの変更を残すには、編集画面で「キャンセル」を選択してください。",
       "uploadFailed": "画像をアップロードできませんでした。もう一度試してください。",
       "noImages": "画像はまだありません。"
     },
@@ -2237,6 +2239,10 @@
         "earlier_other": "以前のメッセージ {{count}} 件",
         "hide_other": "{{count}} 件のメッセージを非表示"
       },
+      "threadActivityFold": {
+        "prUpdates_other": "{{count}}件のPR更新",
+        "workflows_other": "{{count}}件のワークフロー"
+      },
       "silentRun": {
         "checksOnce": "1 回確認",
         "checks_other": "{{count, number}} 回確認",
@@ -2522,8 +2528,12 @@
       "compactCount_other": "ジョブ {{count}} 件",
       "jobCountShowing": "バックグラウンドジョブ {{count}} 件（{{shown}} 件を表示）",
       "finished": "完了: {{tool}}",
+      "ended": "終了",
+      "heldStatus": "{{status}}: {{tool}}",
       "awaitingAnswer": "あなたの回答待ち: {{tool}}",
       "jobCountFinished": "バックグラウンドジョブ {{count}} 件が完了",
+      "jobCountEnded": "バックグラウンドジョブ {{count}} 件が終了",
+      "jobCountEndedWithFailures": "{{failed}} 件失敗 · バックグラウンドジョブ {{count}} 件が終了",
       "groupWorkflows": "ワークフロー · {{number}}",
       "groupSubagents": "サブエージェント · {{number}}",
       "groupTools": "ツール · {{number}}",
@@ -3659,6 +3669,7 @@
     }
   },
   "roomSchedules": {
+    "openDialog": "スケジュールされたタスクを開く：{{schedules}}",
     "thisThread": "このスレッド",
     "elsewhereInRoom": "このルーム内の別の場所",
     "filterAll": "すべて",
@@ -3835,7 +3846,16 @@
     "showDiagram": "図を表示",
     "showSource": "ソースを表示",
     "mermaidDiagram": "Mermaid 図",
-    "diagramUnavailable": "ソースを表示中"
+    "showingSource": "ソースを表示中",
+    "diagramUnavailable": "図を表示できません",
+    "askToFix": "修正を依頼",
+    "diagramSyntax": "この図には構文エラーがあります。",
+    "diagramRenderFailed": "この図は描画できませんでした。",
+    "fixSending": "送信中…",
+    "fixRequested": "依頼済み",
+    "fixTooLarge": "この図は大きすぎるため、1 件の依頼では送信できません。",
+    "fixPrompt": "元の意味を保った修正版の Mermaid 図だけを返信してください。",
+    "fixContext": "元のソースと構文解析の詳細"
   },
   "timelineFind": {
     "label": "会話内を検索",
@@ -3851,14 +3871,12 @@
     "close": "検索を閉じる"
   },
   "recall": {
-    "automaticNotice": "{{host}} を使った意味検索が有効です。",
     "meaningOffer": "{{host}} を使って意味でも検索する",
     "meaningDisclosure": "検索クエリと、暗号化されていないルームのメッセージやタイトル（ダイレクトメッセージを含む）を送信します。",
     "turnMeaningOn": "有効にする",
-    "turnMeaningOff": "意味検索を無効にする",
     "dismissMeaning": "閉じる",
     "title": "ダウンロード済みの履歴を検索",
-    "description": "キーワード検索は既定で有効です。このデバイスの履歴を使って、「何でも検索」で過去のメッセージやスレッドのタイトルを見つけられます。",
+    "description": "「何でも検索」では、この端末に保存されている過去のメッセージやスレッドのタイトルを検索できます。",
     "off": "オフ",
     "keywords": "キーワード",
     "meaning": "キーワード + 意味",

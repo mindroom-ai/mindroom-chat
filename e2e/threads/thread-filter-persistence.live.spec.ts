@@ -153,7 +153,9 @@ for (const width of [1280, 390]) {
     );
     await expect(section('needsYou').getByRole('button')).toHaveAccessibleName(/· 2$/);
     await expect(section('working').getByRole('button')).toHaveAccessibleName(/· 1$/);
-    await expect(section('later').getByRole('button')).toHaveAccessibleName(/· 2$/);
+    await expect(section('later').getByRole('button', { name: /^Later ·/ })).toHaveAccessibleName(
+      /· 2$/
+    );
     await expect(section('done').getByRole('button')).toHaveAccessibleName(/· 1$/);
     // A room-level running job must not occupy a thread section. Removing the thread's job
     // moves it back to Open while the job awaiting approval stays there.

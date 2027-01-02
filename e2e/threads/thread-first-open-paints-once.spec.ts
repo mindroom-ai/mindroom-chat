@@ -23,9 +23,10 @@ import {
 // with the replies between them on the server) paints once: the first frame that shows replies
 // already holds the ones between, with a long agent reply whole (its sidecar loaded), and no
 // later frame adds a row above them, replaces the reply's preview, or shows a loading box or line.
-// The client holds that first paint for at most 600 ms (THREAD_FIRST_PAINT_CAP_MS): when the
-// thread's replies or the long reply's sidecar reach the page later than that, as on a loaded
-// machine, it paints what it has, and the checks of the one paint do not apply.
+// The client holds that first paint for 600 ms (THREAD_FIRST_PAINT_CAP_MS), or longer for replies
+// while the page is too busy to run its timers: when the thread's replies or the long reply's
+// sidecar reach the page later than that, as on a loaded machine, it paints what it has, and the
+// checks of the one paint do not apply.
 // THREAD_FIRST_OPEN_SHOTS names a directory for the screencast frames of the open.
 const PASSWORD = 'thread-first-open-password';
 const SHOTS = process.env.THREAD_FIRST_OPEN_SHOTS;

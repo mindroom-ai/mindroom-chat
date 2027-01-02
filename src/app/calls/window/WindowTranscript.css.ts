@@ -1,6 +1,7 @@
-import { style } from '@vanilla-extract/css';
+import { globalStyle, style } from '@vanilla-extract/css';
 import { color, config, toRem } from 'folds';
-import { STAGE_MIN_HEIGHT, stageEndRoom } from '../CallStage.css';
+import { callBody } from '../CallPanel.css';
+import { Stage, STAGE_MIN_HEIGHT, stageBlockPadding, stageEndRoom } from '../CallStage.css';
 
 const { space, radii, borderWidth, lineHeight } = config;
 
@@ -18,9 +19,14 @@ const UNSEEN = toRem(1);
 const SUBTITLE_LINES = 2;
 const SUBTITLE_EDGE = space.S300;
 const SUBTITLE_PADDING = space.S100;
+const TIGHT_SUBTITLE_LINE = `calc(${lineHeight.T300} - ${toRem(1)})`;
 /** How far up from the stage's end the subtitle reaches when it is two lines long. */
 const SUBTITLE_REACH = `calc(${SUBTITLE_EDGE} + 2 * ${SUBTITLE_PADDING} + ${SUBTITLE_LINES} * ${lineHeight.T300})`;
-/** The subtitle sits on the scrim of the tiles' names, readable on video and plain tiles alike. */
+// Below the room needed for the overlaid subtitle and a full face, stack them instead.
+// At the default text size: 24 px body padding, 40 px stage, 60 px for the overlay.
+const SHORT_VOICE_BODY = `${callBody} (height < ${toRem(124)})`;
+const VOICE_SUBTITLE = '[data-call-transcript-layout="subtitle"]:has([data-call-stage="voice"])';
+/** The same scrim as the tiles' names, readable on video and plain tiles alike. */
 const SCRIM = 'rgba(0, 0, 0, 0.55)';
 
 // The stage and the transcript under it; beside it (at the end side) in the side layout. Without
@@ -33,14 +39,36 @@ export const Split = style({
   flex: '1 1 0',
   minHeight: STAGE_MIN_HEIGHT,
   minWidth: 0,
+  '@container': {
+    [SHORT_VOICE_BODY]: {
+      selectors: {
+        [`&${VOICE_SUBTITLE}`]: {
+          // Size to the actual stage and caption. If notices crowd them, the body scrolls.
+          minHeight: 'min-content',
+          marginBlock: 0,
+          vars: { [stageEndRoom]: '0px', [stageBlockPadding]: '0px' },
+        },
+      },
+    },
+  },
   selectors: {
     '&[data-call-transcript-layout="side"]': { flexFlow: 'row nowrap' },
     '&[data-call-transcript-layout="subtitle"]': { vars: { [stageEndRoom]: SUBTITLE_REACH } },
+    [`&${VOICE_SUBTITLE}`]: {
+      // With notices the outer body scrolls; the overlay must still leave the face room.
+      minHeight: `calc(${STAGE_MIN_HEIGHT} + ${SUBTITLE_REACH})`,
+      marginBlock: space.S300,
+    },
   },
 });
 
 // Its share of the split is set on it; its minimum height is the stage's own.
 export const StagePane = style({ display: 'flex', flexFlow: 'column nowrap', flex: '1 1 0' });
+
+// In the stacked layout the stage keeps its own minimum rather than shrinking for the caption.
+globalStyle(`${Split}${VOICE_SUBTITLE} > ${StagePane} > ${Stage}`, {
+  '@container': { [SHORT_VOICE_BODY]: { flexBasis: 'auto' } },
+});
 
 export const Pane = style({ display: 'flex', flex: '1 1 0', minHeight: 0, minWidth: 0 });
 
@@ -127,6 +155,20 @@ export const Subtitle = style({
   WebkitLineClamp: SUBTITLE_LINES,
   WebkitBoxOrient: 'vertical',
   overflow: 'hidden',
+});
+
+// Reserve both lines so a shorter caption does not pull the body away from its scroll end.
+globalStyle(`${Split}${VOICE_SUBTITLE} > ${Subtitle}`, {
+  '@container': {
+    [SHORT_VOICE_BODY]: {
+      position: 'static',
+      flex: 'none',
+      marginInline: SUBTITLE_EDGE,
+      paddingBlock: 0,
+      minBlockSize: `calc(${SUBTITLE_LINES} * ${TIGHT_SUBTITLE_LINE})`,
+      lineHeight: TIGHT_SUBTITLE_LINE,
+    },
+  },
 });
 
 export const SubtitleName = style({ fontWeight: 600 });
