@@ -12,7 +12,7 @@ import { KitButton } from '../ui/kit/Button';
 import { PopOut } from '../ui/directional';
 import { Dialog, Menu, MenuItem, IconButton } from '../ui/glass/GlassPrimitives';
 import { FocusTrap } from 'focus-trap-react';
-import { Navigate } from 'react-router-dom';
+import { createPath, Navigate, useLocation } from 'react-router-dom';
 import { useStore } from 'jotai';
 import { hasPendingUploadWork } from '../composer/pendingUploadSend';
 import { detachedDictationSendsAtom } from '../composer/roomInputDrafts';
@@ -279,6 +279,30 @@ const startupFailureReason = (
   return { reason: describeKnownError(t, error) ?? '', showDetail: true };
 };
 
+function StartupDialog({ children }: { children: ReactNode }) {
+  return (
+    <SplashScreen>
+      <Box
+        grow="Yes"
+        direction="Column"
+        alignItems="Center"
+        justifyContent="Center"
+        style={{ padding: config.space.S400 }}
+      >
+        <Dialog>
+          <Box
+            direction="Column"
+            gap="300"
+            style={{ padding: config.space.S400, maxWidth: toRem(440) }}
+          >
+            {children}
+          </Box>
+        </Dialog>
+      </Box>
+    </SplashScreen>
+  );
+}
+
 /**
  * The device's encryption keys are gone from this browser, and its homeserver keeps the old ones:
  * no retry can help, so the way on is a new sign-in (a new device) on the same homeserver.
@@ -297,57 +321,39 @@ function EncryptionKeysLost({ session }: { session: StoredSession }) {
   )}`;
 
   return (
-    <SplashScreen>
-      <Box
-        grow="Yes"
-        direction="Column"
-        alignItems="Center"
-        justifyContent="Center"
-        style={{ padding: config.space.S400 }}
+    <StartupDialog>
+      <Text as="h2" size="H4">
+        {t('sharedUi.clientRoot.keysLostTitle')}
+      </Text>
+      {/* A user ID has no spaces, and a long one must still wrap on a phone. */}
+      <Text role="alert" size="T300" style={{ overflowWrap: 'anywhere' }}>
+        {t('sharedUi.clientRoot.keysLost', { userId: session.userId })}
+      </Text>
+      <KitButton
+        size="lg"
+        fullWidth
+        tone="primary"
+        disabled={busy}
+        before={recovery.signingInAgain ? <Spinner size="100" variant="Primary" /> : undefined}
+        onClick={() => recovery.signInAgain(loginHref)}
       >
-        <Dialog>
-          <Box
-            direction="Column"
-            gap="300"
-            style={{ padding: config.space.S400, maxWidth: toRem(440) }}
-          >
-            <Text as="h2" size="H4">
-              {t('sharedUi.clientRoot.keysLostTitle')}
-            </Text>
-            {/* A user ID has no spaces, and a long one must still wrap on a phone. */}
-            <Text role="alert" size="T300" style={{ overflowWrap: 'anywhere' }}>
-              {t('sharedUi.clientRoot.keysLost', { userId: session.userId })}
-            </Text>
-            <KitButton
-              size="lg"
-              fullWidth
-              tone="primary"
-              disabled={busy}
-              before={
-                recovery.signingInAgain ? <Spinner size="100" variant="Primary" /> : undefined
-              }
-              onClick={() => recovery.signInAgain(loginHref)}
-            >
-              <Text as="span" size="B400">
-                {t('sharedUi.clientRoot.signInAgain')}
-              </Text>
-            </KitButton>
-            <KitButton
-              size="lg"
-              fullWidth
-              tone="critical"
-              fill="None"
-              disabled={busy}
-              onClick={recovery.removeAccount}
-            >
-              <Text as="span" size="B400">
-                {t('sharedUi.clientRoot.removeAccount')}
-              </Text>
-            </KitButton>
-          </Box>
-        </Dialog>
-      </Box>
-    </SplashScreen>
+        <Text as="span" size="B400">
+          {t('sharedUi.clientRoot.signInAgain')}
+        </Text>
+      </KitButton>
+      <KitButton
+        size="lg"
+        fullWidth
+        tone="critical"
+        fill="None"
+        disabled={busy}
+        onClick={recovery.removeAccount}
+      >
+        <Text as="span" size="B400">
+          {t('sharedUi.clientRoot.removeAccount')}
+        </Text>
+      </KitButton>
+    </StartupDialog>
   );
 }
 
@@ -694,6 +700,7 @@ function ClientSession({ session, children }: ClientSessionProps) {
 
 // The document owns the lock even when the signed-in tree temporarily unmounts.
 let liveTab: ReturnType<typeof createLiveTab> | undefined;
+let restorePath: string | undefined;
 const noSubscription = () => () => undefined;
 const starting = () => 'starting' as const;
 
@@ -701,44 +708,23 @@ function PausedTab({ tab }: { tab: ReturnType<typeof createLiveTab> }) {
   const { t } = useTranslation();
   const status = tab.getSnapshot();
   return (
-    <SplashScreen>
-      <Box
-        grow="Yes"
-        direction="Column"
-        alignItems="Center"
-        justifyContent="Center"
-        style={{ padding: config.space.S400 }}
-      >
-        <Dialog>
-          <Box
-            direction="Column"
-            gap="300"
-            style={{ padding: config.space.S400, maxWidth: toRem(440) }}
-          >
-            <Text as="h2" size="H4">
-              {t('sharedUi.clientRoot.pausedTabTitle')}
-            </Text>
-            <Text role="status" size="T300">
-              {status === 'busy'
-                ? t('sharedUi.clientRoot.pausedTabBusy')
-                : status === 'waiting'
-                  ? t('sharedUi.clientRoot.pausedTabWaiting')
-                  : t('sharedUi.clientRoot.pausedTab')}
-            </Text>
-            <KitButton
-              size="lg"
-              fullWidth
-              tone="primary"
-              onClick={() => tab.bid(status === 'busy')}
-            >
-              {status === 'busy'
-                ? t('sharedUi.clientRoot.useHereAnyway')
-                : t('sharedUi.clientRoot.useHere')}
-            </KitButton>
-          </Box>
-        </Dialog>
-      </Box>
-    </SplashScreen>
+    <StartupDialog>
+      <Text as="h2" size="H4">
+        {t('sharedUi.clientRoot.pausedTabTitle')}
+      </Text>
+      <Text role="status" size="T300">
+        {status === 'busy'
+          ? t('sharedUi.clientRoot.pausedTabBusy')
+          : status === 'waiting'
+            ? t('sharedUi.clientRoot.pausedTabWaiting')
+            : t('sharedUi.clientRoot.pausedTab')}
+      </Text>
+      <KitButton size="lg" fullWidth tone="primary" onClick={() => tab.bid(status === 'busy')}>
+        {status === 'busy'
+          ? t('sharedUi.clientRoot.useHereAnyway')
+          : t('sharedUi.clientRoot.useHere')}
+      </KitButton>
+    </StartupDialog>
   );
 }
 
@@ -749,7 +735,7 @@ function PausedTab({ tab }: { tab: ReturnType<typeof createLiveTab> }) {
 export function ClientRoot({ children }: { children: ReactNode }) {
   const session = useActiveSession();
   const sessionId = session?.sessionId;
-  const { hashRouter } = useClientConfig();
+  const path = createPath(useLocation());
   const store = useStore();
   const [tab, setTab] = useState(liveTab);
   const status = useSyncExternalStore(
@@ -764,26 +750,21 @@ export function ClientRoot({ children }: { children: ReactNode }) {
       (previous) => {
         const active = getActiveSession();
         if (active && active.sessionId !== previous) {
-          const { redirectTo } = resolveRootRouteRedirect(window.location.href, active);
-          window.history.replaceState(
-            window.history.state,
-            '',
-            `${getOriginBaseUrl(hashRouter)}${redirectTo}`
-          );
-          leavePage(undefined, { tabHandoff: true });
-          return false;
+          restorePath = resolveRootRouteRedirect(window.location.href, active).redirectTo;
         }
         try {
           installIndexedDbLossRecovery();
         } catch {
           // The optional sentinel must not block startup.
         }
-        return true;
       },
       () => getActiveSession()?.sessionId ?? sessionId
     );
     setTab(liveTab);
-  }, [hashRouter, sessionId]);
+  }, [sessionId]);
+  useEffect(() => {
+    if (status === 'live' && path === restorePath) restorePath = undefined;
+  }, [path, status]);
   useEffect(() => {
     if (status !== 'live') return undefined;
     const warn = (event: BeforeUnloadEvent) => {
@@ -802,6 +783,8 @@ export function ClientRoot({ children }: { children: ReactNode }) {
   if (!session) return <Navigate to={getLoginPath()} replace />;
   if (!tab || status === 'starting') return <MindRoomSplashScreen />;
   if (status !== 'live') return <PausedTab tab={tab} />;
+  // Change the route without reloading, which would give up the newly acquired lock.
+  if (restorePath && path !== restorePath) return <Navigate to={restorePath} replace />;
   return (
     <ClientSession key={session.sessionId} session={session}>
       {children}

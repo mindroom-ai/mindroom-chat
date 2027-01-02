@@ -32,7 +32,7 @@ const show = (value: boolean) => {
   document.dispatchEvent(new Event('visibilitychange'));
 };
 const start = (sessionId = 'alice') => {
-  const onLive = vi.fn(() => true);
+  const onLive = vi.fn();
   const tab = createLiveTab(locks as unknown as LockManager, sessionId, onLive);
   return { ...tab, onLive, channel: Channel.latest };
 };

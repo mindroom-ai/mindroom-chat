@@ -26,7 +26,7 @@ export const clearPausedTab = (): void => {
 export const createLiveTab = (
   locks: LockManager | undefined,
   sessionId: string,
-  onLive: (previousSessionId: string) => boolean,
+  onLive: (previousSessionId: string) => void,
   activeSessionId = () => sessionId
 ) => {
   let status: Status = 'starting';
@@ -56,7 +56,8 @@ export const createLiveTab = (
   };
   const goLive = () => {
     clearPausedTab();
-    if (onLive(locks ? (marked ?? sessionId) : sessionId)) update('live');
+    onLive(locks ? (marked ?? sessionId) : sessionId);
+    update('live');
     // Only the browser can release ownership, when the document goes away.
     return new Promise<never>(() => undefined);
   };
