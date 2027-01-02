@@ -1,0 +1,130 @@
+import { expect, test, type BrowserContext, type Page } from '@playwright/test';
+import { activeAccountButton, chooseFromAccountMenu, loginWithPassword } from '../helpers/auth';
+import { createRoom } from '../helpers/createRoom';
+import {
+  DISPOSABLE_HOMESERVER as HOMESERVER,
+  disposableHomeserverIsUp,
+  registerDisposableUser,
+} from '../helpers/disposableAccounts';
+import { sendRoomMessage, sendThreadInRoom, threadRelation } from '../helpers/matrix';
+import { threadPath } from '../helpers/threadHistory';
+import { onWebKitPage, WEBKIT_EXECUTABLE } from '../helpers/webkit';
+
+const PASSWORD = 'live-tab-spec-password';
+const PAUSED_TITLE = 'Chat is paused in this tab';
+const paused = (page: Page) => page.getByRole('heading', { name: PAUSED_TITLE });
+const useHere = (page: Page) => page.getByRole('button', { name: 'Use here', exact: true });
+
+const oneLiveTab = async (context: BrowserContext, first: Page, engine: string) => {
+  const run = `${engine}_${Date.now().toString(36)}`;
+  const alice = await registerDisposableUser(`live_a_${run}`, PASSWORD);
+  const bob = await registerDisposableUser(`live_b_${run}`, PASSWORD);
+  const roomId = await createRoom(HOMESERVER, alice.accessToken, { name: 'Alice’s desk' });
+  const bobRoom = await createRoom(HOMESERVER, bob.accessToken, { name: 'Bob’s desk' });
+  const thread = await sendThreadInRoom(HOMESERVER, alice.accessToken, roomId, {
+    rootBody: 'Today’s work',
+    replyBody: 'Start in this thread',
+  });
+  const path = threadPath(roomId, thread.rootId);
+  const reply = (page: Page) => page.locator(`[data-message-id="${thread.replyId}"]`);
+
+  const syncs = new Map<Page, number>();
+  const trackSync = (page: Page) => {
+    page.on('request', (request) => {
+      if (/\/_matrix\/client\/[^/]+\/sync$/.test(new URL(request.url()).pathname)) {
+        syncs.set(page, (syncs.get(page) ?? 0) + 1);
+      }
+    });
+  };
+  trackSync(first);
+  await loginWithPassword(first, { homeserver: HOMESERVER, ...bob });
+  await first.goto(`/home/${encodeURIComponent(bobRoom)}`);
+  await expect(first.getByText('Bob’s desk', { exact: true }).first()).toBeVisible();
+  await chooseFromAccountMenu(first, 'Add account');
+  await loginWithPassword(first, { homeserver: HOMESERVER, ...alice, addAccount: true });
+  await first.goto(path);
+  await expect(reply(first)).toBeVisible({ timeout: 60_000 });
+
+  const openBehind = async () => {
+    const tab = await context.newPage();
+    trackSync(tab);
+    await tab.addInitScript(() => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+    });
+    await tab.goto(path);
+    await expect(paused(tab)).toBeVisible();
+    return tab;
+  };
+  const [second, third, fourth] = await Promise.all([openBehind(), openBehind(), openBehind()]);
+  expect([second, third, fourth].map((tab) => syncs.get(tab) ?? 0)).toEqual([0, 0, 0]);
+
+  await useHere(second).click();
+  await expect(reply(second)).toBeVisible({ timeout: 60_000 });
+  await expect(second).toHaveURL((url) => url.searchParams.get('threadId') === thread.rootId);
+  await expect(paused(first)).toBeVisible();
+  await expect(paused(third)).toBeVisible();
+  await expect(paused(fourth)).toBeVisible();
+  expect(
+    await Promise.all(
+      [first, second, third, fourth].map((tab) => activeAccountButton(tab).isVisible())
+    )
+  ).toEqual([false, true, false, false]);
+
+  const before = [first, second, third, fourth].map((tab) => syncs.get(tab) ?? 0);
+  const message = await sendRoomMessage(HOMESERVER, alice.accessToken, roomId, {
+    msgtype: 'm.text',
+    body: 'Only the live tab syncs this reply',
+    ...threadRelation(thread.rootId),
+  });
+  await expect(second.locator(`[data-message-id="${message}"]`)).toBeVisible();
+  await expect.poll(() => syncs.get(second) ?? 0).toBeGreaterThan(before[1] ?? 0);
+  expect([first, third, fourth].map((tab) => syncs.get(tab) ?? 0)).toEqual([before[0], 0, 0]);
+
+  const composer = second.locator('[data-editable-name="RoomInput"]').last();
+  await composer.evaluate((node) => {
+    const data = new DataTransfer();
+    data.items.add(new File(['unsaved work'], 'unsaved.txt', { type: 'text/plain' }));
+    node.dispatchEvent(
+      new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: data })
+    );
+  });
+  await expect(second.getByText('unsaved.txt', { exact: true })).toBeVisible();
+  await third.evaluate(() => {
+    Object.defineProperty(document, 'visibilityState', { value: 'visible' });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  const force = third.getByRole('button', { name: 'Use here anyway' });
+  await expect(force).toBeVisible();
+  await expect(second.getByText('unsaved.txt', { exact: true })).toBeVisible();
+  await expect(activeAccountButton(second)).toBeVisible();
+  await force.click();
+  await expect(reply(third)).toBeVisible({ timeout: 60_000 });
+  await expect(paused(second)).toBeVisible();
+
+  await chooseFromAccountMenu(third, new RegExp(`Switch to account .*${bob.username}`));
+  await expect(activeAccountButton(third)).toHaveAccessibleName(new RegExp(bob.username));
+  await useHere(first).click();
+  await expect(activeAccountButton(first)).toHaveAccessibleName(new RegExp(bob.username), {
+    timeout: 60_000,
+  });
+  await expect(first.getByText('Bob’s desk', { exact: true }).first()).toBeVisible();
+  await expect(first).not.toHaveURL((url) => decodeURIComponent(url.pathname).includes(roomId));
+  await chooseFromAccountMenu(first, new RegExp(`Switch to account .*${alice.username}`));
+  await expect(activeAccountButton(first)).toHaveAccessibleName(new RegExp(alice.username));
+};
+
+test.beforeEach(async () => {
+  test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${HOMESERVER}`);
+  test.setTimeout(300_000);
+});
+
+test('four tabs hand off one live Matrix client (Chromium)', async ({ context, page }) => {
+  await oneLiveTab(context, page, 'chromium');
+});
+
+test('four tabs hand off one live Matrix client (WebKit)', async ({ baseURL }) => {
+  test.skip(!WEBKIT_EXECUTABLE, 'Set PLAYWRIGHT_WEBKIT_EXECUTABLE to Playwright’s WebKit');
+  await onWebKitPage({ baseURL, viewport: { width: 1280, height: 800 } }, (page) =>
+    oneLiveTab(page.context(), page, 'webkit')
+  );
+});

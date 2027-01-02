@@ -11,8 +11,8 @@ import { DISPOSABLE_HOMESERVER as HOMESERVER } from '../helpers/disposableAccoun
 // carries sound both ways (encrypted too), mutes from the floating window's bar, shows video,
 // survives a reload and closes its window when it ends; a group
 // room whose admin lets members call, with a shared screen; leftover memberships withdrawn at
-// start; a second tab of the same session, which answers busy (on Join, on two Joins at the same
-// moment, and on a ring's Answer); a call to a MindRoom agent, which runs in the agent call room
+// start; a live call that blocks a tab handoff unless forced; a call to a MindRoom agent,
+// which runs in the agent call room
 // with the conversation as its origin; an encrypted agent call whose agent hears the caller
 // although the session's own send of the caller's key fails, and again when called again; a call
 // whose panel could not load, ended from that panel's failure view; a call that ends when its
@@ -746,7 +746,7 @@ test.describe('calls', () => {
       .toEqual({});
   });
 
-  test("a second tab of the same session answers busy and leaves the first tab's call alone", async ({
+  test('a live call blocks tab handoff unless forced and does not resume after handoff', async ({
     browser,
   }) => {
     const alice = await register(`alicet${RUN}`, 'Alice Tabs');
@@ -760,174 +760,23 @@ test.describe('calls', () => {
       timeout: 60_000,
     });
 
-    // The same session in another tab shares the device, and with it the call membership.
     const secondTab = await firstTab.context().newPage();
-    await openRoom(secondTab, roomId);
-    await secondTab.locator('[data-room-call-button]').click();
-    await expect(callPanel(secondTab)).toContainText('1 person in the call', { timeout: 30_000 });
-    await callPanel(secondTab).getByRole('button', { name: 'Join', exact: true }).click();
-    await expect(callPanel(secondTab)).toContainText('Already in another call', {
-      timeout: 30_000,
+    await secondTab.addInitScript(() => {
+      Object.defineProperty(document, 'visibilityState', { value: 'visible' });
     });
-
-    // The first tab's membership stays: it was not withdrawn to make room for the second tab.
-    const { devices } = await matrix<{ devices: { device_id: string }[] }>('/devices', {
-      token: alice.token,
-    });
-    const { device_id: apiDevice } = await matrix<{ device_id: string }>('/account/whoami', {
-      token: alice.token,
-    });
-    const browserDevice = devices.find((device) => device.device_id !== apiDevice)?.device_id;
-    const membership = () =>
-      matrix<Record<string, unknown>>(
-        `/rooms/${encodeURIComponent(
-          roomId
-        )}/state/org.matrix.msc3401.call.member/${encodeURIComponent(
-          `_${alice.userId}_${defined(browserDevice, "the browser's device")}_m.call`
-        )}`,
-        { token: alice.token }
-      );
-    await secondTab.waitForTimeout(3_000);
-    expect(await membership()).toMatchObject({ device_id: browserDevice });
+    await secondTab.goto(firstTab.url());
+    const force = secondTab.getByRole('button', { name: 'Use here anyway' });
+    await expect(force).toBeVisible();
     await expect(tileOf(firstTab, alice.userId)).toHaveAttribute('data-connected', 'true');
-    await callPanel(firstTab).getByRole('button', { name: 'End' }).click();
-  });
+    await force.click();
+    await expect(secondTab.locator('[data-room-call-button]')).toBeVisible({ timeout: 60_000 });
 
-  test('two tabs of the same session that press Join at the same moment: one joins, the other answers busy', async ({
-    browser,
-  }) => {
-    const alice = await register(`alicej${RUN}`, 'Alice Join');
-    const bob = await register(`bobj${RUN}`, 'Bob Join');
-    const roomId = await createDirectChat(alice, bob, false);
-    const firstTab = await signIn(browser, `alicej${RUN}`);
-    const secondTab = await firstTab.context().newPage();
-    const tabs = [firstTab, secondTab];
-    for (const tab of tabs) {
-      // eslint-disable-next-line no-await-in-loop
-      await openRoom(tab, roomId);
-      // eslint-disable-next-line no-await-in-loop
-      await tab.locator('[data-room-call-button]').click();
-      // eslint-disable-next-line no-await-in-loop
-      await expect(callPanel(tab).getByRole('button', { name: 'Join', exact: true })).toBeEnabled({
-        timeout: 30_000,
-      });
-    }
-
-    // Both press Join at the same agreed moment, within a millisecond or so of each other.
-    const at = Date.now() + 1_500;
-    await Promise.all(
-      tabs.map((tab) =>
-        tab.evaluate(async (moment) => {
-          const join = [
-            ...document.querySelectorAll<HTMLButtonElement>('[data-testid="call-panel"] button'),
-          ].find((button) => button.textContent?.trim() === 'Join');
-          if (!join) throw new Error('no Join button');
-          while (Date.now() < moment) {
-            // eslint-disable-next-line no-await-in-loop
-            await new Promise((resolve) => {
-              setTimeout(resolve, 0);
-            });
-          }
-          join.click();
-        }, at)
-      )
-    );
-
-    // Counted, not read: the busy tab shows no tile at all.
-    const connected = async () => {
-      const counts = await Promise.all(
-        tabs.map(async (tab) =>
-          tab.locator(`[data-call-tile="${alice.userId}"][data-connected="true"]`).count()
-        )
-      );
-      return counts.reduce((sum, count) => sum + count, 0);
-    };
-    await expect.poll(connected, { timeout: 60_000 }).toBe(1);
-    const busyTabs = async () =>
-      Promise.all(
-        tabs.map(async (tab) => callPanel(tab).getByText('Already in another call').isVisible())
-      );
-    await expect.poll(async () => (await busyTabs()).filter(Boolean).length).toBe(1);
-    const busy = await busyTabs();
-    // A while later still one call: the busy tab did not join on top of the other.
-    await firstTab.waitForTimeout(3_000);
-    expect(await connected()).toBe(1);
-    const inCall = defined(tabs[busy.indexOf(false)], 'the tab in the call');
-    await callPanel(inCall).getByRole('button', { name: 'End' }).click();
-  });
-
-  test('answering a ring in a second tab while the first is in a call says so in the call panel', async ({
-    browser,
-  }) => {
-    const alice = await register(`alicer${RUN}`, 'Alice Ring');
-    const bob = await register(`bobr${RUN}`, 'Bob Ring');
-    const carol = await register(`carolr${RUN}`, 'Carol Ring');
-    const bobRoom = await createDirectChat(alice, bob, false);
-    const carolRoom = await createDirectChat(alice, carol, false);
-    const firstTab = await signIn(browser, `alicer${RUN}`);
-    await openRoom(firstTab, bobRoom);
-    await firstTab.locator('[data-room-call-button]').click();
-    await callPanel(firstTab).getByRole('button', { name: 'Join', exact: true }).click();
-    await expect(tileOf(firstTab, alice.userId)).toHaveAttribute('data-connected', 'true', {
-      timeout: 60_000,
-    });
-    const secondTab = await firstTab.context().newPage();
-    await secondTab.goto('/home/');
-
-    // Carol calls Alice from another client: her membership, then a ring that mentions Alice.
-    const { device_id: carolDevice } = await matrix<{ device_id: string }>('/account/whoami', {
-      token: carol.token,
-    });
-    await matrix(
-      `/rooms/${encodeURIComponent(
-        carolRoom
-      )}/state/org.matrix.msc3401.call.member/${encodeURIComponent(
-        `_${carol.userId}_${carolDevice}_m.call`
-      )}`,
-      {
-        token: carol.token,
-        method: 'PUT',
-        body: {
-          application: 'm.call',
-          call_id: '',
-          scope: 'm.room',
-          device_id: carolDevice,
-          expires: 14_400_000,
-          focus_active: { type: 'livekit', focus_selection: 'oldest_membership' },
-          foci_preferred: [],
-        },
-      }
-    );
-    await matrix(
-      `/rooms/${encodeURIComponent(carolRoom)}/send/org.matrix.msc4075.rtc.notification/ring${RUN}`,
-      {
-        token: carol.token,
-        method: 'PUT',
-        body: {
-          notification_type: 'ring',
-          'm.mentions': { user_ids: [alice.userId] },
-          sender_ts: Date.now(),
-          lifetime: 60_000,
-        },
-      }
-    );
-
-    const ring = secondTab.getByRole('alertdialog', { name: 'Incoming Call' });
-    await expect(ring).toBeVisible({ timeout: 60_000 });
-    await ring.getByRole('button', { name: 'Answer' }).click();
-
-    // The second tab opens Carol's room with its call panel, which says why the call did not
-    // start and offers Join again; the first tab's call goes on.
-    await expect(callPanel(secondTab)).toContainText('Carol Ring', { timeout: 30_000 });
-    await expect(callPanel(secondTab)).toContainText('Already in another call', {
-      timeout: 30_000,
-    });
+    await firstTab.getByRole('button', { name: 'Use here', exact: true }).click();
+    await firstTab.locator('[data-room-call-button]').click({ timeout: 60_000 });
     await expect(
-      callPanel(secondTab).getByRole('button', { name: 'Join', exact: true })
-    ).toBeVisible();
-    await expect(ring).toHaveCount(0);
-    await expect(tileOf(firstTab, alice.userId)).toHaveAttribute('data-connected', 'true');
-    await callPanel(firstTab).getByRole('button', { name: 'End' }).click();
+      callPanel(firstTab).getByRole('button', { name: 'Join', exact: true })
+    ).toBeEnabled();
+    await expect(tileOf(firstTab, alice.userId)).toHaveCount(0);
   });
 
   test("an agent hears the caller although the session's own send of the caller's key fails, and again when called again", async ({

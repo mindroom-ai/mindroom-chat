@@ -12,13 +12,7 @@ import {
 import { recordStartFailures } from '../helpers/startFailures';
 import { onWebKitPage, WEBKIT_EXECUTABLE } from '../helpers/webkit';
 
-// Two tabs of one browser with two accounts (L5-F027). Switching the account in one tab makes
-// the other tab follow; logging the active account out in one tab moves both to the remaining
-// account. Neither tab may show "Failed to start account" or the failed screen on the way, not
-// even for a moment (the shell helpers would press Retry and hide it). Chromium runs at a quarter
-// of the CPU, as a slow laptop does, which widens the windows in which the tabs start the same
-// account at once. Runs in Chromium and, when PLAYWRIGHT_WEBKIT_EXECUTABLE names Playwright's
-// WebKit, in WebKit, against the disposable homeserver.
+// Hand off after account switches and logout, without a failed client startup.
 const PASSWORD = 'two-tabs-account-change-password';
 const RUN = Date.now().toString(36);
 const ROUNDS = 3;
@@ -44,7 +38,10 @@ const switchTo = async (page: Page, user: DisposableUser) => {
   await chooseFromAccountMenu(page, new RegExp(`Switch to account .*${user.username}`));
 };
 
-const bothTabsFollow = async (context: BrowserContext, browserName: string) => {
+const handOffAcrossAccountChanges = async (context: BrowserContext, browserName: string) => {
+  await context.addInitScript(() => {
+    Object.defineProperty(document, 'visibilityState', { value: 'visible' });
+  });
   const failures = await recordStartFailures(context);
   const pageErrors: string[] = [];
   context.on('page', (page) => {
@@ -76,23 +73,30 @@ const bothTabsFollow = async (context: BrowserContext, browserName: string) => {
     }
   }
 
+  const move = async (from: Page, to: Page, user: DisposableUser, roomName: string) => {
+    await to.getByRole('button', { name: 'Use here', exact: true }).click();
+    await expectShellOf(to, user, roomName);
+    await expect(from.getByRole('heading', { name: 'Chat is paused in this tab' })).toBeVisible();
+  };
+
   for (let round = 1; round <= ROUNDS; round += 1) {
     // eslint-disable-next-line no-await-in-loop
-    await switchTo(one, first);
+    await switchTo(two, first);
     // eslint-disable-next-line no-await-in-loop
-    await Promise.all([expectShellOf(one, first, firstRoom), expectShellOf(two, first, firstRoom)]);
+    await expectShellOf(two, first, firstRoom);
     // eslint-disable-next-line no-await-in-loop
-    await switchTo(two, second);
+    await move(two, one, first, firstRoom);
     // eslint-disable-next-line no-await-in-loop
-    await Promise.all([
-      expectShellOf(one, second, secondRoom),
-      expectShellOf(two, second, secondRoom),
-    ]);
+    await switchTo(one, second);
+    // eslint-disable-next-line no-await-in-loop
+    await expectShellOf(one, second, secondRoom);
+    // eslint-disable-next-line no-await-in-loop
+    await move(one, two, second, secondRoom);
   }
 
-  // The second account signs out in the second tab: both tabs go on with the first one.
   await logoutActiveAccount(two);
-  await Promise.all([expectShellOf(one, first, firstRoom), expectShellOf(two, first, firstRoom)]);
+  await expectShellOf(two, first, firstRoom);
+  await move(two, one, first, firstRoom);
   // A failure that shows only after the shell came back would be missed without some time.
   await one.waitForTimeout(5_000);
 
@@ -104,25 +108,23 @@ const bothTabsFollow = async (context: BrowserContext, browserName: string) => {
   expect(pageErrors.filter((message) => !/due to access control checks/.test(message))).toEqual([]);
 };
 
-test('a tab follows an account switch or logout in another tab without failing (Chromium)', async ({
+test('a paused tab takes over after an account switch or logout (Chromium)', async ({
   browser,
   browserName,
 }) => {
   test.setTimeout(420_000);
   const context = await browser.newContext();
   try {
-    await bothTabsFollow(context, browserName);
+    await handOffAcrossAccountChanges(context, browserName);
   } finally {
     await context.close();
   }
 });
 
-test('a tab follows an account switch or logout in another tab without failing (WebKit)', async ({
-  baseURL,
-}) => {
+test('a paused tab takes over after an account switch or logout (WebKit)', async ({ baseURL }) => {
   test.skip(!WEBKIT_EXECUTABLE, 'Set PLAYWRIGHT_WEBKIT_EXECUTABLE to Playwright’s WebKit');
   test.setTimeout(420_000);
   await onWebKitPage({ viewport: { width: 1024, height: 768 }, baseURL }, (page) =>
-    bothTabsFollow(page.context(), 'webkit')
+    handOffAcrossAccountChanges(page.context(), 'webkit')
   );
 });

@@ -14,37 +14,13 @@ import {
   disposableHomeserverIsUp,
 } from '../helpers/disposableAccounts';
 
-// Two tabs of one session share a device: each runs its own sync loop and its own Rust crypto
-// machine over the same IndexedDB crypto store, with nothing coordinating them (R7-01). This
-// client keeps that, as MindRoom Chat does (e2e/account/account-multitab.spec.ts), so this spec checks
-// that it costs no messages: Alice has the room open in two tabs while Bob, on his own device,
-// writes to her in an encrypted room. Messages go every way while both tabs stay open, again
-// after one tab reloads, and again after Bob signs in on a second device (a new Olm session
-// with Alice's device, started from one of her one-time keys). Every message must decrypt in
-// both of Alice's tabs and on Bob's devices, and no Megolm message index may carry two of
-// Alice's messages (read from the ciphertexts on the server). The test writes what each page saw
-// (rows it could not decrypt, crypto console lines, the shared store's sizes) to
-// `crypto-evidence.json` in its output directory. Needs the slot homeserver:
-//   scripts/e2e-slot.sh <slot> --preview npx playwright test e2e/account/two-tabs-encrypted.spec.ts
-//
-// Two of these checks fail today (workstream A1, 2026-11-04; full evidence in the A1 report,
-// .baspowers/sdd/2026-11-03-m2-core-parity/A1-report.md), and the spec expects exactly those, so
-// any other failure fails it. Over 10 runs:
-// - 10 of 10: the two tabs encrypt with one shared outbound Megolm session, each from its own
-//   copy of the ratchet, so two of Alice's messages go out under the same message index (the
-//   same message key). The spec requires a reused index; once tabs of one session no longer run
-//   two crypto machines at once, that check fails and must then require none.
-// - 2 of 10: Bob's new device claims a one-time key that neither tab holds any more ("Failed to
-//   create a new Olm session from a pre-key message: InboundCreation(MissingOneTimeKey(..))" in
-//   both tabs), so its room key is lost and its message never decrypts for Alice, not even
-//   after minutes; in 2 more runs one tab lacked the key and the other still had it. A tab that
-//   logged the missing key may miss the new device's messages; nothing else may go unread.
+// Alice hands off between tabs of one session while Bob sends from separate devices.
+// Every live reader can decrypt new messages, and Alice never reuses a Megolm index.
 const PASSWORD = 'two-tabs-spec-password';
 // Long enough for a busy machine; a message that never decrypts fails after it.
 const READ_TIMEOUT_MS = 30_000;
 /** Bob's second device, which signs in last and claims one of the shared device's one-time keys. */
 const NEW_DEVICE = 'bob device 2';
-const MISSING_KEY = /MissingOneTimeKey/;
 // Each message in the timeline is one row, so the whole conversation stays rendered.
 test.use({ viewport: { width: 1440, height: 1600 } });
 
@@ -116,13 +92,17 @@ const signedIn = async (context: BrowserContext, username: string): Promise<Page
   return page;
 };
 
-/** Opens the room in the Full view, where each message is its own row. */
-const openFullRoom = async (page: Page, roomId: string) => {
-  await page.goto(`/home/${encodeURIComponent(roomId)}/`);
+/** Selects the Full view, where each message is its own row. */
+const showFullRoom = async (page: Page) => {
   const viewSwitch = page.locator('[data-room-view-switch]');
   await expect(viewSwitch).toBeVisible({ timeout: 60_000 });
   if ((await viewSwitch.getAttribute('aria-pressed')) === 'true') await viewSwitch.click();
   await expect(page.locator('[data-editable-name="RoomInput"]')).toBeVisible();
+};
+
+const openFullRoom = async (page: Page, roomId: string) => {
+  await page.goto(`/home/${encodeURIComponent(roomId)}/`);
+  await showFullRoom(page);
 };
 
 /** The expected texts a page does not show yet, and the rows it could not decrypt. */
@@ -167,7 +147,6 @@ const storeSizes = (page: Page) =>
     return sizes;
   });
 
-/** What one reader showed after one step; `joinedLate` readers hold no keys for older rows. */
 /**
  * The message index of a Megolm ciphertext: a version byte (3), then field 1 (tag 0x08) as a
  * varint. Undefined when the bytes do not start that way.
@@ -229,7 +208,9 @@ type Phase = {
 const failedStep = ({ missing, unreadable, joinedLate }: Phase) =>
   missing.length > 0 || (!joinedLate && unreadable.length > 0);
 
-test('two tabs of one session read every message of an encrypted room', async ({ browser }) => {
+test('an encrypted room stays readable across tab handoffs without reusing indexes', async ({
+  browser,
+}) => {
   test.skip(
     !(await disposableHomeserverIsUp()),
     `No homeserver at ${HOMESERVER}; run \`just hs-up\``
@@ -249,13 +230,26 @@ test('two tabs of one session read every message of an encrypted room', async ({
   };
 
   const aliceContext = await context(browser);
+  await aliceContext.addInitScript(() => {
+    Object.defineProperty(document, 'visibilityState', { value: 'visible' });
+  });
   const firstTab = watch('alice tab 1', await signedIn(aliceContext, alice.username), 0);
   await openFullRoom(firstTab.page, roomId);
   const secondTab = watch('alice tab 2', await aliceContext.newPage(), 0);
-  await openFullRoom(secondTab.page, roomId);
   const bobPhone = watch('bob device 1', await signedIn(await context(browser), bob.username), 0);
   await openFullRoom(bobPhone.page, roomId);
-  const readers = [firstTab, secondTab, bobPhone];
+  const readers = [firstTab, bobPhone];
+  const handoff = async (from: Reader, to: Reader) => {
+    if (to.page.url() === 'about:blank') await openFullRoom(to.page, roomId);
+    else {
+      await to.page.getByRole('button', { name: 'Use here', exact: true }).click();
+      await showFullRoom(to.page);
+    }
+    await expect(
+      from.page.getByRole('heading', { name: 'Chat is paused in this tab' })
+    ).toBeVisible();
+    readers[0] = to;
+  };
 
   /** Every reader shows the messages it can read, and no row it could not decrypt. */
   const everyoneReads = async (phase: string) => {
@@ -277,16 +271,6 @@ test('two tabs of one session read every message of an encrypted room', async ({
     }
   };
 
-  /**
-   * The known one-time key loss: one of Alice's tabs logged the missing key, and all it cannot
-   * read are the messages of Bob's new device (their rows show as undecryptable).
-   */
-  const knownKeyLoss = ({ reader, missing }: Phase) =>
-    reader.startsWith('alice tab') &&
-    missing.length > 0 &&
-    missing.every((text) => text.includes(`from ${NEW_DEVICE} `)) &&
-    readers.some((tab) => tab.name === reader && tab.log.some((line) => MISSING_KEY.test(line)));
-
   /** One message from the reader, then every reader must show it before the next one. */
   const say = async (from: Reader, phase: string) => {
     const text = `${phase} ${messages.length + 1} from ${from.name} ${run}`;
@@ -300,19 +284,13 @@ test('two tabs of one session read every message of an encrypted room', async ({
   };
 
   try {
-    // Both tabs open: each of them writes, and Bob answers each.
-    await say(firstTab, 'open');
-    await say(bobPhone, 'open');
-    await say(secondTab, 'open');
-    await say(bobPhone, 'open');
-
-    // The second tab starts a new crypto machine on the store the first tab kept writing to.
-    await secondTab.page.reload();
-    await openFullRoom(secondTab.page, roomId);
-    await everyoneReads('reloaded');
-    await say(secondTab, 'reloaded');
-    await say(bobPhone, 'reloaded');
-    await say(firstTab, 'reloaded');
+    await say(firstTab, 'first tab');
+    await say(bobPhone, 'first tab');
+    await handoff(firstTab, secondTab);
+    await say(secondTab, 'second tab');
+    await say(bobPhone, 'second tab');
+    await handoff(secondTab, firstTab);
+    await say(firstTab, 'back in first tab');
 
     // Bob's new device claims one of the shared device's one-time keys for its first message.
     const bobLaptop = watch(
@@ -324,16 +302,16 @@ test('two tabs of one session read every message of an encrypted room', async ({
     readers.push(bobLaptop);
     await say(bobLaptop, 'new device');
     await say(firstTab, 'new device');
+    await handoff(firstTab, secondTab);
     await say(secondTab, 'new device');
     await say(bobPhone, 'new device');
 
     reused = await reusedMegolmIndexes(roomId, bob.username, alice.userId);
-    const unexpected = outcomes.filter(failedStep).filter((outcome) => !knownKeyLoss(outcome));
-    expect(unexpected, 'every reader reads every message it holds a key for').toEqual([]);
     expect(
-      reused,
-      'known: two tabs reuse Megolm message indexes; once none are, require none here'
-    ).not.toEqual([]);
+      outcomes.filter(failedStep),
+      'every reader reads every message it holds a key for'
+    ).toEqual([]);
+    expect(reused, 'no Megolm message index is reused').toEqual([]);
   } finally {
     // Written on every run, so a passing run also shows that the late device's history rows
     // were seen as undecryptable (the check can see a failure); attached when one failed.
@@ -344,8 +322,10 @@ test('two tabs of one session read every message of an encrypted room', async ({
       failures: outcomes.filter(failedStep),
       reusedMegolmIndexes: reused,
       lateDeviceHistoryRows: outcomes.filter((outcome) => outcome.joinedLate).at(-1)?.unreadable,
-      store: await storeSizes(firstTab.page).catch((error: unknown) => String(error)),
-      console: Object.fromEntries(readers.map((reader) => [reader.name, reader.log])),
+      store: await storeSizes(secondTab.page).catch((error: unknown) => String(error)),
+      console: Object.fromEntries(
+        [firstTab, ...readers].map((reader) => [reader.name, reader.log])
+      ),
     };
     const file = test.info().outputPath('crypto-evidence.json');
     writeFileSync(file, JSON.stringify(evidence, null, 2));
