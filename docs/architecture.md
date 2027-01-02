@@ -300,7 +300,7 @@ Stepping is unavailable while a distinct kept thread is active.
 Back and a committed phone swipe leave the thread with the draft recoverable, while a cancelled swipe leaves the editors in place.
 If leaving a thread, switching rooms or closing a side pin tears down the editor, staged media replacements and unsent workflow answers are not restored.
 Leaving the room or thread view can stop a replacement edit before it sends, but an upload already in progress may finish and a send already issued cannot be undone.
-Changing the main thread or switching rooms in the same view can leave the side editor mounted, and its answer does not block main navigation.
+Opening another main thread, going Back or following a room link can leave the side editor mounted without its answer blocking those actions.
 Moving between a room and All threads restores the kept thread's pin and composer draft.
 An unsent workflow answer or an open message edit in the kept thread blocks pinning a different thread in its place; a recoverable draft alone does not.
 Explicitly closing the kept thread removes the pin without a navigation hold or discarding work in the main editor.

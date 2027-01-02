@@ -332,6 +332,7 @@ test('full-screen stepping waits for an inline media edit to be cancelled or sav
     await saving;
     await expect(caption).toHaveAttribute('contenteditable', 'false');
     await expectNoStep();
+    expect(editSends).toBe(0);
     const saved = waitForMessageSent();
     release();
     const savedResponse = await saved;
@@ -348,6 +349,7 @@ test('full-screen stepping waits for an inline media edit to be cancelled or sav
   await expect(caption).toHaveCount(0);
   await next();
   await expect.poll(() => openThread(page)).toBe(neighbor);
+  expect(editSends).toBe(1);
 });
 
 test('All threads steps across rooms in its opening order and returns to the reordered list', async ({

@@ -98,8 +98,10 @@ test('a cancelled swipe keeps the workflow answer and composer draft', async ({
   } finally {
     await touch('touchEnd', []);
   }
-  await expect(page.locator('[data-swipe-over-thread][data-swiping]')).toHaveCount(0);
+  await expect(page.locator('[data-swipe-over-thread]')).toHaveCount(0);
   await addressed(page, root);
+  await expect(field).toBeVisible();
+  await expect(draft).toBeVisible();
   await expect(field).toHaveValue(ANSWER);
   await expect(draft).toHaveText(DRAFT);
 });
