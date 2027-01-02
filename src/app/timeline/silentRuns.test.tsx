@@ -2590,7 +2590,13 @@ describe('silent scheduled audits', () => {
   it.each([
     { runs: 'the room forgot', left: '$live', change: (room: Room) => room.clearKnownEvents() },
     { runs: 'precede a gap', left: '', change: (room: Room) => room.resetLiveTimeline('before') },
-  ])('reopens without the runs that $runs', async ({ left, change }) => {
+    {
+      runs: 'precede a gap that was still loading on close',
+      left: '',
+      isOpen: true,
+      change: (room: Room) => room.resetLiveTimeline('before'),
+    },
+  ])('reopens without the runs that $runs', async ({ left, isOpen, change }) => {
     const { mx, room } = fixture();
     const live = run('$live', 1, {}, reference());
     room.getUnfilteredTimelineSet().addLiveEvent(live, { addToState: false });
@@ -2598,8 +2604,10 @@ describe('silent scheduled audits', () => {
     fetch.mockResolvedValue({ chunk: [wire(run('$detached', 0, {}, reference()))] });
     const first = renderHook(() => useThreadSilentRuns(room, ROOT));
     await waitFor(() => expect(first.result.current).toHaveLength(2));
+    fetch.mockReturnValue(deferPage().promise);
+    if (isOpen) act(() => change(room));
     first.unmount();
-    change(room);
+    if (!isOpen) change(room);
 
     fetch.mockRejectedValue(new Error('offline'));
     const seen = new Set<string>();

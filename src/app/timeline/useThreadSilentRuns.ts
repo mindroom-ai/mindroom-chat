@@ -108,6 +108,8 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
     const pendingRedactions = new Map<string, Set<MatrixEvent>>();
     const deleted = new Set<string>();
     const watched = new Set<MatrixEvent>();
+    // The room timeline that the rows on screen belong to, behind the live one until a gap is reloaded.
+    let timeline = room.getLiveTimeline();
     let historyComplete = false;
     let exhausted = false;
     let failed = false;
@@ -295,6 +297,7 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
     const publishHistory = (replace = false) => {
       if (!replace && !byId.size) return publishStore();
       if (replace) {
+        timeline = room.getLiveTimeline();
         visible.clear();
         releaseTargets((event) => {
           const id = event.getId();
@@ -424,8 +427,7 @@ export function useThreadSilentRuns(room: Room, threadId: string | undefined): M
       // Another view of this thread can have closed first.
       releaseOwned(room, closedRuns.get(threadId)?.owned ?? new Map());
       closedRuns.delete(threadId);
-      if (kept.size)
-        closedRuns.set(threadId, { events: [...kept], owned, timeline: room.getLiveTimeline() });
+      if (kept.size) closedRuns.set(threadId, { events: [...kept], owned, timeline });
       loader.dispose();
     };
   }, [mx, room, threadId]);
