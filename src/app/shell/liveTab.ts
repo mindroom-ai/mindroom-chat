@@ -1,6 +1,7 @@
 import { leavePage } from '../../boot/inviteFragment';
 import { accountOperationInFlight } from '../account/lifecycle/accountOperation';
 import { liveTabWouldLoseWork } from '../account/lifecycle/liveTabWork';
+import { forgetCallResume } from '../lib/callResumeStorage';
 
 export const LIVE_TAB_LOCK = 'mindroom-live-tab';
 export const PAUSED_TAB_KEY = 'mindroom.pausedTab';
@@ -10,6 +11,19 @@ type Message = { type: 'ask'; id: string; force: boolean } | { type: 'busy'; id:
 type Bid = { id: string; force: boolean; controller: AbortController; timer: number };
 
 const entryState = () => (window.history.state ?? {}) as Record<string, unknown>;
+
+const readMarker = () => {
+  const marker = entryState()[PAUSED_TAB_KEY];
+  return typeof marker === 'string' ? marker : undefined;
+};
+
+const openChannel = () => {
+  try {
+    return new BroadcastChannel(LIVE_TAB_LOCK);
+  } catch {
+    return undefined;
+  }
+};
 
 const writeMarker = (sessionId?: string) => {
   const state = { ...entryState() };
@@ -32,18 +46,10 @@ export const createLiveTab = (
   let pending: Bid | undefined;
   let superseded = false;
   const listeners = new Set<() => void>();
-  const channel =
-    locks && typeof BroadcastChannel !== 'undefined'
-      ? new BroadcastChannel(LIVE_TAB_LOCK)
-      : undefined;
-  const marker = locks && entryState()[PAUSED_TAB_KEY];
-  const marked = typeof marker === 'string' ? marker : undefined;
-  let previousSessionId = locks ? (marked ?? activeSessionId()) : undefined;
+  const channel = locks && openChannel();
   const visible = () => document.visibilityState === 'visible';
 
-  const mark = (sessionId: string | undefined) => writeMarker(sessionId ?? '');
   const update = (next: Status) => {
-    if (next === 'paused' || next === 'busy') mark(previousSessionId);
     status = next;
     listeners.forEach((listener) => listener());
   };
@@ -54,7 +60,6 @@ export const createLiveTab = (
   };
   const goLive = () => {
     cancelBid();
-    writeMarker();
     try {
       onLive();
     } catch (error) {
@@ -62,8 +67,9 @@ export const createLiveTab = (
     }
     update('live');
   };
-  const yieldTab = (sessionId: string | undefined) => {
-    mark(sessionId);
+  const yieldTab = () => {
+    if (readMarker() === undefined) writeMarker(activeSessionId() ?? '');
+    forgetCallResume();
     leavePage(undefined, { tabHandoff: true });
   };
 
@@ -75,8 +81,7 @@ export const createLiveTab = (
         if (!lock) return update('paused');
         if (superseded) {
           cancelBid();
-          // This document never opened an account. Its address still belongs to the old one.
-          yieldTab(previousSessionId);
+          yieldTab();
         } else goLive();
         return new Promise<never>(() => undefined);
       })
@@ -113,10 +118,12 @@ export const createLiveTab = (
     if (status !== 'live') superseded = true;
     else if (!message.force && (accountOperationInFlight() || liveTabWouldLoseWork()))
       channel.postMessage({ type: 'busy', id: message.id });
-    else yieldTab(activeSessionId());
+    else yieldTab();
   });
 
-  if (locks) {
+  if (channel) {
+    const marked = readMarker() !== undefined;
+    if (!marked) writeMarker(activeSessionId() ?? '');
     document.addEventListener('visibilitychange', () => {
       if (visible()) bid();
       else if (pending) {
@@ -125,9 +132,12 @@ export const createLiveTab = (
       }
     });
     window.addEventListener('pageshow', (event) => {
-      if (event.persisted && status === 'live') leavePage(undefined, { tabHandoff: true });
+      if (event.persisted && status === 'live') {
+        forgetCallResume();
+        leavePage(undefined, { tabHandoff: true });
+      }
     });
-    if (visible() && marked == null) bid();
+    if (visible() && !marked) bid();
     else request();
   } else goLive();
 
@@ -139,9 +149,9 @@ export const createLiveTab = (
     },
     bid,
     takePreviousSessionId: () => {
-      const id = previousSessionId;
-      previousSessionId = undefined;
-      return id;
+      const marker = readMarker();
+      writeMarker();
+      return marker;
     },
   };
 };

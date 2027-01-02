@@ -101,22 +101,21 @@ const oneLiveTab = async (context: BrowserContext, first: Page, engine: string) 
   await expect.poll(() => syncs.get(second) ?? 0).toBeGreaterThan(before[1] ?? 0);
   expect([first, third, fourth].map((tab) => syncs.get(tab) ?? 0)).toEqual([before[0], 0, 0]);
 
-  const composer = second.locator('[data-editable-name="RoomInput"]').last();
-  await composer.evaluate((node) => {
-    const data = new DataTransfer();
-    data.items.add(new File(['unsaved work'], 'unsaved.txt', { type: 'text/plain' }));
-    node.dispatchEvent(
-      new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: data })
-    );
-  });
-  await expect(second.getByText('unsaved.txt', { exact: true })).toBeVisible();
+  const editorText = 'A message with an unsaved edit';
+  const send = second.locator('[data-editable-name="RoomInput"]').last();
+  await send.fill(editorText);
+  await send.press('Enter');
+  await expect(second.getByText(editorText, { exact: true })).toBeVisible();
+  await send.press('ArrowUp');
+  const edit = second.getByRole('textbox', { name: 'Edit Message' });
+  await edit.fill('A change not sent yet');
   await third.evaluate(() => {
     Object.defineProperty(document, 'visibilityState', { value: 'visible' });
     document.dispatchEvent(new Event('visibilitychange'));
   });
   const force = third.getByRole('button', { name: 'Use here anyway' });
   await expect(force).toBeVisible();
-  await expect(second.getByText('unsaved.txt', { exact: true })).toBeVisible();
+  await expect(edit).toHaveText('A change not sent yet');
   await expect(activeAccountButton(second)).toBeVisible();
   await force.click();
   await expect(reply(third)).toBeVisible({ timeout: 60_000 });
@@ -160,8 +159,27 @@ const firstSignIn = async (context: BrowserContext, page: Page, engine: string) 
       return deleteDatabase.call(this, name);
     };
     new MutationObserver(() => {
-      if (document.body?.innerText.includes('Encryption keys lost')) note('Encryption keys lost');
+      const failure = document.body?.innerText.match(
+        /Encryption keys lost|Failed to start account/
+      );
+      if (failure) note(failure[0]);
     }).observe(document, { childList: true, subtree: true });
+  });
+  await page.addInitScript(() => {
+    const open = IDBFactory.prototype.open;
+    IDBFactory.prototype.open = function (name, version) {
+      if (name.includes('::matrix-sdk-crypto')) {
+        document.documentElement.setAttribute('data-opening-stores', '');
+        // Keep the real request pending by holding delivery of its success to the client.
+        const opening =
+          version === undefined ? open.call(this, name) : open.call(this, name, version);
+        opening.addEventListener('success', (event) => event.stopImmediatePropagation(), {
+          capture: true,
+        });
+        return opening;
+      }
+      return version === undefined ? open.call(this, name) : open.call(this, name, version);
+    };
   });
   await page.goto(buildLoginPath(HOMESERVER));
   const login = page.getByRole('button', { name: 'Login', exact: true });
@@ -170,13 +188,20 @@ const firstSignIn = async (context: BrowserContext, page: Page, engine: string) 
   await other.addInitScript(() => {
     Object.defineProperty(document, 'visibilityState', { value: 'hidden' });
   });
-  await other.goto(buildLoginPath(HOMESERVER));
+  await other.goto('/home/');
   await expect(paused(other)).toBeVisible();
   await page.locator('input[name="usernameInput"]').fill(account.username);
   await page.locator('input[name="passwordInput"]').fill(PASSWORD);
   await login.click();
-  await expect(activeAccountButton(page)).toBeVisible({ timeout: 30_000 });
-  await expect(paused(other)).toBeVisible({ timeout: 30_000 });
+  await expect(page).toHaveURL(/\/home\/?$/);
+  // The first tab holds its crypto startup lock before opening stores. Keep that work pending
+  // until the signed-in tab asks; the second tab must be able to start after the handoff.
+  await expect
+    .poll(() => page.evaluate(() => document.documentElement.hasAttribute('data-opening-stores')))
+    .toBe(true);
+  await hereButton(other).click();
+  await expect(activeAccountButton(other)).toBeVisible({ timeout: 60_000 });
+  await expect(paused(page)).toBeVisible({ timeout: 30_000 });
   expect(problems).toEqual([]);
 };
 

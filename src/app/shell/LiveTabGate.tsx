@@ -9,20 +9,24 @@ import { Dialog } from '../ui/glass/GlassPrimitives';
 import { KitButton } from '../ui/kit/Button';
 import { MindRoomSplashScreen } from '../ui/splash/BrandedSplashScreen';
 import { SplashScreen } from '../ui/splash/SplashScreen';
+import { leavePage } from '../../boot/inviteFragment';
 import { createLiveTab } from './liveTab';
 
 let liveTab: ReturnType<typeof createLiveTab> | undefined;
 export const startLiveTab = () =>
   (liveTab ??= createLiveTab(
-    isBundledApp() || isAuxiliaryWindowPath(window.location.pathname ?? '')
-      ? undefined
-      : navigator.locks,
+    isBundledApp() || isAuxiliaryWindowPath(window.location.pathname) ? undefined : navigator.locks,
     () => getActiveSession()?.sessionId,
     installIndexedDbLossRecovery
   ));
 export const takePreviousTabSession = () => liveTab?.takePreviousSessionId();
 const subscribe = (listener: () => void) => liveTab?.subscribe(listener) ?? (() => undefined);
 const getSnapshot = () => liveTab?.getSnapshot() ?? 'starting';
+
+export const reloadPausedTab = () => {
+  const status = getSnapshot();
+  if (status === 'paused' || status === 'busy') leavePage();
+};
 
 export function LiveTabGate({ children }: { children: ReactNode }) {
   const { t } = useTranslation();

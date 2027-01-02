@@ -1,6 +1,4 @@
 // @vitest-environment jsdom
-import { act, renderHook } from '@testing-library/react';
-import { useMessageEditDraft } from '../messages/edit/useMessageEditDraft';
 import { createStore } from 'jotai';
 import { EventStatus, type MatrixClient, type MatrixEvent, type Room } from 'matrix-js-sdk';
 import { describe, expect, it, vi } from 'vitest';
@@ -49,20 +47,6 @@ describe('reloadWouldLoseWork', () => {
       { type: 'paragraph', children: [{ text: 'Hi' }] },
     ]);
     expect(reloadWouldLoseWork(store, client({ room: [null, EventStatus.SENT] }))).toBe(false);
-    expect(reloadWouldLoseWork(store, undefined)).toBe(false);
-  });
-
-  it('loses an open message edit until it closes or unmounts', () => {
-    const store = createStore();
-    const room = { on: vi.fn(), removeListener: vi.fn() } as unknown as Room;
-    const { result, unmount } = renderHook(() => useMessageEditDraft(room));
-    expect(reloadWouldLoseWork(store, undefined)).toBe(false);
-    act(() => result.current.setEditingEventId('$event'));
-    expect(reloadWouldLoseWork(store, undefined)).toBe(true);
-    act(() => result.current.editDraft?.onDone());
-    expect(reloadWouldLoseWork(store, undefined)).toBe(false);
-    act(() => result.current.setEditingEventId('$other'));
-    unmount();
     expect(reloadWouldLoseWork(store, undefined)).toBe(false);
   });
 

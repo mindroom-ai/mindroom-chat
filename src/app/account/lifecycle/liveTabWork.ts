@@ -1,11 +1,8 @@
-let registration: { check: () => boolean } | undefined;
+const checks = new Set<() => boolean>();
 
-export const liveTabWouldLoseWork = () => registration?.check() ?? false;
+export const liveTabWouldLoseWork = () => [...checks].some((check) => check());
 
 export const watchLiveTabWork = (check: () => boolean) => {
-  const work = { check };
-  registration = work;
-  return () => {
-    if (registration === work) registration = undefined;
-  };
+  checks.add(check);
+  return () => void checks.delete(check);
 };

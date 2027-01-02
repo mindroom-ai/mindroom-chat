@@ -57,6 +57,7 @@ describe('one live tab', () => {
     vi.stubGlobal('BroadcastChannel', Channel);
     locks = fakeWebLocks();
     history.replaceState(null, '', '/');
+    sessionStorage.clear();
     vi.mocked(leavePage).mockClear();
   });
   afterEach(() => {
@@ -121,6 +122,54 @@ describe('one live tab', () => {
     expect(pasted.takePreviousSessionId()).toBe('bob');
   });
 
+  it('keeps the entry marker until the router starts, even when yielding first', async () => {
+    history.replaceState({ [PAUSED_TAB_KEY]: 'alice', idx: 3 }, '');
+    const tab = start(vi.fn(), () => 'bob');
+    await settleLocks();
+    expect(tab.getSnapshot()).toBe('live');
+    expect(history.state).toEqual({ [PAUSED_TAB_KEY]: 'alice', idx: 3 });
+    tab.channel.receive({ type: 'ask', id: 'other', force: false });
+    expect(history.state).toEqual({ [PAUSED_TAB_KEY]: 'alice', idx: 3 });
+    expect(tab.takePreviousSessionId()).toBe('alice');
+    expect(history.state).toEqual({ idx: 3 });
+  });
+
+  it('reads the current hash entry at router startup', async () => {
+    history.replaceState({ [PAUSED_TAB_KEY]: 'alice' }, '', '/#/alice');
+    const tab = start(vi.fn(), () => 'bob');
+    await settleLocks();
+    history.pushState(null, '', '/#/bob');
+    expect(tab.takePreviousSessionId()).toBeUndefined();
+  });
+
+  it('marks a new entry before it is granted the lock', () => {
+    start();
+    expect(history.state).toEqual({ [PAUSED_TAB_KEY]: 'alice' });
+  });
+
+  it('bypasses gating if the browser refuses BroadcastChannel', () => {
+    vi.stubGlobal(
+      'BroadcastChannel',
+      class {
+        constructor() {
+          throw new DOMException('Blocked', 'SecurityError');
+        }
+      }
+    );
+    const request = vi.spyOn(locks, 'request');
+    expect(start().getSnapshot()).toBe('live');
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it('clears an old call resume record even before the client starts', async () => {
+    sessionStorage.setItem('mindroom.call.resume', '{}');
+    const tab = start();
+    await settleLocks();
+    tab.channel.receive({ type: 'ask', id: 'other', force: false });
+    expect(leavePage).toHaveBeenCalledOnce();
+    expect(sessionStorage.getItem('mindroom.call.resume')).toBeNull();
+  });
+
   it('keeps the hidden tab address associated with Alice across a reload after switching to Bob', async () => {
     visible = false;
     const held = holdLockInOtherTab(locks, LIVE_TAB_LOCK);
@@ -136,16 +185,16 @@ describe('one live tab', () => {
     expect(reloaded.takePreviousSessionId()).toBe('alice');
   });
 
-  it('ignores the cleanup of an older work registration', async () => {
+  it('keeps independent checks registered until each is removed', async () => {
     const tab = start();
     await settleLocks();
-    const unwatch = watchLiveTabWork(() => false);
-    const unwatchNew = watchLiveTabWork(() => true);
-    unwatch();
+    const unwatch = watchLiveTabWork(() => true);
+    const unwatchNew = watchLiveTabWork(() => false);
+    unwatchNew();
     tab.channel.receive({ type: 'ask', id: 'waiter', force: false });
     expect(tab.channel.postMessage).toHaveBeenLastCalledWith({ type: 'busy', id: 'waiter' });
     expect(leavePage).not.toHaveBeenCalled();
-    unwatchNew();
+    unwatch();
   });
 
   it('does not bid on a marked reload, but bids when shown and aborts when hidden', async () => {
@@ -256,6 +305,29 @@ describe('one live tab', () => {
     expect(tab.getSnapshot()).toBe('live');
   });
 
+  it('opens paused after reloading while waiting and can bid from there', async () => {
+    vi.useFakeTimers();
+    try {
+      const held = holdLockInOtherTab(locks, LIVE_TAB_LOCK);
+      const original = start();
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(original.getSnapshot()).toBe('waiting');
+      // The old document's pending request disappears on unload.
+      show(false);
+      visible = true;
+      const reloaded = start();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(reloaded.getSnapshot()).toBe('paused');
+      expect(reloaded.channel.postMessage).not.toHaveBeenCalled();
+      reloaded.bid();
+      await held.release();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(reloaded.getSnapshot()).toBe('live');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('queues a fresh bid after five seconds', async () => {
     vi.useFakeTimers();
     try {
@@ -274,8 +346,9 @@ describe('one live tab', () => {
   });
 
   it('reloads a live page restored from the back/forward cache without marking it', async () => {
-    start();
+    const tab = start();
     await settleLocks();
+    tab.takePreviousSessionId();
     window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
     expect(leavePage).toHaveBeenCalledOnce();
     expect((history.state as Record<string, unknown> | null)?.[PAUSED_TAB_KEY]).toBeUndefined();

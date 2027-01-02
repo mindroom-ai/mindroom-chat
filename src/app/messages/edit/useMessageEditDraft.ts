@@ -11,9 +11,6 @@ export type MessageEditDraft = {
   onDone: () => void;
 };
 
-const openEdits = new Set<MessageEditDraft['document']>();
-export const hasOpenMessageEdits = () => openEdits.size > 0;
-
 /** Keep the active edit in the timeline, independent of which row draws its editor. */
 export function useMessageEditDraft(room: Room, timelineEvents?: readonly MatrixEvent[]) {
   const [edit, setEdit] = useState<
@@ -58,10 +55,8 @@ export function useMessageEditDraft(room: Room, timelineEvents?: readonly Matrix
     const onRedaction: RoomEventHandlerMap[RoomEvent.Redaction] = (redaction) => {
       if (!redaction.status && redaction.getAssociatedId() === editingEventId) editDraft.onDone();
     };
-    openEdits.add(editDraft.document);
     room.on(RoomEvent.Redaction, onRedaction);
     return () => {
-      openEdits.delete(editDraft.document);
       room.removeListener(RoomEvent.Redaction, onRedaction);
     };
   }, [confirmedDeletion, editDraft, editingEventId, room]);

@@ -493,6 +493,53 @@ describe('application bootstrap', () => {
     );
   });
 
+  it.each([true, false])(
+    'reloads only a paused tab after a new worker takes control: %s',
+    async (paused) => {
+      const never = new Promise<never>(() => undefined);
+      const serviceWorker = Object.assign(new EventTarget(), {
+        controller: {},
+        ready: never,
+        register: vi.fn(() => never),
+        getRegistration: vi.fn().mockResolvedValue(undefined),
+      });
+      Object.defineProperty(navigator, 'serviceWorker', {
+        configurable: true,
+        value: serviceWorker,
+      });
+      mocks.isServiceWorkerEnabled.mockReturnValue(true);
+      const originalLocks = Object.getOwnPropertyDescriptor(navigator, 'locks');
+      const originalState: unknown = window.history.state;
+      if (paused) {
+        Object.defineProperty(navigator, 'locks', {
+          configurable: true,
+          value: {
+            request: async (_name: string, _options: unknown, grant: (lock: null) => void) =>
+              grant(null),
+          },
+        });
+        window.history.replaceState({ 'mindroom.pausedTab': 'alice' }, '');
+      }
+      const reload = vi
+        .spyOn(await import('./boot/inviteFragment'), 'leavePage')
+        .mockImplementation(() => undefined);
+      try {
+        await import('./index');
+        serviceWorker.dispatchEvent(new Event('controllerchange'));
+        expect(reload).not.toHaveBeenCalled();
+        serviceWorker.controller = {};
+        serviceWorker.dispatchEvent(new Event('controllerchange'));
+        serviceWorker.dispatchEvent(new Event('controllerchange'));
+        expect(reload).toHaveBeenCalledTimes(paused ? 1 : 0);
+      } finally {
+        reload.mockRestore();
+        if (originalLocks) Object.defineProperty(navigator, 'locks', originalLocks);
+        else Reflect.deleteProperty(navigator, 'locks');
+        window.history.replaceState(originalState, '');
+      }
+    }
+  );
+
   it.each([false, true])(
     'restores control safely when history replacement fails: %s',
     async (historyFails) => {
@@ -511,6 +558,7 @@ describe('application bootstrap', () => {
             if (property === 'location') {
               return {
                 origin: target.location.origin,
+                pathname: target.location.pathname,
                 get href() {
                   return target.location.href;
                 },

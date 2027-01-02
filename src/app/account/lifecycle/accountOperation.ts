@@ -1,11 +1,14 @@
-const pending = new Set<Promise<unknown>>();
-export const accountOperationInFlight = () => pending.size > 0;
+let pending = 0;
+export const accountOperationInFlight = () => pending > 0;
 
 // A tab should not yield the client in the middle of an account operation.
 export const trackAccountOperation =
   <Args extends unknown[], Result>(run: (...args: Args) => Promise<Result>) =>
-  (...args: Args) => {
-    const operation = run(...args).finally(() => pending.delete(operation));
-    pending.add(operation);
-    return operation;
+  async (...args: Args) => {
+    pending += 1;
+    try {
+      return await run(...args);
+    } finally {
+      pending -= 1;
+    }
   };

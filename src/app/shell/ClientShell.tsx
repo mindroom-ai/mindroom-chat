@@ -1,5 +1,6 @@
 import { DestinationNavigatorProvider } from './DestinationNavigatorProvider';
 import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useStore } from 'jotai';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { autoDiscovery, type AutoDiscoveryInfo } from '../matrix/cs-api';
 import { AutoDiscoveryInfoProvider } from '../matrix/hooks/useAutoDiscoveryInfo';
@@ -39,7 +40,12 @@ import { SkipToContent } from './SkipToContent';
 import { PersonalCodexAvailability } from '../computer/PersonalCodexAvailability';
 import { desktopBridge } from '../lib/nativeShell';
 import { lazyPart } from '../lib/lazyPart';
-import { createUnsavedAnswers, UnsavedAnswersContext } from '../navigation/unsavedMessageAnswers';
+import {
+  createUnsavedAnswers,
+  hasTransientWork,
+  UnsavedAnswersContext,
+} from '../navigation/unsavedMessageAnswers';
+import { watchLiveTabWork } from '../account/lifecycle/liveTabWork';
 
 const PersonalStatusHost = lazyPart(() => import('../account/status/PersonalStatusHost'));
 const MeetingCaptureOwner = lazy(() => import('../calls/transcription/MeetingCaptureOwner'));
@@ -75,6 +81,11 @@ export function ClientShell({ children }: { children: ReactNode }) {
   const notificationPreferences = useRoomsNotificationPreferences();
   const discoveryInfo = useSessionDiscoveryInfo(useMatrixClient());
   const [unsavedAnswers] = useState(createUnsavedAnswers);
+  const store = useStore();
+  useEffect(
+    () => watchLiveTabWork(() => hasTransientWork(store.get(unsavedAnswers))),
+    [store, unsavedAnswers]
+  );
 
   return (
     <AutoDiscoveryInfoProvider value={discoveryInfo}>

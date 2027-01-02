@@ -1,7 +1,8 @@
 import { OverlayLayer } from '../../ui/OverlayLayer';
-import { CSSProperties, ReactNode, useRef } from 'react';
+import { CSSProperties, ReactNode, useLayoutEffect, useRef } from 'react';
 import { FocusTrap } from 'focus-trap-react';
 import { config, toRem } from 'folds';
+import { watchLiveTabWork } from '../lifecycle/liveTabWork';
 import { stopPropagation } from '../../lib/keyboard';
 
 // The dialog fills the box, so the box is no wider than a folds dialog may grow: a wider one left
@@ -27,6 +28,10 @@ type SecurityOverlayProps = {
  * inside, neither closes nor is blocked.
  */
 export function SecurityOverlay({ onClose, dismissible = true, children }: SecurityOverlayProps) {
+  useLayoutEffect(() => {
+    if (!dismissible) return watchLiveTabWork(() => true);
+    return undefined;
+  }, [dismissible]);
   // The trap reads its options once; the refs carry later changes and the layer.
   const dismissibleRef = useRef(dismissible);
   dismissibleRef.current = dismissible;

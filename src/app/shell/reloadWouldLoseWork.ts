@@ -8,7 +8,6 @@ import { isCallLive } from '../calls/callStore';
 import { instructionMicAtom } from '../composer/capture/liveCapture';
 import { wasUnsentMessageKept } from '../matrix/client/unsentMessages';
 import { composersHoldUnsavedWork } from '../composer/roomInputDrafts';
-import { hasOpenMessageEdits } from '../messages/edit/useMessageEditDraft';
 import { meetingCapturePending } from '../lib/meetingCaptureTypes';
 
 type JotaiStore = ReturnType<typeof createStore>;
@@ -38,7 +37,6 @@ const holdsUnsentMessages = (room: Room, userId: string | null): boolean => {
  */
 export const reloadWouldLoseWork = (store: JotaiStore, mx: MatrixClient | undefined): boolean =>
   isCallLive(store) ||
-  hasOpenMessageEdits() ||
   store.get(instructionMicAtom) !== undefined ||
   meetingCapturePending() ||
   composersHoldUnsavedWork(store) ||

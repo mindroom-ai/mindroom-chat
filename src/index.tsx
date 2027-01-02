@@ -22,7 +22,7 @@ import {
   syncDesktopDebugMode,
 } from './app/diagnostics/debugMode';
 import { startMemorySampler } from './app/diagnostics/memorySampler';
-import { startLiveTab } from './app/shell/LiveTabGate';
+import { reloadPausedTab, startLiveTab } from './app/shell/LiveTabGate';
 import { readRecoveryReloadAge } from './app/account/lifecycle/indexedDbLossRecovery';
 import { resolveInitialTheme } from './app/theme/themeBootstrap';
 import { applyAppTheme } from './app/theme/appliedTheme';
@@ -260,7 +260,15 @@ const startServiceWorker = (): void => {
       // eslint-disable-next-line no-console
       console.warn('[startup] service worker registration failed', error, appUrl('sw.js'));
     });
-  serviceWorker.addEventListener('controllerchange', pushActiveSession);
+  let controller = serviceWorker.controller;
+  serviceWorker.addEventListener('controllerchange', () => {
+    pushActiveSession();
+    const next = serviceWorker.controller;
+    const tookControl = next && next !== controller;
+    controller = next;
+    // The reloaded document already starts under this controller, so it won't reload again.
+    if (tookControl) reloadPausedTab();
+  });
   // The worker asks when a media request arrives from a tab it has no session for.
   runSafely('session requests', () => {
     answerServiceWorkerSessionRequests(getActiveSession);
