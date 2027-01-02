@@ -21,6 +21,7 @@ import { nextSnoozeWakeTs } from '../../event-store/threads/threadSnooze';
 import { MINDROOM_THREAD_TAGS_EVENT } from '../../event-store/threads/threadTags';
 import { useLatestRef } from '../../lib/hooks/useLatestRef';
 import { matchesEnum } from '../../lib/matchesEnum';
+import { onClientDeactivate } from '../../matrix/client/closeClient';
 import { useMatrixClient } from '../../matrix/hooks/useMatrixClient';
 import {
   memberPresentation,
@@ -431,9 +432,14 @@ export const useAllThreadsRooms = (
   useEffect(() => {
     if (!active) return undefined;
     const work = new AbortController();
+    // A slow sign-out leaves this list mounted behind its dialog.
+    const stop = onClientDeactivate(mx, () => work.abort());
     const rooms = [...latest.current.roomById.values()];
     void recheckStandaloneRows(mx, rooms, mx.getSafeUserId(), work.signal, showKeptRows);
-    return () => work.abort();
+    return () => {
+      stop();
+      work.abort();
+    };
   }, [active, latest, mx, showKeptRows]);
 
   // New catalog rooms are scanned once; metadata changes and index updates don't rescan them.

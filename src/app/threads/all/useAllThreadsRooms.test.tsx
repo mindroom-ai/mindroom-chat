@@ -18,7 +18,7 @@ import { afterEach, expect, it, onTestFinished, vi } from 'vitest';
 import { RESOLVED_TAG } from '../../event-store/threads/threadTags';
 import { getRenderableEvents } from '../../event-store/timeline/roomTimelineEvents';
 import { getTimelineMessageKind } from '../../event-store/timeline/timelineRowTypes';
-import { closeClient } from '../../matrix/client/closeClient';
+import { closeClient, markClientDeactivated } from '../../matrix/client/closeClient';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { setKnownMindroomAgents } from '../../matrix/protocol/agentTrustStore';
 import slot from '../../matrix/protocol/__fixtures__/schedule-slot.json';
@@ -780,4 +780,18 @@ it('corrects a change no counter told of behind the returning list, and publishe
   scanned();
   await wait();
   expect(scanned()).toEqual([]);
+});
+
+it('drops its check when the account starts to sign out behind a list that stays', async () => {
+  const { mx, rooms, show, wait, frames, scanned } = await session('desktop');
+  const [root] = rooms[0].getLiveTimeline().getEvents();
+  show(false);
+  root!.event.content!.body = 'changed in place';
+  show(true);
+  frames.length = 0;
+  scanned();
+  markClientDeactivated(mx);
+  await wait();
+  expect(scanned()).toEqual([]);
+  expect(frames).toEqual([]);
 });

@@ -124,8 +124,8 @@ All and Space restore up to 5,000 distinct roots across their eligible rooms, sa
 
 Navigation changes who needs a list's rows, never whether the rows are valid.
 `standaloneRows.ts` keeps the rows of top-level messages without replies for as long as the session's SDK room, not for as long as a list is open, and All and Space share them.
-A returning list compares what those rows were read from, before its first frame and again when it starts listening, and reads only the rooms where something differs or a schedule expired.
-A second later it reads every room again in short slices that wait for scrolling and touches, so a change that nothing told of shows late instead of never.
+A returning list compares what those rows were read from, when it renders and again when it starts listening, and reads only the rooms where something differs or a schedule expired.
+After at least a second it reads every room again in short slices that wait for scrolling and touches, so a change that nothing told of shows late instead of never.
 The diagnostics trace counts those corrections as `all_threads.rows_corrected`.
 When a standalone row gets a new input, add what moves with it to `readEvidence` and a case to `standaloneRows.test.ts`.
 
