@@ -140,7 +140,7 @@ export const createLiveTab = (
         .catch(() => update('paused'));
     }
   } else {
-    goLive();
+    void goLive();
   }
 
   return {

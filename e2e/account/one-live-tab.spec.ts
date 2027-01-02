@@ -13,7 +13,7 @@ import { onWebKitPage, WEBKIT_EXECUTABLE } from '../helpers/webkit';
 const PASSWORD = 'live-tab-spec-password';
 const PAUSED_TITLE = 'Chat is paused in this tab';
 const paused = (page: Page) => page.getByRole('heading', { name: PAUSED_TITLE });
-const useHere = (page: Page) => page.getByRole('button', { name: 'Use here', exact: true });
+const hereButton = (page: Page) => page.getByRole('button', { name: 'Use here', exact: true });
 
 const oneLiveTab = async (context: BrowserContext, first: Page, engine: string) => {
   const run = `${engine}_${Date.now().toString(36)}`;
@@ -58,7 +58,7 @@ const oneLiveTab = async (context: BrowserContext, first: Page, engine: string) 
   const [second, third, fourth] = await Promise.all([openBehind(), openBehind(), openBehind()]);
   expect([second, third, fourth].map((tab) => syncs.get(tab) ?? 0)).toEqual([0, 0, 0]);
 
-  await useHere(second).click();
+  await hereButton(second).click();
   await expect(reply(second)).toBeVisible({ timeout: 60_000 });
   await expect(second).toHaveURL((url) => url.searchParams.get('threadId') === thread.rootId);
   await expect(paused(first)).toBeVisible();
@@ -103,7 +103,7 @@ const oneLiveTab = async (context: BrowserContext, first: Page, engine: string) 
 
   await chooseFromAccountMenu(third, new RegExp(`Switch to account .*${bob.username}`));
   await expect(activeAccountButton(third)).toHaveAccessibleName(new RegExp(bob.username));
-  await useHere(first).click();
+  await hereButton(first).click();
   await expect(activeAccountButton(first)).toHaveAccessibleName(new RegExp(bob.username), {
     timeout: 60_000,
   });
