@@ -1,10 +1,7 @@
-import { useLayoutEffect, useSyncExternalStore, type ReactNode } from 'react';
+import { useSyncExternalStore, type ReactNode } from 'react';
 import { Box, Text, config } from 'folds';
-import { useSetAtom } from 'jotai';
 import { useTranslation } from 'react-i18next';
-import { useClientConfig } from '../config/useClientConfig';
-import { deploymentThemesAtom, resolveDeploymentThemes } from '../theme/useTheme';
-import { deploymentBranding } from '../ui/branding/deploymentBranding';
+import { installIndexedDbLossRecovery } from '../account/lifecycle/indexedDbLossRecovery';
 import { isBundledApp } from '../lib/nativeShell';
 import { getActiveSession } from '../matrix/session/sessions';
 import { isAuxiliaryWindowPath } from '../routes/pathUtils';
@@ -14,31 +11,22 @@ import { MindRoomSplashScreen } from '../ui/splash/BrandedSplashScreen';
 import { SplashScreen } from '../ui/splash/SplashScreen';
 import { createLiveTab } from './liveTab';
 
-let liveTab: ReturnType<typeof createLiveTab>;
-export const startLiveTab = (onLive: () => void) =>
+let liveTab: ReturnType<typeof createLiveTab> | undefined;
+export const startLiveTab = () =>
   (liveTab ??= createLiveTab(
     isBundledApp() || isAuxiliaryWindowPath(window.location.pathname ?? '')
       ? undefined
       : navigator.locks,
     () => getActiveSession()?.sessionId,
-    onLive
+    installIndexedDbLossRecovery
   ));
-export const takePreviousTabSession = () => liveTab.takePreviousSessionId();
+export const takePreviousTabSession = () => liveTab?.takePreviousSessionId();
+const subscribe = (listener: () => void) => liveTab?.subscribe(listener) ?? (() => undefined);
+const getSnapshot = () => liveTab?.getSnapshot() ?? 'starting';
 
 export function LiveTabGate({ children }: { children: ReactNode }) {
   const { t } = useTranslation();
-  const status = useSyncExternalStore(liveTab.subscribe, liveTab.getSnapshot);
-  const clientConfig = useClientConfig();
-  const { pageTitle } = deploymentBranding(clientConfig);
-  const setDeploymentThemes = useSetAtom(deploymentThemesAtom);
-  const deploymentThemes = resolveDeploymentThemes(clientConfig);
-  useLayoutEffect(() => {
-    if (pageTitle !== undefined) document.title = pageTitle;
-  }, [pageTitle]);
-  useLayoutEffect(
-    () => setDeploymentThemes(deploymentThemes),
-    [deploymentThemes, setDeploymentThemes]
-  );
+  const status = useSyncExternalStore(subscribe, getSnapshot);
   if (status === 'starting') return <MindRoomSplashScreen />;
   if (status === 'live') return children;
 
@@ -66,7 +54,7 @@ export function LiveTabGate({ children }: { children: ReactNode }) {
           <Text role="status" size="T300">
             {t(detail)}
           </Text>
-          <KitButton size="lg" fullWidth tone="primary" onClick={() => liveTab.bid(force)}>
+          <KitButton size="lg" fullWidth tone="primary" onClick={() => liveTab?.bid(force)}>
             {t(label)}
           </KitButton>
         </Dialog>

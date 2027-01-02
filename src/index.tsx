@@ -23,10 +23,7 @@ import {
 } from './app/diagnostics/debugMode';
 import { startMemorySampler } from './app/diagnostics/memorySampler';
 import { startLiveTab } from './app/shell/LiveTabGate';
-import {
-  installIndexedDbLossRecovery,
-  readRecoveryReloadAge,
-} from './app/account/lifecycle/indexedDbLossRecovery';
+import { readRecoveryReloadAge } from './app/account/lifecycle/indexedDbLossRecovery';
 import { resolveInitialTheme } from './app/theme/themeBootstrap';
 import { applyAppTheme } from './app/theme/appliedTheme';
 import { migratePrefetchSettingsStorage } from './app/event-store/engine/prefetchSettingsStorage';
@@ -304,7 +301,7 @@ runSafely('navigation markers', clearNavigationMarkers);
 
 const rootElement = document.getElementById('root');
 if (rootElement) {
-  startLiveTab(() => runSafely('IndexedDB loss recovery', installIndexedDbLossRecovery));
+  startLiveTab();
   createRoot(rootElement).render(<App />);
 }
 startServiceWorker();
