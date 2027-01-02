@@ -40,7 +40,7 @@ const build = ({
   resolvedTsOf,
   signals = new Map<string, Partial<ThreadSignals>>(),
   pinnedRootIds = [],
-  laterSort,
+  laterSort = 'nextUp',
 }: {
   threadRootIds: string[];
   records: Map<string, ThreadRecord>;
@@ -98,6 +98,7 @@ describe('buildCompactThreadSections', () => {
         entryOf: () => undefined,
         signalsOf: () => undefined,
         pinnedRootIds: [],
+        laterSort: 'nextUp',
         now: NOW,
         sectionOrder: ['working', 'needsYou'],
         keepEmpty: KEEP_EMPTY_NEEDS_YOU,
@@ -140,6 +141,7 @@ describe('buildCompactThreadSections', () => {
           entryOf: () => undefined,
           signalsOf: () => undefined,
           pinnedRootIds: [],
+          laterSort: 'nextUp',
           now: NOW,
           keepEmpty: shouldKeepEmptyNeedsYou(filter) ? KEEP_EMPTY_NEEDS_YOU : undefined,
         }).sections;
@@ -183,6 +185,7 @@ describe('buildCompactThreadSections', () => {
       entryOf: () => undefined,
       signalsOf: () => undefined,
       pinnedRootIds: [],
+      laterSort: 'nextUp',
       now: NOW,
     });
     expect(sections[0]?.rootIds).toEqual(['$woke', '$replied', '$unknown']);
@@ -210,6 +213,7 @@ describe('buildCompactThreadSections', () => {
         return undefined;
       },
       pinnedRootIds: [],
+      laterSort: 'nextUp',
       now: NOW,
       quietNow: NOW + QUIET_AFTER_MS,
     });
@@ -407,6 +411,7 @@ describe('buildCompactThreadSections', () => {
           : undefined;
       },
       pinnedRootIds: ['$pinned-old'],
+      laterSort: 'nextUp',
       now,
     });
 
@@ -437,6 +442,7 @@ describe('buildCompactThreadSections', () => {
         entryOf: () => undefined,
         signalsOf: () => signals,
         pinnedRootIds: [],
+        laterSort: 'nextUp',
         now: 1 + QUIET_AFTER_MS,
       }).sections;
 
@@ -453,6 +459,7 @@ describe('buildCompactThreadSections', () => {
       entryOf: () => undefined,
       signalsOf: () => undefined,
       pinnedRootIds: [],
+      laterSort: 'nextUp',
       now: NOW,
       sectionOrder: ['done', 'working'],
     });

@@ -21,6 +21,7 @@ import {
 } from '../../event-store/threads/threadRecordOverview';
 import { overlayCrossRoomEntryWorkflow } from '../../event-store/threads/threadWorkflowOverlay';
 import type { ThreadRecord } from '../../event-store/threads/types';
+import type { CompactLaterSort } from '../../preferences/compactLaterSort';
 
 import { createCrossRoomThreadMatcher, type ThreadSearchRoom } from './crossRoomThreadMatch';
 
@@ -38,9 +39,11 @@ export type FilterAndSortMultiRoomThreadsOptions = {
   viewerUserId?: string;
   userDisplayName?: (userId: string) => string | undefined;
   hasMindroomAgents: boolean;
-  groupSections?: boolean;
-  sectionOrder?: readonly CompactThreadSectionId[];
-  pinnedKeys?: readonly string[];
+  groupSections?: {
+    laterSort: CompactLaterSort;
+    sectionOrder?: readonly CompactThreadSectionId[];
+    pinnedKeys?: readonly string[];
+  };
   signalsOf?: (
     entry: CrossRoomThreadIndexEntry,
     forGrouping?: boolean
@@ -76,16 +79,14 @@ export const filterAndSortMultiRoomThreads = ({
   viewerUserId,
   userDisplayName,
   hasMindroomAgents,
-  groupSections = false,
-  sectionOrder,
-  pinnedKeys = [],
+  groupSections,
   signalsOf,
   isThreadIgnored,
 }: FilterAndSortMultiRoomThreadsOptions): AllThreadsResult => {
   const roomCounts = new Map<string, number>();
   roomsById.forEach((_, roomId) => roomCounts.set(roomId, 0));
   const effective = projectThreadFilterState(filterState, hasMindroomAgents);
-  const listed = listedThreadFilterState(effective, groupSections);
+  const listed = listedThreadFilterState(effective, groupSections !== undefined);
   const hideIgnored = effectiveIgnoredFilter(effective) === 'exclude';
   const matcher = createCrossRoomThreadMatcher({
     state: listed,
@@ -154,10 +155,12 @@ export const filterAndSortMultiRoomThreads = ({
         recordMap: keyedRecordMap,
         entryOf: (key) => entryByKey.get(key),
         signalsOf: (entry) => (entry ? signalsOf?.(entry, true) : undefined),
-        pinnedRootIds: pinnedKeys,
+        pinnedRootIds: groupSections.pinnedKeys ?? [],
         now: snoozeNow,
         quietNow,
-        sectionOrder,
+        sectionOrder: groupSections.sectionOrder,
+        laterSort: groupSections.laterSort,
+        crossRoomActivityTs: (key) => entryByKey.get(key)?.lastActivityTs,
         keepEmpty: shouldKeepEmptyNeedsYou(listed) ? KEEP_EMPTY_NEEDS_YOU : undefined,
       })
     : undefined;

@@ -20,7 +20,6 @@ import {
 } from '../../threads/all/standaloneThreadEntries';
 import { makeFakeRoom } from '../../threads/all/test-utils/fakeRoom';
 import type { CrossRoomThreadIndexEntry } from '../../threads/cross-room/crossRoomThreadIndex';
-import type { CompactThreadSectionId } from '../../threads/overview/compactThreadSections';
 
 const collectSpaceThreadEntries = (
   indexed: ReadonlyMap<string, CrossRoomThreadIndexEntry>,
@@ -49,9 +48,7 @@ const runFilter = (
     selectedRoomIds?: ReadonlySet<string>;
     filterState?: Partial<ThreadFilterState>;
     hasMindroomAgents?: boolean;
-    groupSections?: boolean;
-    sectionOrder?: readonly CompactThreadSectionId[];
-    pinnedKeys?: readonly string[];
+    groupSections?: Parameters<typeof filterAndSortMultiRoomThreads>[0]['groupSections'];
   } = {}
 ) =>
   filterAndSortMultiRoomThreads({
@@ -61,9 +58,7 @@ const runFilter = (
     filterState: { ...createDefaultThreadFilterState(), ...overrides.filterState },
     snoozeNow: NOW,
     hasMindroomAgents: overrides.hasMindroomAgents ?? true,
-    groupSections: overrides.groupSections ?? false,
-    sectionOrder: overrides.sectionOrder,
-    pinnedKeys: overrides.pinnedKeys,
+    groupSections: overrides.groupSections,
   });
 
 const rootIdsOf = (result: ReturnType<typeof runFilter>) =>
@@ -203,9 +198,11 @@ describe('spaceThreadsModel', () => {
     });
 
     const grouped = runFilter([pinned, unpinned, recent], {
-      groupSections: true,
-      pinnedKeys: [pinned.key],
-      sectionOrder: ['quiet', 'needsYou'],
+      groupSections: {
+        laterSort: 'nextUp',
+        pinnedKeys: [pinned.key],
+        sectionOrder: ['quiet', 'needsYou'],
+      },
     });
     expect(grouped.sections).toEqual([
       { id: 'quiet', rootIds: [unpinned.key] },

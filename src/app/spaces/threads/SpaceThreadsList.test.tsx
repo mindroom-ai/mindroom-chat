@@ -44,7 +44,10 @@ import {
   makeFakeListClient,
   makeFakeListRoom as makeRoom,
 } from '../../threads/all/test-utils/fakeListRoom';
-import { renderAllThreadsList } from '../../threads/all/test-utils/renderAllThreadsList';
+import {
+  renderAllThreadsList,
+  stubSectionControls,
+} from '../../threads/all/test-utils/renderAllThreadsList';
 import { getCrossRoomThreadIndexKey } from '../../threads/cross-room/crossRoomThreadIndex';
 
 const ROOM_A = '!eng:example.org';
@@ -479,7 +482,7 @@ describe('AllThreadsList in a Space', () => {
           { id: 'needsYou', rootIds: [b.key] },
           { id: 'done', rootIds: [a.key] },
         ],
-        foldedSections: ['done'],
+        sectionControls: stubSectionControls(['done']),
       });
     });
 
@@ -515,7 +518,7 @@ describe('AllThreadsList in a Space', () => {
       entries,
       props: {
         columns: true,
-        foldedSections: ['done'],
+        sectionControls: stubSectionControls(['done']),
         sections: [{ id: 'needsYou', rootIds: [...needsYouActivityTs.keys()] }],
         needsYouActivityTs,
       },
@@ -933,9 +936,7 @@ describe('AllThreadsList in a Space', () => {
               <AllThreadsList
                 entryKeys={keys}
                 entryByKey={byKey}
-                foldedSections={[]}
-                onReorderSections={() => undefined}
-                onToggleSectionFold={() => undefined}
+                sectionControls={stubSectionControls()}
                 roomsById={roomsById}
                 showRoomBadge
                 snoozeNow={1_000}
@@ -1190,17 +1191,17 @@ describe('AllThreadsList in a Space', () => {
         entries: [done],
         sections: [{ id: 'done', rootIds: [done.key] }],
       });
-      const foldedSections = ['done'] as const;
-      rerenderProps({ columns, foldedSections });
+      const sectionControls = stubSectionControls(['done']);
+      rerenderProps({ columns, sectionControls });
       expect(screen.queryByText('Done thread')).toBeNull();
-      rerenderProps({ columns, foldedSections, expandDone: true });
+      rerenderProps({ columns, sectionControls, expandDone: true });
       expect(screen.getByText('Done thread')).toBeTruthy();
       expect(
         container.querySelector(
           '[data-compact-section="done"] button, button[data-compact-column-header="done"]'
         )
       ).toBeNull();
-      rerenderProps({ columns, foldedSections });
+      rerenderProps({ columns, sectionControls });
       expect(screen.queryByText('Done thread')).toBeNull();
     }
   );

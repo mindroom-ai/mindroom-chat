@@ -82,7 +82,7 @@ it.each(['$reply', '$finish'])('keeps %s read in Quiet across a partial replay',
       snoozeNow: now,
       quietNow: now,
       hasMindroomAgents: true,
-      groupSections: true,
+      groupSections: { laterSort: 'nextUp' },
       signalsOf: (entry) => reader.read(room, entry, ME, now, local),
     });
     return { sections, scopedTotalCount, orderedKeys };
