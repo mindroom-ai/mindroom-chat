@@ -85,7 +85,7 @@ globalStyle(`${RoomRow} [data-restoring-room-options-focus]`, {
 });
 export const RoomContent = style({
   selectors: {
-    [`${ListNavigation} &&`]: { paddingInline: roomRowSpacing, gap: roomRowSpacing },
+    [`${ListNavigation} &&`]: { paddingInline: roomRowSpacing },
     // The toggle supplies the end space. Leave the rest of the link to the name and its marks.
     [`${RoomRow}:has(> ${RoomDisclosure}) &&`]: { paddingInlineEnd: 0 },
     [`${RoomRow}:has(> ${RoomDisclosure}):has(> [data-shown=true]) &&`]: {
