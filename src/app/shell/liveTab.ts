@@ -40,7 +40,7 @@ export const createLiveTab = (
     listeners.forEach((listener) => listener());
   };
   const finishBid = () => {
-    window.clearTimeout(pending?.timer);
+    globalThis.clearTimeout(pending?.timer);
     pending = undefined;
   };
   const cancelBid = (next: Status) => {
