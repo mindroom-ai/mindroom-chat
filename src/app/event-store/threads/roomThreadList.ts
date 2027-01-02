@@ -532,6 +532,7 @@ type OlderList = {
   activity?: PageActivity;
   skipped: SkippedThreads;
   onLoaded?: () => void;
+  removalVersion?: () => number;
 };
 const olderThreadLists = new WeakMap<Room, OlderList>();
 const requestedRoots = new WeakMap<Room, Set<string>>();
@@ -554,12 +555,14 @@ export const readOlderThreads = async (
     signal,
     cutoff = -Infinity,
     onLoaded,
+    removalVersion,
   }: {
     hasRow: (id: string) => boolean;
     isSaved: (raw: Partial<IEvent>, id: string) => boolean;
     signal: AbortSignal;
     cutoff?: number;
     onLoaded?: () => void;
+    removalVersion?: () => number;
   }
 ): Promise<void> => {
   const timeline = getAllThreadsLiveTimeline(room);
@@ -578,6 +581,7 @@ export const readOlderThreads = async (
     skippedThreadRoots.set(room, state.skipped);
   }
   state.onLoaded = onLoaded;
+  state.removalVersion = removalVersion;
   const current = () =>
     !signal.aborted && olderThreadLists.get(room) === state && !hasCompleteServerThreadList(room);
   const retry = createThreadListRetry(room, current);
@@ -657,13 +661,16 @@ export const loadSkippedThread = (
     requestedRoots.set(room, requested);
   }
   if (!state || status !== 'saved') return;
+  const version = state.removalVersion?.();
   return room.client.fetchRoomEvent(room.roomId, id, { abortSignal: signal }).then((root) => {
     if (signal.aborted || olderThreadLists.get(room) !== state) return;
+    if (version !== state.removalVersion?.()) return loadSkippedThread(room, id);
     if (!room.getThread(id)) {
       const bundle = getWireBundle(root);
       if (bundle?.latest_event && bundle.count > 0) processListedRoots(room, [root]);
       else state.skipped.set(id, 'no replies');
     }
     state.onLoaded?.();
+    return undefined;
   });
 };

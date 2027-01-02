@@ -132,6 +132,7 @@ import { hasLoadedEveryThreadReply } from '../../event-store/threads/threadUtils
 import { DAY_MS } from '../../event-store/threads/threadTimeFilter';
 import {
   hasReadWholeThreadList,
+  loadSkippedThread,
   loadRoomThreads,
   roomThreadListIsListed,
 } from '../../event-store/threads/roomThreadList';
@@ -5071,6 +5072,174 @@ const olderIOS = (firstSize = 30, roomIds = [ORCHARD]) => {
   };
   return { ...visit, raw, recent, kept, omitted, tokens, pages, saveRows, open };
 };
+
+const deliverLive = (room: Room, raw: MatrixEvent['event']) =>
+  act(async () => {
+    const event = room.client.getEventMapper()(structuredClone(raw));
+    await room.addLiveEvents([event], { addToState: false, fromCache: false });
+    room.client.emit(ClientEvent.Event, event);
+  });
+
+it.each([
+  ['all', 'dwell'],
+  ['space', 'dwell'],
+  ['all', 'edit then reply'],
+  ['space', 'edit then reply'],
+  ['all', 'two replies'],
+  ['space', 'two replies'],
+] as const)(
+  'does not reintroduce a deleted reply from an older /event response (%s, %s)',
+  async (scope, start) => {
+    const { room, kept, pages, open, wrapper, raw, saveRows } = olderIOS();
+    const { event_id: id, origin_server_ts: ts } = kept;
+    const bundle = (root: typeof kept) => root.unsigned['m.relations']['m.thread'];
+    const listed = structuredClone(kept);
+    const answer = bundle(kept).latest_event;
+    const editId = '$answer-edit';
+    if (start === 'edit then reply')
+      bundle(listed).latest_event.unsigned = withBundledEdit(
+        answer,
+        'Edited answer',
+        ts + 2,
+        editId
+      ).unsigned;
+    if (start === 'two replies') {
+      bundle(listed).latest_event = bundle(
+        raw(id, ts, reply('$newest', ts + 2, 'Newest answer'))
+      ).latest_event;
+      bundle(listed).count = 3;
+    }
+    const survivor = raw(id, ts, reply('$survivor', ts, 'Surviving answer'));
+    bundle(survivor).count = 1;
+    await saveRows(listed);
+    pages([listed]);
+    const stale = deferred<void>();
+    const fresh = deferred<void>();
+    const fetched = vi
+      .spyOn(room.client, 'fetchRoomEvent')
+      .mockImplementationOnce(async () => {
+        await stale.promise;
+        return structuredClone(kept);
+      })
+      .mockImplementation(async () => {
+        await fresh.promise;
+        return structuredClone(survivor);
+      });
+    renderHook(useCrossRoomThreadIndex, { wrapper });
+    const view = open(scope);
+    const key = getCrossRoomThreadIndexKey(ORCHARD, id);
+    const card = () => view.result.current.result.entryByKey.get(key)?.threadRecord;
+    await waitFor(() => expect(view.result.current.isSettled).toBe(true));
+    expect(room.getThread(id)).toBeNull();
+    expect(card()?.status.replyCount).toBe(bundle(listed).count);
+    const remove = (target: string) =>
+      act(() => deleteRoomEventsFromCache(SESSION, ORCHARD, [target]));
+    if (start === 'dwell') void loadSkippedThread(room, id, true);
+    else await remove(start === 'edit then reply' ? editId : '$newest');
+    await waitFor(() => expect(fetched).toHaveBeenCalledTimes(1));
+    // A second deletion can be known only to the fence once the row loses its reply ID.
+    await remove(answer.event_id!);
+    await act(async () => stale.resolve());
+    expect
+      .soft(room.getThread(id)?.serverThreadSummary?.latest_event.event_id)
+      .not.toBe(answer.event_id);
+    await act(async () => fresh.resolve());
+    await waitFor(() => {
+      expect(card()?.presentation.latestReplyPreviewText).toBe('Surviving answer');
+      expect(card()?.status.replyCount).toBe(1);
+    });
+  }
+);
+
+it.each(['slow', '502'] as const)(
+  'keeps the saved title and count when a skipped Space thread receives a live reply (%s)',
+  async (mode) => {
+    const { room, kept, raw, pages, saveRows, wrapper, open, store } = olderIOS();
+    onTestFinished(keepThreadReplyCounts(room.client));
+    const id = kept.event_id;
+    kept.unsigned['m.relations']['m.thread'].count = 10;
+    await saveRows(kept);
+    pages([kept]);
+    const refreshed = raw(id, kept.origin_server_ts, reply('$new', Date.now(), 'Next answer'));
+    const bundle = refreshed.unsigned['m.relations']['m.thread'];
+    bundle.count = 11;
+    bundle.latest_event.sender = '@writer:example.org';
+    const gate = deferred<void>();
+    const fetched = vi.spyOn(room.client, 'fetchRoomEvent').mockImplementation(async () => {
+      await gate.promise;
+      return structuredClone(refreshed);
+    });
+    const index = renderHook(useCrossRoomThreadIndex, { wrapper });
+    const view = open('space');
+    const key = getCrossRoomThreadIndexKey(ORCHARD, id);
+    const indexed = () => store.get(crossRoomThreadIndexAtom).entries.get(key)?.threadRecord;
+    const card = () => view.result.current.result.entryByKey.get(key)!.threadRecord;
+    await waitFor(() => expect(view.result.current.isSettled).toBe(true));
+    expect(room.getThread(id)).toBeNull();
+    expect(displayThreadMessageCount(card())).toBe(10);
+    await deliverLive(room, bundle.latest_event);
+    await waitFor(() => expect(card().presentation.latestReplyPreviewText).toBe('Next answer'));
+    expect(indexed()?.rootEventId).toBeUndefined();
+    if (mode === '502')
+      await act(async () => gate.reject(Object.assign(new Error('dropped'), { httpStatus: 502 })));
+    expect(fetched).toHaveBeenCalledOnce();
+    expect.soft(card().presentation.rootPreviewText).toBe('Plant the lavender');
+    expect.soft(displayThreadMessageCount(card())).toBe(11);
+    act(() => {
+      window.dispatchEvent(new Event('pagehide'));
+    });
+    const { facts } = await loadAllThreadsCheckpoint(SESSION, [ORCHARD]);
+    expect.soft(facts.get(ORCHARD)?.find((row) => row.id === id)?.replyCount).toBe(10);
+    if (mode === 'slow') {
+      index.unmount(); // Hold the published stub while the SDK receives the root.
+      await act(async () => gate.resolve());
+      await waitFor(() => expect(room.getThread(id)?.rootEvent?.getId()).toBe(id));
+      expect(indexed()?.rootEventId).toBeUndefined();
+      act(() => view.result.current.checkpoint.refresh?.());
+      expect.soft(card().presentation.rootPreviewText).toBe('Plant the lavender');
+      expect.soft(displayThreadMessageCount(card())).toBe(11);
+    }
+  }
+);
+
+it('keeps the live stub in encrypted Space rooms on iOS', async () => {
+  const { room, kept, raw, pages, wrapper, open, store } = olderIOS();
+  room.currentState.setStateEvents([
+    new MatrixEvent({
+      ...root().event,
+      type: 'm.room.encryption',
+      state_key: '',
+      content: { algorithm: 'm.megolm.v1.aes-sha2' },
+    }),
+  ]);
+  const id = kept.event_id;
+  await seedFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), [
+    {
+      id,
+      indexed: true,
+      senderId: ME,
+      activity: kept.origin_server_ts,
+      replyCount: 10,
+      confirmedCount: true,
+    },
+  ]);
+  pages([]);
+  vi.spyOn(room.client, 'fetchRoomEvent').mockReturnValue(new Promise(() => {}));
+  renderHook(useCrossRoomThreadIndex, { wrapper });
+  const view = open('space');
+  await waitFor(() => expect(view.result.current.isSettled).toBe(true));
+  const latest = raw(id, kept.origin_server_ts, reply('$new', Date.now(), 'Next answer')).unsigned[
+    'm.relations'
+  ]['m.thread'].latest_event;
+  await deliverLive(room, latest);
+  const key = getCrossRoomThreadIndexKey(ORCHARD, id);
+  await waitFor(() => {
+    const live = store.get(crossRoomThreadIndexAtom).entries.get(key)?.threadRecord;
+    expect(live?.presentation.latestReplyPreviewText).toBe('Next answer');
+    expect(live?.rootEventId).toBeUndefined();
+    expect(view.result.current.result.entryByKey.get(key)?.threadRecord).toBe(live);
+  });
+});
 
 it('shows the empty All threads state on iOS without rooms', async () => {
   vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('ios');
