@@ -15,42 +15,75 @@ import {
 } from './capture.mjs';
 import { collectWords, createTextScrubber, set } from './anonymize-text.mjs';
 
-// The app can only react to names and values that its own source mentions, so these sets follow it.
+// A clone keeps the fields of Matrix and MindRoom events and replaces what people and models wrote.
+// Names with an underscore come from the source of the app, and single words from this list, because
+// a comment in that source may mention any word. Another name stops the clone.
 const appSource = fs
   .globSync('**/*.{ts,tsx}', { cwd: fileURLToPath(new URL('../../../src/app', import.meta.url)) })
   .filter((file) => !/\.test\.|(?:^|\/)(?:__fixtures__|fixtures|test)\//.test(file))
   .map((file) => fs.readFileSync(new URL(`../../../src/app/${file}`, import.meta.url), 'utf8'))
   .join('\n');
-const appNames = new Set(appSource.match(/\b[a-z][a-z\d_]*\b/g));
-const appValues = new Set(
-  [...appSource.matchAll(/'([a-z][a-z\d]*(?:[_.-][a-z\d]+)*)'/g)].map(([, value]) => value)
-);
-// Names and values that it does not mention: capture files, other Matrix words, and run statistics.
-const otherWords = set(`
-  anonymized initialSync threadRelations messagesTail capturedAt capturedAtMs userId viewerDomain
-  primaryRoomId primaryRoomName focusedRoomIds durationMs liveEntries blobsSkipped blobsTooLarge
-  blobIndex contentType tauMs to_device device_lists device_one_time_keys_count
-  device_unused_fallback_key_types prev_token unread_thread_notifications auth_events prev_events
-  answer_ids attempt_cost_usd cache_write_input_tokens creator_agent delivery_id estimated_tokens
-  fallback_from limit_tokens prepared_context principal reasoning_tokens replay_plan
-  request_tokens total_tokens trigger_tokens marked_unread tags_by_thread mxc_url mxcUrl
-  source_room_id source_thread_id root_event_id parent_event_id schedule_id timezone next_run_at
-  taken_at locked_at splices tool_events encryption_algorithm format_version
-  initial_enrichment_complete job_ids scheduler_id slot_id slot_room_id scheduled_for_ms
-  execution_id queued_at queue_depth underride event_match room_member_count
-  sender_notification_permission sound highlight final sleep xyz.amorgan.blurhash og:title
-  og:description og:site_name og:image og:image:alt og:image:height og:image:width og:image:type
-  og:video og:video:type og:video:width og:video:height og:type og:url twitter:card
-  matrix:image:size media_type thumbnail_width thumbnail_height can_join forbidden world_readable
-  knock_restricted oct A256CTR v1 v2 m.megolm.v1.aes-sha2 m.olm.v1.curve25519-aes-sha2
+const appNames = new Set(appSource.match(/\b[a-z][a-z\d]*(?:_[a-z\d]+)+\b/g));
+const otherNames = set(`
+  manifest snapshot live previews anonymized initialSync threadRelations messagesTail members
+  capturedAt capturedAtMs homeserver userId viewerDomain primaryRoomId primaryRoomName
+  focusedRoomIds durationMs stats liveEntries blobs blobsSkipped blobsTooLarge blobIndex
+  contentType bytes tauMs response rooms join invite knock leave ephemeral presence to_device
+  device_lists device_one_time_keys_count device_unused_fallback_key_types changed left prev_token
+  start end limited timeline state events chunk unread_thread_notifications summary sender type
+  unsigned age auth_events prev_events depth origin content redacts membership displayname alias
+  topic predecessor creator allow users ban kick redact notifications pinned via ts tags key
+  msgtype format reason body name filename info file url h w duration mimetype size v iv hashes
+  sha256 kty k alg ext waveform answers answer_ids question action added agent at attempt
+  attempt_cost_usd branches cache_write_input_tokens cached canvas changes chars compaction
+  completed config context cost count counts creator_agent decision delivery_id denied description
+  detail diff disk done edges encoding env error estimated_tokens event failed fallback
+  fallback_from files graph group groups html id indeterminate inline items job keep kept kind
+  label large limit_tokens log memory messages mode model nodes omitted operation options order
+  outcome override parent path phase phases placeholder prepared_context preview principal
+  priority provider queued reasoning_tokens removed replay_plan request_tokens requester retryable
+  run running segments seq session sid skill stage status text threads title tokens tools total
+  total_tokens trigger_tokens truncated turns until usage usd version waiting jobs service
+  marked_unread tags_by_thread approvable arguments scope document mxc_url mxcUrl source_room_id
+  source_thread_id root_event_id parent_event_id schedule_id owner message enabled timezone cron
+  next_run_at taken_at locked_at slot prompt executor payload index delete insert delta docs
+  splices markdown prose reasoning tool_events encryption_algorithm format_version tool subagent
+  initial_enrichment_complete md activity ins del len set compactions doc job_ids trigger triage
+  scheduler_id workflow slot_id slot_room_id scheduled_for_ms execution_id queued_at queue_depth
+  curve25519 canvases minute hour day month weekday silent revision meta root source caller task
+  result reply args global underride room conditions pattern actions default event_match
+  room_member_count sender_notification_permission value is from to more role xyz.amorgan.blurhash
+  code og:title og:description og:site_name og:image og:image:alt og:image:height og:image:width
+  og:image:type og:video og:video:type og:video:width og:video:height og:type og:url twitter:card
+  matrix:image:size author handle media media_type thumbnail quote width height bitrate layout
+  thumbnail_width thumbnail_height platform avatar verified accounts alt answer approval auth data
+  destination host hosts libraries node note op option panel params port raw replaces rules runs
+  sandbox section shortcode username
 `);
 const namespaced =
   /^(?:m\.[a-z_.]+|(?:io|com)\.mindroom\.[a-z_.]+|org\.matrix\.msc\d+\.[a-z_.]+|org\.matrix\.custom\.html)$/;
-const isSchemaKey = (key) => appNames.has(key) || otherWords.has(key) || namespaced.test(key);
-// Fields that people or models write. A value that happens to be one of the app's words is text here.
-const textKeys = set(
-  'body formatted_body html title name displayname display_name description topic label text md reasoning question question_text note message filename prompt task alt summary key author handle og:title og:description og:site_name og:image:alt'
+const isSchemaKey = (key) => appNames.has(key) || otherNames.has(key) || namespaced.test(key);
+// Only these fields keep their value, and only if it is a word that the app or this list mentions.
+const statusKeys = set(`
+  action actions alg algorithm algorithms approval_target com.mindroom.hook_source
+  com.mindroom.source_kind decision device_unused_fallback_key_types encoding encryption_algorithm
+  ended_for event format guest_access history_visibility io.mindroom.mid_turn
+  io.mindroom.stream_status join_rule keep kept key_ops kind kty libraries membership mode msgtype
+  og:type op operation origin outcome panel phase platform priority rel_type role schedule_type
+  scheduled_scope scheduled_scope_options scope section set_tweak source source_kind source_type
+  stage state status thread_id twitter:card type v waiting_on
+`);
+const appValues = new Set(
+  [...appSource.matchAll(/'([a-z][a-z\d]*(?:[_.-][a-z\d]+)*)'/g)].map(([, value]) => value)
 );
+const otherValues = set(`
+  can_join forbidden world_readable knock_restricted oct A256CTR v1 v2 m.megolm.v1.aes-sha2
+  m.olm.v1.curve25519-aes-sha2 signed_curve25519 highlight sound event_match event_property_is
+  event_property_contains contains_display_name room_member_count sender_notification_permission
+  sleep final
+`);
+const isStatus = (value) =>
+  appValues.has(value) || otherValues.has(value) || namespaced.test(value);
 const mimeType =
   /^(?:application|audio|font|image|text|video|model)\/[a-z0-9.+-]+(?:;\s*charset=[a-z0-9-]+)?$/i;
 const mimeKeys = set('contentType mimetype mime_type media_type og:image:type og:video:type');
@@ -70,6 +103,8 @@ const numericKeys = set(
 const scheduleTypes = set('com.mindroom.scheduled.task com.mindroom.scheduled.slot');
 const dateKey = /(?:^capturedAt|_at|_for|^until)$/;
 const argumentFields = set('args arguments full_arguments');
+// A model, a page or a person also chose the names and numbers inside these.
+const ownFields = new Set([...argumentFields, 'data', 'params', 'placeholder_env']);
 const argumentMaps = new Set([...argumentFields, 'argument_labels']);
 // Display order and contact captions in approvals/argumentFields.ts and approvalLabels.ts,
 // plus the primary-argument and shell branches in messages/agent-run/LiveStepRow.tsx.
@@ -343,6 +378,20 @@ const besideThread = (loc) => {
   const section = loc[1] === 'rooms' ? loc[3] : loc[loc[2] === 'rooms' ? 5 : 2];
   return /^(?:account_data|state|members)$/.test(baseKey(section));
 };
+/** The text of a canvas answer. The app draws a receipt only while it repeats the data exactly. */
+function canvasAnswer(content) {
+  const answer = content['io.mindroom.canvas_response'];
+  if (!isRecord(answer) || answer.data === undefined) return undefined;
+  const sorted = (_, v) =>
+    isRecord(v)
+      ? Object.fromEntries(
+          Object.keys(v)
+            .sort()
+            .map((key) => [key, v[key]])
+        )
+      : v;
+  return `${answer.agent_user_id} Canvas response (${answer.canvas_event_id}, revision ${answer.canvas_revision_event_id}): ${answer.label ?? 'Submitted'}\n${JSON.stringify(answer.data, sorted)}`;
+}
 const nameAgent =
   /^(?:agent|agent_name|assigned_agent|creator_agent|invoking_agent|executor|caller)$/;
 
@@ -687,9 +736,7 @@ export function anonymize({ in: input, out, seed, allowUnknown = false }) {
       return countKey(scrub.alias(key), 'content_keys');
     if (parent === 'argument_labels') return countKey(scrub.text(key, ctx), 'content_keys');
     if (isSchemaKey(key) || sidecarKey.test(key)) return key;
-    const replacement = scrub.text(key, ctx);
-    if (!besideThread(loc)) report.unknownKeys.push({ key: replacement, path: reportPath(loc) });
-    return countKey(replacement, 'unknown_keys');
+    return undefined;
   }
   function scalar(value, key, loc, ctx, root, type) {
     const parent = loc.at(-2);
@@ -720,7 +767,7 @@ export function anonymize({ in: input, out, seed, allowUnknown = false }) {
         fieldAliases.set('tool', scrub.tool(handle.tool));
         fieldAliases.set(
           'status',
-          appValues.has(handle.status) ? handle.status : scrub.text(handle.status, ctx)
+          isStatus(handle.status) ? handle.status : scrub.text(handle.status, ctx)
         );
       }
       if (typeof handle?.subagent_id === 'string')
@@ -734,10 +781,9 @@ export function anonymize({ in: input, out, seed, allowUnknown = false }) {
     const inModel = loc.some((part) => modelRecords.has(part));
     if (
       (mimeKeys.has(key) && mimeType.test(value)) ||
-      (!textKeys.has(key) &&
-        !/^(?:options|option_labels)$/.test(parent) &&
-        !nameAgent.test(key) &&
-        (appValues.has(value) || otherWords.has(value) || namespaced.test(value))) ||
+      ((statusKeys.has(key) ||
+        (parent === 'changes' && loc.includes('io.mindroom.skill_review'))) &&
+        isStatus(value)) ||
       (key === 'reason' &&
         loc.some((v) => v === 'compaction' || v === 'io.mindroom.compactions') &&
         /^[a-z][a-z_]{0,45}$/.test(value)) ||
@@ -777,7 +823,7 @@ export function anonymize({ in: input, out, seed, allowUnknown = false }) {
       scrub.count('trace_preview');
       return scrub.text(value, ctx, { args: true });
     }
-    if (key === 'tool_name' || key === 'mcp_tool_name') {
+    if (/^(?:tool|tool_name|mcp_tool_name)$/.test(key)) {
       scrub.count('tools');
       return scrub.tool(value);
     }
@@ -904,7 +950,7 @@ export function anonymize({ in: input, out, seed, allowUnknown = false }) {
 
   function walk(v, loc, ctx, root, type, attachment, tool) {
     const key = baseKey(loc.at(-1));
-    const inArgs = loc.some((part) => argumentFields.has(baseKey(part)));
+    const inArgs = loc.some((part) => ownFields.has(baseKey(part)));
     if (typeof v === 'string')
       return inArgs ? scrub.text(v, ctx) : scalar(v, key, loc, ctx, root, type);
     if (inArgs && typeof v === 'number') return scrub.number(v);
@@ -934,15 +980,26 @@ export function anonymize({ in: input, out, seed, allowUnknown = false }) {
     if (!inArgs && typeof v.tool_name === 'string') tool = v.tool_name;
     const topArgs =
       argumentMaps.has(key) && !loc.slice(0, -1).some((part) => argumentFields.has(baseKey(part)));
+    // A snoozed thread reads its end from the data of its tag.
+    const snooze = key === 'data' && type === 'com.mindroom.thread.tags';
     const literalKeys = new Set(
-      topArgs ? Object.keys(v).filter((k) => literalArgumentKey(k, tool)) : []
+      Object.keys(v).filter((k) =>
+        topArgs ? literalArgumentKey(k, tool) : snooze && k === 'until' && isoDate.test(v[k])
+      )
     );
     let blob = !inArgs && stands.get(mxcKey(v.file?.url ?? v.url));
     if (!inArgs && !blob && attachment && /^(?:file|info|key|hashes|thumbnail_\w+)$/.test(key))
       blob = attachment;
     const map = new Map();
     for (const [k, value] of Object.entries(v)) {
-      let alias = fieldKey(k, key, [...loc, k], ctx, inArgs, literalKeys);
+      let at = [...loc, k];
+      let alias = fieldKey(k, key, at, ctx, inArgs, literalKeys);
+      if (alias === undefined) {
+        alias = scrub.text(k, ctx);
+        scrub.count('unknown_keys');
+        if (!besideThread(at)) report.unknownKeys.push({ key: alias, path: reportPath(at) });
+        at = [...loc, 'data'];
+      }
       const taken = () => map.has(alias) || (alias !== k && literalKeys.has(alias));
       if (taken()) {
         let n = 0;
@@ -982,19 +1039,22 @@ export function anonymize({ in: input, out, seed, allowUnknown = false }) {
         (value === 'request' || value === 'accept')
       )
         result = value;
+      else if (snooze && literalKeys.has(k)) result = value;
       else {
         const file =
           k === 'thumbnail_info'
             ? stands.get(mxcKey(v.thumbnail_file?.url ?? v.thumbnail_url))
             : blob;
-        result = walk(value, [...loc, k], ctx, root, type, file, tool);
+        result = walk(value, at, ctx, root, type, file, tool);
       }
       map.set(alias, result);
     }
     if (!inArgs && key === 'io.mindroom.reasoning' && typeof v.text === 'string')
       map.set('text', rewriteReasoning(v.text, v.segments, map.get('segments'), ctx));
     if (liveType && isRecord(map.get('content'))) rewriteLiveSplices(v, map.get('content'), ctx);
-    return Object.fromEntries(map);
+    const clone = Object.fromEntries(map);
+    if (v.body && v.body === canvasAnswer(v)) clone.body = canvasAnswer(clone);
+    return clone;
   }
 
   for (const [key, item] of prepared) if (!item.ref.sidecar) makeBlob(key, item);

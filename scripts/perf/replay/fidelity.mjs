@@ -368,7 +368,10 @@ export function compareBundles(sourceDir, cloneDir) {
   };
 
   function audit(value, side, where) {
-    if (typeof value === 'number' && /\.(?:args|arguments|full_arguments)(?=\.|\[|$)/.test(where)) {
+    if (
+      typeof value === 'number' &&
+      /\.(?:args|arguments|full_arguments|data|params)(?=\.|\[|$)/.test(where)
+    ) {
       for (const [digits] of String(value).matchAll(/\d{4,}/g))
         audit(digits, side, `${where}.*number`);
     } else if (typeof value === 'string') {

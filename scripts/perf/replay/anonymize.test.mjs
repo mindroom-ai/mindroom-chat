@@ -1865,6 +1865,91 @@ test('keeps values that the app matches across events', (t) => {
   assert.equal(info.thumbnail_info.size, readBlob(out, manifest, info.thumbnail_url).length);
 });
 
+test('replaces what people chose even when the app source has the same word', (t) => {
+  const { input, out, base, source } = fixture(t, { extra: { pin: { code: 5550143872 } } });
+  const { snapshot, manifest } = source;
+  // Each of these words is a literal somewhere in src/app.
+  const chosen = ['sakura', 'gregory', 'private', 'personal'];
+  const answers = { phone: 5550143872, budget: 84250, category: 'personal', address: ['gregory'] };
+  const canvas = {
+    version: 1,
+    canvas_event_id: ids.other,
+    canvas_revision_event_id: ids.root,
+    agent_user_id: ids.agent,
+    data: answers,
+  };
+  const written = `{"address":["gregory"],"budget":84250,"category":"personal","phone":5550143872}`;
+  const run = { run: execution, node: 'ask' };
+  manifest.primaryRoomName = 'sakura';
+  snapshot.initialSync.rooms.join[ids.room].state.events.push({
+    type: 'com.mindroom.thread.tags',
+    state_key: ids.root,
+    content: {
+      tags: {
+        snoozed: { data: { until: '2035-05-01T12:13:14Z', alice: 'approved', floor: 84250 } },
+      },
+    },
+  });
+  snapshot.rooms[ids.room].threadRelations[ids.root].push(
+    event('$Asked_abcdefghijklmnop', {
+      msgtype: 'm.notice',
+      body: 'Copper',
+      'io.mindroom.workflow_question': {
+        ...run,
+        question_id: 'q1',
+        text: 'Copper',
+        options: ['gregory', 'private'],
+        status: 'answered',
+        answer: 'gregory',
+      },
+    }),
+    {
+      ...event('$Chose_abcdefghijklmnop', { ...run, option: 'gregory' }),
+      type: 'io.mindroom.workflow_answer',
+    },
+    event('$Form_abcdefghijklmnop', {
+      msgtype: 'm.text',
+      body: `${ids.agent} Canvas response (${ids.other}, revision ${ids.root}): Submitted\n${written}`,
+      'io.mindroom.canvas_response': canvas,
+    }),
+    event('$Trace_abcdefghijklmnop', {
+      msgtype: 'm.text',
+      body: '⏰ Snooze ended: Copper',
+      'io.mindroom.tool_trace': {
+        version: 2,
+        events: [{ type: 'tool_call_completed', tool_name: 'read_file', result_preview: 'sakura' }],
+      },
+    })
+  );
+  writeJson(input, 'snapshot.json', snapshot);
+  writeJson(input, 'manifest.json', manifest);
+  assert.throws(() => anonymize({ in: input, out, seed: 3 }), /Unknown schema keys/);
+  const accepted = path.join(base, 'accepted');
+  anonymize({ in: input, out: accepted, seed: 3, allowUnknown: true });
+  const text = ['manifest.json', 'snapshot.json']
+    .map((file) => fs.readFileSync(path.join(accepted, file), 'utf8'))
+    .join('\n');
+  for (const word of [...chosen, 'phone', 'budget', 'alice', 'approved', '5550143872', '84250'])
+    assert.ok(!text.includes(word), word);
+  const { sync, replies } = readRoom(accepted);
+  const [asked, , form, trace] = replies.slice(-4);
+  const question = asked.content['io.mindroom.workflow_question'];
+  assert.equal(question.status, 'answered');
+  assert.equal(question.answer, question.options[0]);
+  assert.match(trace.content.body, /^⏰ Snooze ended: (?!Copper)\S+$/);
+  const { snoozed } = sync.state.events.at(-1).content.tags;
+  assert.equal(snoozed.data.until, '2035-05-01T12:13:14Z');
+  // The app draws a receipt only when the text repeats the answers, with their names in order.
+  const answer = form.content['io.mindroom.canvas_response'];
+  const names = Object.keys(answer.data).sort();
+  const json = JSON.stringify(Object.fromEntries(names.map((name) => [name, answer.data[name]])));
+  assert.equal(
+    form.content.body,
+    `${answer.agent_user_id} Canvas response (${answer.canvas_event_id}, revision ${answer.canvas_revision_event_id}): Submitted\n${json}`
+  );
+  assert.equal(names.length, 4);
+});
+
 test('scrubs the declared type of a file that was not captured', (t) => {
   const { input, out, source } = fixture(t);
   source.snapshot.rooms[ids.room].threadRelations[ids.root].push(
