@@ -83,12 +83,18 @@ describe('keepIOSScrollWrites', () => {
     expect(element.scrollTop).toBe(5_000);
   });
 
-  describe('when a finger lands before iOS applied a write', () => {
-    const land = (element: HTMLElement) => {
+  describe('when iOS drops a write', () => {
+    const listen = (element: HTMLElement) => {
       const dropped: number[] = [];
+      Object.defineProperty(element, 'scrollHeight', { configurable: true, value: 6_000 });
+      Object.defineProperty(element, 'clientHeight', { value: 1_000 });
       element.addEventListener(IOS_SCROLL_WRITE_DROPPED_EVENT, (event) =>
         dropped.push((event as CustomEvent<number>).detail)
       );
+      return dropped;
+    };
+    const land = (element: HTMLElement) => {
+      const dropped = listen(element);
       element.dispatchEvent(new Event('touchstart'));
       return dropped;
     };
@@ -126,6 +132,32 @@ describe('keepIOSScrollWrites', () => {
       expect(dropped).toEqual([1_700]);
     });
 
+    it('announces a write into momentum that had gone quiet', () => {
+      const { element, moveNative } = createScroller(IPHONE);
+      const dropped = listen(element);
+      element.scrollTop = 1_000;
+      nextFrame();
+      nextFrame();
+      element.scrollTop = 1_400;
+      nextFrame();
+      nextFrame();
+      scrollNative(element, moveNative, 997);
+      expect(dropped).toEqual([400]);
+    });
+
+    it('stays quiet when a shorter list moves the reader to its end', () => {
+      const { element, moveNative } = createScroller(IPHONE);
+      const dropped = listen(element);
+      element.scrollTop = 4_600;
+      nextFrame();
+      nextFrame();
+      element.scrollTop = 5_000;
+      Object.defineProperty(element, 'scrollHeight', { value: 5_600 });
+      nextFrame();
+      scrollNative(element, moveNative, 4_600);
+      expect(dropped).toEqual([]);
+    });
+
     it('stays quiet when the touch goes on from the newest write', () => {
       const { element, moveNative } = createScroller(IPHONE);
       element.scrollTop = 1_000;
@@ -141,7 +173,7 @@ describe('keepIOSScrollWrites', () => {
       nextFrame();
       nextFrame();
       const dropped = land(element);
-      scrollNative(element, moveNative, 1_000);
+      scrollNative(element, moveNative, 1_001);
       expect(dropped).toEqual([]);
     });
   });

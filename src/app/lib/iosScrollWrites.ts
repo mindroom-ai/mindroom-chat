@@ -1,5 +1,8 @@
 import { isIOS } from './user-agent';
 
+/** How long after a write a scroll event can still show that momentum went on from before it. */
+const DROP_SHOWS_WITHIN_MS = 1_000;
+
 const kept = new WeakSet<HTMLElement>();
 
 /**
@@ -17,9 +20,10 @@ export const IOS_SCROLL_WRITE_DROPPED_EVENT = 'mindroom-ios-scroll-write-dropped
  * `scrollTop` that equals a position this page has just replaced is that report, and reading it
  * writes the newest position again.
  *
- * iOS 27 drops a write when a finger lands before it was applied: the touch goes on from the older
- * position. Writing again would be dropped too, so that is announced with
- * `IOS_SCROLL_WRITE_DROPPED_EVENT`.
+ * iOS 27 drops a write made during momentum, or just before a finger lands, and goes on from the
+ * older position. The page cannot always know: the touch event may still be waiting, and the end of
+ * a flick can send no scroll events for a while. Writing again could be dropped too, so that is
+ * announced with `IOS_SCROLL_WRITE_DROPPED_EVENT`.
  *
  * Any other position is the reader's or the browser's and stays. No-op on other platforms and for
  * an element that already has it.
@@ -36,9 +40,15 @@ export const keepIOSScrollWrites = (element: HTMLElement): void => {
   // The positions before writes that iOS may not have applied yet: it has once a second frame runs.
   const unapplied = new Set<{ top: number }>();
   let written = 0;
-  // Where the current touch may go on from, relative to the newest write, and the last position seen.
+  // Where iOS may go on from until `watchedUntil`, relative to the last position seen.
   let resumable: number[] = [];
   let seen = 0;
+  let watchedUntil = 0;
+  const watch = (until: number): void => {
+    resumable = [...unapplied].map(({ top }) => top - written);
+    seen = written;
+    watchedUntil = until;
+  };
   const read = (): number => {
     if (replaced.has(readNative())) native.set?.call(element, written);
     return readNative();
@@ -52,22 +62,19 @@ export const keepIOSScrollWrites = (element: HTMLElement): void => {
       replaced.add(before);
       const write = { top: before };
       unapplied.add(write);
-      view.requestAnimationFrame(() =>
-        view.requestAnimationFrame(() => unapplied.delete(write))
-      );
+      view.requestAnimationFrame(() => view.requestAnimationFrame(() => unapplied.delete(write)));
+      watch(performance.now() + DROP_SHOWS_WITHIN_MS);
     }
     replaced.delete(written);
-    resumable = [];
   };
-  const onTouchStart = (): void => {
-    resumable = [...unapplied].map(({ top }) => top - written);
-    seen = written;
-  };
+  const onTouchStart = (): void => watch(Infinity);
   const onScroll = (): void => {
-    if (!resumable.length) return;
+    if (!resumable.length || performance.now() > watchedUntil) return;
     const top = read();
     const step = top - seen;
     seen = top;
+    // At the end, a list that became shorter moved it.
+    if (top + element.clientHeight >= element.scrollHeight - 1) return;
     // A finger moves the list little between two events, so the nearest explanation is the right one.
     const moved = resumable.reduce(
       (best, from) => (Math.abs(step - from) < Math.abs(step - best) ? from : best),
