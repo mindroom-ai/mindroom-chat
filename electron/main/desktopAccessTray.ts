@@ -8,9 +8,10 @@ import {
 } from '../../src/app/lib/desktopAccessStatus';
 import type { DesktopAccessSnapshot } from '../../src/app/lib/desktopBridge';
 
-// 16x16 monochrome monitor silhouette PNG (opaque black on transparent for macOS template rendering).
+// 36x36 (18pt at 2x) MindRoom M from android/app/src/main/res/drawable/ic_launcher_monochrome.xml
+// (opaque black on transparent for macOS template rendering).
 const TRAY_ICON_PNG_BASE64 =
-  'iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAANElEQVR42mNgGEzgP4kYq2ZSLUMRIMfFeA3A6+ShYQDJYUBRLFCcDhjICAOyUiVVkvQgAwBLsEe5PI+g7gAAAABJRU5ErkJggg==';
+  'iVBORw0KGgoAAAANSUhEUgAAACQAAAAkCAYAAADhAJiYAAAB+klEQVR4nOyXO0sDQRSFjxLBRgT/gwi+wU7wXVkIgoUWirUP/AFWaiPaqtHSRy0IFnZi4QNfiIUYsEmvlSEICuq5zg0O68bdnQSMsAc+dnPv7OzJ3ZndmXKUmMpRYvp3hmrICmlA4WrRvmrgaKifpMg0uSHzpALRJdcskEvtK6V9+6rMJ1ZF1siYT+6OjJNrhFMb2YJ/hXfIFMnYQW+FumH+gZ8ZaMfnZIlUIr8kt6xt8z3uMb1Xtx20K5QkEwivB5hqnXni7WST1CK85N5TXkMfiK530kFOLTPH8B8KQfq6ppBpnyadlhnoeYfmnORiSCop07eenGisVYHGJLcGh6pHNfQIU5UZ8gIzpefIhTKnMcnJFO8iT4igqGPokPTpubzotvRo6xZmsN9a1/QgpBfXMTRCrnzMQGOSG4aDXA01kcQv+YS2iaz4ax+k2FCQSs5QAm7KFKnND7lWSJYf8ibO+uSymluGg1wNyVtdvlWN5MiKH2nM6Tsmcn1kOaVJL5nU30lXIyiSIeC7WkVRPO2DFBsKkm1oI6DtG9lGdMki7jWgzXruxLs7GITZwlR74vdkSI8ukr3ZLqnzxJ/JKNnPBbyPbA9mYXVsxVZhFvCuZkR32kfSiskOpd42I8q3fxKjszBb5gMUVwOkmSzC7OsQxtCfKZ72QfoEAAD//xD0RRcAAAAGSURBVAMA7FVa3xaEAy4AAAAASUVORK5CYII=';
 
 export type DesktopAccessTrayCallbacks = {
   onRevokeAll: () => void;
@@ -100,7 +101,9 @@ export const createDesktopAccessTray = (
 
   const ensureTray = (): Tray => {
     if (tray && !tray.isDestroyed()) return tray;
-    const icon = nativeImage.createFromBuffer(Buffer.from(TRAY_ICON_PNG_BASE64, 'base64'));
+    const icon = nativeImage.createFromBuffer(Buffer.from(TRAY_ICON_PNG_BASE64, 'base64'), {
+      scaleFactor: 2,
+    });
     icon.setTemplateImage(true);
     tray = new Tray(icon);
     return tray;
