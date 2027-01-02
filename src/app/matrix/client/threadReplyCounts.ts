@@ -362,8 +362,7 @@ export const keepThreadReplyCounts = (mx: MatrixClient): (() => void) => {
   const onSyncedEvent = (event: MatrixEvent) => {
     // Initial and saved sync map events before storing their room. The SDK announces them
     // after storing it, including edits that were buffered outside either timeline.
-    const roomId = event.getRoomId();
-    const room = roomId && mx.getRoom(roomId);
+    const room = mx.getRoom(event.getRoomId());
     // The SDK's re-emitter deduplicates subscriptions the mapper or Timeline already made.
     if (room && event.getId()) forwardRedactions(room, event);
   };

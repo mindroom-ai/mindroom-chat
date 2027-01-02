@@ -5,6 +5,7 @@ import {
   ClientEvent,
   createClient,
   MatrixEvent,
+  MatrixEventEvent,
   Room,
   RoomEvent,
   RoomStateEvent,
@@ -22,6 +23,7 @@ import {
 import { keepThreadReplyCounts } from '../../../matrix/client/threadReplyCounts';
 import { useMatrixClient } from '../../../matrix/hooks/useMatrixClient';
 import { installEventContentGuard } from '../../../matrix/protocol/untrustedContent';
+import { registerScopedKnownEvent } from '../../../matrix/scopedKnownEvent';
 import { allRoomsAtom } from '../../../matrix/state/roomList';
 import { entrySearchText } from '../../all/allThreads.test.shared';
 import * as threadIndex from '../crossRoomThreadIndex';
@@ -145,6 +147,22 @@ describe('useCrossRoomThreadIndex redactions', () => {
     expect(entry('$root')?.rootPreviewText).toBe('Check the seed tray');
 
     await add(redaction('$root'));
+    expect(entry('$root')).toBeUndefined();
+  });
+
+  it('drops a tagged root registered by a cached permalink when sync redacts it', async () => {
+    const { add, entry, redaction, room, root, tag } = await startRedactionIndex();
+    const { release } = registerScopedKnownEvent(room, root, { displayOnly: true });
+    onTestFinished(() => release?.());
+    await tag();
+    expect(room.getTimelineForEvent('$root')).toBeNull();
+    expect(entry('$root')?.rootPreviewText).toBe('Check the seed tray');
+
+    const beforeRedaction = vi.fn();
+    room.on(MatrixEventEvent.BeforeRedaction, beforeRedaction);
+    await add(redaction('$root'));
+    expect(root.isRedacted()).toBe(true);
+    expect(beforeRedaction).not.toHaveBeenCalled();
     expect(entry('$root')).toBeUndefined();
   });
 
