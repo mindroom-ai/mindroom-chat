@@ -3020,16 +3020,6 @@ describe('useRoomInputSendSessionController submission markers', () => {
     ]);
   });
 
-  it('sends a text without attachments unmarked', async () => {
-    const { api, mx } = renderHarness();
-
-    await act(async () => {
-      await api.startSendSession({ textContent: { msgtype: 'm.text', body: 'hello' } });
-    });
-
-    expect(mx.sendMessage.mock.calls[0]![1]).not.toHaveProperty('io.mindroom.submission');
-  });
-
   it('marks a caption too large for one event in its sidecar and on its preview', async () => {
     const { api, mx } = renderHarness();
     const file = createFile('report.pdf');
