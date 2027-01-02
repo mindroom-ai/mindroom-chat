@@ -4969,7 +4969,7 @@ const coldVisit = (children = [ORCHARD], roomIds?: string[], serveLists = false)
   return { room, space, multi, compact, store, wrapper };
 };
 
-const olderIOS = (firstSize = 30) => {
+const olderIOS = (firstSize = 30, roomIds = [ORCHARD]) => {
   vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('ios');
   vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
   const { hasServerSideSupport, hasServerSideListSupport } = Thread;
@@ -4977,7 +4977,7 @@ const olderIOS = (firstSize = 30) => {
   onTestFinished(() => {
     Object.assign(Thread, { hasServerSideSupport, hasServerSideListSupport });
   });
-  const visit = coldVisit([ORCHARD], [ORCHARD], true);
+  const visit = coldVisit(roomIds, roomIds, true);
   const { room } = visit;
   const recent = Date.now() - 16 * DAY_MS;
   const raw = (id: string, ts: number, answer = reply(`${id}-reply`, ts + 1, `Answer ${id}`)) => ({
@@ -5227,6 +5227,52 @@ it('keeps matching rows in order, drops an omitted row, and shares the completed
   );
   expect(preview(space)).toBe('Answer $kept');
   expect(tokens).toEqual([null, 'older', 'older']);
+});
+
+it('keeps a finished Space list when a skipped root is deleted', async () => {
+  const { kept, omitted, tokens, pages, saveRows, open } = olderIOS();
+  await saveRows(kept, omitted);
+  pages([kept]);
+  const space = open('space');
+  const key = (id: string) => getCrossRoomThreadIndexKey(ORCHARD, id);
+  await waitFor(() => expect(space.result.current.isSettled).toBe(true));
+  expect(space.result.current.displayKeys).toContain(key(kept.event_id));
+  expect(space.result.current.displayKeys).not.toContain(key(omitted.event_id));
+  await act(() => deleteRoomEventsFromCache(SESSION, ORCHARD, [kept.event_id]));
+  space.unmount();
+  const back = open('space');
+  await waitFor(() => expect(back.result.current.isSettled).toBe(true));
+  expect(back.result.current.displayKeys).not.toContain(key(kept.event_id));
+  expect(back.result.current.displayKeys).not.toContain(key(omitted.event_id));
+  expect(tokens).toEqual([null, 'older']);
+});
+
+it('pages encrypted rooms while a cold iOS cache restore is pending', async () => {
+  const { room, kept, pages, open } = olderIOS(1, [ORCHARD, GARDEN]);
+  const encrypted = room.client.getRoom(GARDEN)!;
+  encrypted.currentState.setStateEvents([
+    new MatrixEvent({
+      ...root().event,
+      room_id: GARDEN,
+      type: 'm.room.encryption',
+      state_key: '',
+      content: { algorithm: 'm.megolm.v1.aes-sha2' },
+    }),
+  ]);
+  const http = pages([kept]);
+  const { release } = holdNextCheckpointRead();
+  try {
+    open('all');
+    const requested = (id: string) =>
+      http.mock.calls.some(
+        ([, path, query]) => decodeURIComponent(path).includes(id) && query?.from === 'older'
+      );
+    await waitFor(() => expect(roomThreadListIsListed(encrypted)).toBe(true));
+    expect(requested(GARDEN)).toBe(true);
+    expect(requested(ORCHARD)).toBe(false);
+  } finally {
+    await act(async () => release());
+  }
 });
 
 it('loads a skipped thread in Space when its first cache restore fails', async () => {

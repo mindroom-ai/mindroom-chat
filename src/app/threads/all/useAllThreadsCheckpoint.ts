@@ -154,13 +154,13 @@ export function useAllThreadsCheckpoint({
   const readOlder = useCallback(
     (room: Room, signal: AbortSignal, cutoff?: number) => {
       void olderVersion;
-      if (olderRestorePending) return Promise.resolve();
       if (room.hasEncryptionStateEvent())
         return loadRoomThreads(room, refreshWindow, signal, { resume: true, cutoff });
+      if (olderRestorePending) return Promise.resolve();
       const held = visit.rooms.get(room.roomId);
       const rows = held?.room === room ? held : undefined;
       return readOlderThreads(room, {
-        hasRow: (id) => !!rows?.read().has(id),
+        hasRow: (id) => !!rows && (rows.removed(id) || rows.read().has(id)),
         signal,
         cutoff,
         onLoaded: refreshWindow,

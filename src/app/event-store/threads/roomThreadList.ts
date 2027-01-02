@@ -622,6 +622,7 @@ export const readOlderThreads = async (
         return false;
       });
       state.next = page.end ?? null;
+      if (state.next === null) requestedRoots.delete(room);
       state.activity = pageActivity(page.chunk, 30, roomTimeline);
       if (roots.length) processListedRoots(room, roots);
       if (roots.length || state.next === null) state.onLoaded?.();
@@ -646,12 +647,16 @@ export const isListedThread = (room: Room, id: string): boolean | undefined => {
     : undefined;
 };
 
-export const loadSkippedThread = (room: Room, id: string): Promise<void> | undefined => {
+export const loadSkippedThread = (
+  room: Room,
+  id: string,
+  whenListed = false
+): Promise<void> | undefined => {
   const signal = room.client.getBackgroundAbortSignal();
   if (signal.aborted || room.getThread(id)) return;
   const state = olderThreadLists.get(room);
   const status = state?.skipped.get(id);
-  if (!status) {
+  if (whenListed && !status && !hasReadWholeThreadList(room)) {
     const requested = requestedRoots.get(room) ?? new Set<string>();
     requested.add(id);
     requestedRoots.set(room, requested);

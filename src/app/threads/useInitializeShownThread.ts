@@ -334,7 +334,9 @@ export const useInitializeShownThread = (
   const nativeIOS = isNativeIOS();
   const load = useMemo(
     () =>
-      nativeIOS && room && threadRootId ? () => loadSkippedThread(room, threadRootId) : undefined,
+      nativeIOS && room && threadRootId
+        ? () => loadSkippedThread(room, threadRootId, true)
+        : undefined,
     [nativeIOS, room, threadRootId]
   );
   const controller = useRef<ShownCard>({ mounted: false, syncCount: 0 });

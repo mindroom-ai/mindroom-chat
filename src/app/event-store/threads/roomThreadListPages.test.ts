@@ -13,6 +13,7 @@ import {
   hasCompleteServerThreadList,
   hasReadWholeThreadList,
   isListedThread,
+  loadSkippedThread,
   readOlderThreads,
   loadRoomThreads,
   roomThreadListIsComplete,
@@ -573,6 +574,37 @@ describe('room thread list pages', () => {
       const sdk = watch(loadRoomThreads(room, undefined, undefined, { resume: true }));
       await runClockUntil(() => sdk.settled, 100);
       expect(room.getThreads()).toHaveLength(65);
+    });
+
+    it('does not carry root requests from a scrub or a finished list into a new read', async () => {
+      let listed = false;
+      const { room } = serve(
+        undefined,
+        undefined,
+        (roots, start) =>
+          start === 30 && !listed
+            ? roots.filter(({ event_id }) => event_id !== '$thread-35')
+            : roots,
+        65
+      );
+      await bounded(room);
+      const options = {
+        signal: new AbortController().signal,
+        isSaved: () => true,
+        hasRow: () => true,
+      };
+      expect(loadSkippedThread(room, '$thread-39')).toBeUndefined();
+      const first = watch(readOlderThreads(room, options));
+      await runClockUntil(() => first.settled, 100);
+      expect(hasReadWholeThreadList(room)).toBe(true);
+      expect(room.getThread('$thread-39')).toBeNull();
+      expect(loadSkippedThread(room, '$thread-35', true)).toBeUndefined();
+      listed = true;
+      const again = watch(
+        readOlderThreads(room, { ...options, hasRow: (id) => id !== '$thread-37' })
+      );
+      await runClockUntil(() => again.settled, 100);
+      expect(room.getThread('$thread-35')).toBeNull();
     });
 
     it.each(['between reads', 'during the request'])(
