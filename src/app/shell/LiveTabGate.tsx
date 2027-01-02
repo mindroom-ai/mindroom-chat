@@ -25,7 +25,7 @@ const subscribe = (listener: () => void) => liveTab?.subscribe(listener) ?? (() 
 export const watchLiveTabWork = (check: () => boolean) => liveTab?.watchWork(check);
 
 export function LiveTabGate({ sessionId, children }: { sessionId: string; children: ReactNode }) {
-  const { t } = useTranslation(undefined, { keyPrefix: 'sharedUi.clientRoot' });
+  const { t } = useTranslation();
   const { key } = useLocation();
   const navigate = useNavigate();
   const [restoringFrom, setRestoringFrom] = useState<string>();
@@ -65,7 +65,12 @@ export function LiveTabGate({ sessionId, children }: { sessionId: string; childr
   if (status === 'live') return children;
 
   const force = status === 'busy';
-  const detail = force ? 'pausedTabBusy' : status === 'waiting' ? 'pausedTabWaiting' : 'pausedTab';
+  const detail = force
+    ? 'sharedUi.clientRoot.pausedTabBusy'
+    : status === 'waiting'
+      ? 'sharedUi.clientRoot.pausedTabWaiting'
+      : 'sharedUi.clientRoot.pausedTab';
+  const label = force ? 'sharedUi.clientRoot.useHereAnyway' : 'sharedUi.clientRoot.useHere';
   return (
     <SplashScreen>
       <Box grow="Yes" alignItems="Center" justifyContent="Center">
@@ -78,13 +83,13 @@ export function LiveTabGate({ sessionId, children }: { sessionId: string; childr
           }}
         >
           <Text as="h2" size="H4">
-            {t('pausedTabTitle')}
+            {t('sharedUi.clientRoot.pausedTabTitle')}
           </Text>
           <Text role="status" size="T300">
             {t(detail)}
           </Text>
           <KitButton size="lg" fullWidth tone="primary" onClick={() => liveTab?.bid(force)}>
-            {force ? t('useHereAnyway') : t('useHere')}
+            {t(label)}
           </KitButton>
         </Dialog>
       </Box>

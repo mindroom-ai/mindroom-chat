@@ -68,13 +68,12 @@ export const createLiveTab = (
         if (obsolete()) return undefined;
         if (!lock) return update('paused');
         ownsLock = true;
-        let snapshot;
-        do {
+        for (;;) {
           queryAgain = false;
-          snapshot = await locks.query().catch(() => undefined);
-        } while (queryAgain && !signal?.aborted);
-        const queued = snapshot?.pending?.some(({ name }) => name === LIVE_TAB_LOCK);
-        if (snapshot && !queued && !signal?.aborted) {
+          const snapshot = await locks.query().catch(() => undefined);
+          if (signal?.aborted) break;
+          if (queryAgain) continue;
+          if (!snapshot || snapshot.pending?.some(({ name }) => name === LIVE_TAB_LOCK)) break;
           goLive();
           // Only the departing document releases a live lock.
           return new Promise<never>(() => undefined);

@@ -100,7 +100,7 @@ const logoutOnServer = async (
  * so in-flight requests cannot race a `SessionLoggedOut` reload, then removes the local session.
  */
 export const cancelConnectingSession = trackAccountOperation(
-  async (session: ClientBootstrapSession, nextHref: string, mx?: MatrixClient): Promise<void> => {
+  async (session: ClientBootstrapSession, nextHref: string, mx?: MatrixClient) => {
     if (mx) {
       try {
         markClientClosed(mx);
@@ -121,7 +121,7 @@ export const cancelConnectingSession = trackAccountOperation(
  * and deletes its stores by name, without opening them. Other accounts stay.
  */
 export const logoutSessionWithoutStores = trackAccountOperation(
-  async (session: ClientBootstrapSession, nextHref: string): Promise<void> => {
+  async (session: ClientBootstrapSession, nextHref: string) => {
     await logoutOnServer(session);
     await removeSessionAndReload(session, undefined, nextHref);
   }
@@ -132,12 +132,10 @@ export const logoutSessionWithoutStores = trackAccountOperation(
  * homeserver logs its device out, and this browser forgets the account and deletes its stores.
  * The active account goes on.
  */
-export const logoutStoredSession = trackAccountOperation(
-  async (session: StoredSession): Promise<void> => {
-    await logoutOnServer(session);
-    await removeStoredSession(session);
-  }
-);
+export const logoutStoredSession = trackAccountOperation(async (session: StoredSession) => {
+  await logoutOnServer(session);
+  await removeStoredSession(session);
+});
 
 const MAX_CLIENT_LISTENERS = 50;
 
