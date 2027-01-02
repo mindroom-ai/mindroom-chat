@@ -65,6 +65,7 @@ function makeLiveDocs(raw = {}) {
     activity: typeof raw.activity === 'string' ? raw.activity : '',
     segments: Array.isArray(raw.segments) ? raw.segments : [],
     ...(Array.isArray(raw.compactions) ? { compactions: raw.compactions } : {}),
+    ...(Array.isArray(raw.pending_mid_turn) ? { pending_mid_turn: raw.pending_mid_turn } : {}),
   };
 }
 
@@ -94,6 +95,9 @@ export function applyLiveDeltaToDocs(docs, delta) {
     tools = tools.map((item) => (isRecord(item) ? item : {}));
   }
   const compactions = Array.isArray(delta.compactions) ? delta.compactions : docs.compactions;
+  const pending = Array.isArray(delta.pending_mid_turn)
+    ? delta.pending_mid_turn
+    : docs.pending_mid_turn;
   return {
     md: delta.md ? applySpliceSafe(docs.md, delta.md) : docs.md,
     reasoning: delta.reasoning ? applySpliceSafe(docs.reasoning, delta.reasoning) : docs.reasoning,
@@ -102,6 +106,7 @@ export function applyLiveDeltaToDocs(docs, delta) {
     activity: delta.activity ?? docs.activity,
     segments: Array.isArray(delta.segments) ? delta.segments : docs.segments,
     ...(compactions ? { compactions } : {}),
+    ...(pending ? { pending_mid_turn: pending } : {}),
   };
 }
 

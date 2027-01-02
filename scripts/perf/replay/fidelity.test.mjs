@@ -296,3 +296,9 @@ test('reports a message link that lost its minute-keyed preview', (t) => {
     1
   );
 });
+
+test('a word that exactly fills its last line pushes the next word down', () => {
+  // A character without a known width counts as 16 px, so 90 of them fill two 720 px lines.
+  assert.equal(wrappedLines('\u6f22'.repeat(90), 720), 2);
+  assert.equal(wrappedLines(`${'\u6f22'.repeat(90)} a`, 720), 3);
+});

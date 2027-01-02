@@ -314,8 +314,9 @@ async function captureThreadRelations(get, roomPath, root) {
       { complete: true, onPage }
     );
   let recursive = true;
+  // Depth 1 is only the root's own relations: edits and reactions on replies are at depth 2.
   const first = await read(root, true, (page) => {
-    if (!(page.recursion_depth > 0)) recursive = false;
+    recursive &&= page.recursion_depth >= 2;
   });
   if (recursive) return first;
   const seen = new Set([root]);
@@ -336,7 +337,7 @@ async function captureThreadRelations(get, roomPath, root) {
       add(await read(event.event_id, false));
     } catch (error) {
       throw new Error(
-        `Homeserver ignored recurse=true; could not read child relations: ${error.message}`,
+        `Homeserver returned only direct relations; could not read child relations: ${error.message}`,
         { cause: error }
       );
     }
@@ -752,7 +753,8 @@ export async function runCapture(options) {
         .catch(() => undefined);
       if (!isRecord(result)) continue;
       previews[key] = result;
-      for (const uri of [result['og:image'], result['og:video']]) {
+      // Social posts name their avatars, pictures and posters in nested fields.
+      for (const [uri] of JSON.stringify(result).matchAll(/mxc:\/\/[^"\\]+/g)) {
         const media = parseMxcUri(uri);
         if (media) await download(media);
       }

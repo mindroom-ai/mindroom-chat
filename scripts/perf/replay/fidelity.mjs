@@ -153,7 +153,7 @@ export function wrappedLines(text, columnPx) {
         used = 0;
       }
       if (visible > columnPx) lines += Math.ceil(visible / columnPx) - 1;
-      used += visible > columnPx ? visible % columnPx : textPx(token);
+      used += visible > columnPx ? visible % columnPx || columnPx : textPx(token);
     }
   }
   return lines;
@@ -556,7 +556,7 @@ export function compareBundles(sourceDir, cloneDir) {
       const decoded = readProtocolJson(a, where);
       if (decoded !== undefined) compare(decoded, readProtocolJson(b, where), where);
     } else {
-      totals.numbers += 1;
+      if (typeof a === 'number') totals.numbers += 1;
       if (a !== b) differ('value', where);
     }
   }

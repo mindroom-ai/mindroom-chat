@@ -444,7 +444,13 @@ export async function startReplayServer(options = {}) {
     if (!Number.isInteger(ms) || ms < 0 || ms > 2_147_483_647) throw new Error(`Invalid ${flag}`);
   }
   const loaded = options.bundle ?? loadCaptureDir(options.capture);
-  const previews = loaded.previews ?? {};
+  // Cards are captured per minute, and a replay that shifts timestamps asks for other minutes.
+  const previews = {
+    ...Object.fromEntries(
+      Object.entries(loaded.previews ?? {}).map(([key, card]) => [key.replace(/^\d+_/, ''), card])
+    ),
+    ...loaded.previews,
+  };
   const blobsDir = options.blobsDir ?? loaded.blobsDir ?? '';
   const blobIndex = loaded.manifest?.blobIndex ?? {};
   const targetRoomId = options.targetRoomId || undefined;
@@ -1301,7 +1307,7 @@ export async function startReplayServer(options = {}) {
         if (rest.startsWith('context/')) {
           const id = dec(rest.slice('context/'.length));
           const idx = store.timeline.findIndex((e) => e.event_id === id);
-          const ev = store.eventsById.get(id);
+          const ev = store.findEvent(id);
           if (!ev) return json(404, { errcode: 'M_NOT_FOUND', error: 'Not found' });
           const limit = Math.min(50, Math.max(0, Number(url.searchParams.get('limit') ?? 10)));
           const anchor = `ctx:${id}`;

@@ -31,7 +31,12 @@ function unicodePool(c) {
   const pool = [];
   for (let i = n & ~255; i < (n & ~255) + 256; i++) {
     const x = String.fromCodePoint(i);
-    if (Buffer.byteLength(x) === Buffer.byteLength(c) && kind.test(x) && (!script || script.test(x))) pool.push(x);
+    if (
+      Buffer.byteLength(x) === Buffer.byteLength(c) &&
+      kind.test(x) &&
+      (!script || script.test(x))
+    )
+      pool.push(x);
   }
   unicodePools.set(c, pool);
   return pool;
@@ -99,8 +104,11 @@ const isOpaque = (v) =>
     idPrefix.test(v) ||
     (/\d/.test(v) && /[a-z]/i.test(v)) ||
     (/[A-Z]/.test(v) && /[a-z]/.test(v)));
+const hyphenatedCodeWords = new RegExp(
+  `(?<![\\w-])(?:${[...codeWords].filter((v) => v.includes('-')).join('|')})(?![\\w-])`
+);
 const repoToken = /(?<![\w/.-])[\w.-]+\/[\w.-]+#\d+\b/u;
-const fileToken = /\bmindroom-paste-[\da-f]{6}\.txt\b/u;
+const fileToken = /\bmindroom-paste-[\da-f]{6}\.txt\b/iu;
 const toolMarker = /🔧(?:[^\S\n]|&nbsp;)*`[\w.-]+`[^\S\n]*\[\d+\](?:[^\S\n]*⏳)?/u;
 const term = /(?<![\w:]):[a-z0-9_+-]{1,40}:(?![\w:])/iu;
 const markdownNumber = /^[ \t]*(?:>[ \t]*)*\d{1,9}(?=[.)][ \t])/mu;
@@ -117,6 +125,7 @@ const tokens = {
   mxid: mxidToken,
   repo: repoToken,
   opaque: opaqueToken,
+  codeWord: hyphenatedCodeWords,
   term,
   emoji: wordEmoji,
   number: markdownNumber,
@@ -176,7 +185,9 @@ function safeAttr(key, value) {
   );
 }
 const safeClass = (c) =>
-  /^(?:hljs(?:-(?:keyword|string|number|comment|literal|title))?|footnotes|footnotes?-(?:ref|sep|list|item|backref))$/.test(c) ||
+  /^(?:hljs(?:-(?:keyword|string|number|comment|literal|title))?|footnotes|footnotes?-(?:ref|sep|list|item|backref))$/.test(
+    c
+  ) ||
   (c.startsWith('language-') && languages.has(c.slice(9).toLowerCase()));
 const cssColor = (v) =>
   /^(?:#[a-f\d]{3,8}|(?:rgba?|hsla?)\([+.,% /\d-]+\)|transparent|currentColor|none|inherit|black|white|red|green|blue|orange|purple|yellow|gray|grey|pink|teal|cyan|magenta|navy|lime|silver|maroon)$/i.test(
@@ -200,6 +211,7 @@ const safeStyle = (v) =>
     );
   });
 const entities = {
+  __proto__: null,
   amp: '&',
   lt: '<',
   gt: '>',
@@ -335,8 +347,7 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report, hos
       error = gap;
       unused = fresh;
     };
-    if (/^[69]+$/.test(input))
-      consider(input.replace(/./g, (d) => (d === '6' ? '9' : '6')));
+    if (/^[69]+$/.test(input)) consider(input.replace(/./g, (d) => (d === '6' ? '9' : '6')));
     for (let i = 0; i < (ascii ? maxAttempts : 20) && !(error === 0 && unused); i++) {
       const trial = chars.map((c, j) => pick(pools[j]) ?? c);
       if (ascii && chars.length > 1) {
@@ -480,15 +491,15 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report, hos
     const key = bare && canIcon ? `bare:${plain}` : plain;
     if (hosts.has(key)) return hosts.get(key) + port;
     let result;
+    const part = (from, count) => from + Math.floor(random() * count);
     if (/^(?:\d+\.){3}\d+$/.test(plain)) {
-      const first = 1 + Math.floor(random() * 254);
-      result = `192.0.2.${first}`;
-      for (let i = 1; usedHosts.has(result) && i < 254; i++)
-        result = `192.0.2.${((first + i) % 254) + 1}`;
+      // 198.18.0.0/15 is reserved for benchmarks, like 2001:db8::/32 is for documentation.
+      do result = `198.${part(18, 2)}.${part(0, 256)}.${part(1, 254)}`;
+      while (usedHosts.has(result));
     } else if (plain.startsWith('[')) {
-      do {
-        result = `[2001:db8::${Math.floor(random() * 0xffffffff).toString(16)}]`;
-      } while (usedHosts.has(result));
+      const group = () => part(0x1000, 0xf000).toString(16);
+      do result = `[2001:db8::${group()}:${group()}]`;
+      while (usedHosts.has(result));
     } else {
       const prefix = plain.startsWith('www.') ? 'www.' : '';
       const size = Math.min(hostSizes?.get(plain) ?? Infinity, hostname.length) - prefix.length;
@@ -697,7 +708,7 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report, hos
     );
   }
   const pasteName = (v) =>
-    v.replace(fileToken, (name) => `mindroom-${opaqueId(name.slice(9, -4))}.txt`);
+    v.replace(fileToken, (name) => name.slice(0, 9) + opaqueId(name.slice(9, -4)) + name.slice(-4));
   function model(value, context) {
     const lower = value.toLowerCase();
     const [provider, name, extra] = lower.split(/[/:]/);
@@ -778,8 +789,7 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report, hos
       if (groups.marker) return match.replace(/`([^`]+)`/, (_, name) => `\`${tool(name)}\``);
       if (groups.pasteMarker) {
         const payload = match.slice(17, -2);
-        if (!isJson(payload))
-          return plain(match.replace('mindroom-paste:', 'mindroom-paste '), context);
+        if (!isJson(payload)) return plain(match.replace(':', ' '), context);
         return match.replace(/"(?:[^"\\]|\\.)*"/g, (raw, at) => {
           const val = JSON.parse(raw);
           if (/^\s*:/.test(match.slice(at + raw.length)) && /^(?:v|id|chars|file)$/.test(val))
@@ -1016,8 +1026,7 @@ export function createTextScrubber(random, vocabulary, viewerDomain, report, hos
       result.push(run(previous));
       start = match.index + tag.length;
       if (name === 'li') inListItem = !closing;
-      taskStart =
-        inListItem && (name === 'li' || (name === 'p' && !closing && !previous.trim()));
+      taskStart = inListItem && (name === 'li' || (name === 'p' && !closing && !previous.trim()));
       indexAfterMarker = inToolMarker && name === 'code' && closing;
       if (name === 'code') {
         inToolMarker =

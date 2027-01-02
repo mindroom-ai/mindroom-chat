@@ -881,7 +881,14 @@ test('capture: saves SDK-style previews and favicon media, including links from 
     cipher.update(JSON.stringify({ body: `Sealed ${sealedLink}` })),
     cipher.final(),
   ]);
-  const articlePreview = { 'og:title': 'Example article', 'og:image': 'mxc://example.test/card' };
+  const articlePreview = {
+    'og:title': 'Example article',
+    'og:image': 'mxc://example.test/card',
+    'io.mindroom.preview': {
+      author: { avatar: 'mxc://example.test/avatar' },
+      media: [{ kind: 'image', url: 'mxc://example.test/photo' }],
+    },
+  };
   const iconPreview = { 'og:image': 'mxc://example.test/icon', 'matrix:image:size': 4 };
   const ts = BASE_TS + 123;
   const message = (event_id, content) => ({
@@ -985,7 +992,7 @@ test('capture: saves SDK-style previews and favicon media, including links from 
     if (mediaId === 'huge' && endpoint.startsWith('/_matrix/media/v3/')) {
       return new Response(null, { headers: { 'content-length': String(2 * 1024 * 1024 + 1) } });
     }
-    if (['card', 'icon', 'known-inline'].includes(mediaId))
+    if (['card', 'avatar', 'photo', 'icon', 'known-inline'].includes(mediaId))
       return new Response('fake', { headers: { 'content-type': 'image/png' } });
     return new Response(null, { status: 404 });
   };
@@ -1021,10 +1028,12 @@ test('capture: saves SDK-style previews and favicon media, including links from 
     [modern, favicon, null, 'error'],
   ]);
   assert.deepEqual(Object.keys(manifest.blobIndex).sort(), [
+    'example.test/avatar',
     'example.test/card',
     'example.test/icon',
     'example.test/known-inline',
     'example.test/long',
+    'example.test/photo',
     'example.test/sealed',
   ]);
   assert.equal(manifest.stats.blobsSkipped, 2);
@@ -1590,10 +1599,12 @@ test('server: serves captured URL previews by SDK minute key and still supports 
   for (const [ts, expected] of [
     ['60019', preview],
     ['120004', { 'og:title': 'Later' }],
+    // A replay that shifts timestamps asks for a minute that was never captured.
+    ['9000000', { 'og:title': 'Later' }],
   ]) {
     const query = new URLSearchParams({ url: `${timed}#section`, ts });
     const res = await fetch(`${srv.baseUrl}/_matrix/client/v1/media/preview_url?${query}`, {
-      headers: { Authorization: `Bearer ${srv.accessToken}` },
+      headers,
     });
     assert.equal(res.status, 200);
     assert.deepEqual(await res.json(), expected);
@@ -1636,9 +1647,11 @@ test('server: one-copy timestamp fidelity includes state, nested events and live
   joined.timeline.events.push({ ...redacted, unsigned: {}, content: { body: 'Old body' } });
   bundle.snapshot.rooms[ROOM_ID].threads.push(redacted);
   bundle.liveEntries = [
-    { tauMs: 5, response: { rooms: { join: { [ROOM_ID]: { timeline: { events: [live] } } } } } },
+    {
+      tauMs: 1_500,
+      response: { rooms: { join: { [ROOM_ID]: { timeline: { events: [live] } } } } },
+    },
   ];
-  bundle.manifest.capturedAtMs = BASE_TS;
   const opts = parseServerArgs(['--keep-timestamps']);
   for (const conflict of [{ multiplyThreads: 2 }, { multiplyRooms: 2 }, { speed: 2 }]) {
     await assert.rejects(
@@ -1670,7 +1683,7 @@ test('server: one-copy timestamp fidelity includes state, nested events and live
     ].latest_event.origin_server_ts,
     root.unsigned['m.relations']['m.thread'].latest_event.origin_server_ts
   );
-  for (let i = 0; i < 3 && srv.getStatus().stats.totalEvents === 0; i++) {
+  for (let i = 0; i < 20 && srv.getStatus().stats.totalEvents === 0; i++) {
     await api(`/sync?since=${initial.next_batch}&timeout=250`);
   }
   assert.deepEqual(await api(`${roomPath}/event/${encodeURIComponent(live.event_id)}`), live);
@@ -1769,6 +1782,8 @@ test('server: paginates a complete thread and serves recursive relations, detach
   assert.deepEqual(await api(`/event/${encodeURIComponent(latest.event_id)}`), latest);
   assert.deepEqual(await api(`/event/${encodeURIComponent(redacted.event_id)}`), redacted);
   assert.deepEqual((await api('/messages?dir=f')).chunk, [first, last, redacted]);
+  const editContext = await api(`/context/${encodeURIComponent(latest.event_id)}?limit=0`);
+  assert.deepEqual(editContext.event, latest);
   const context = await api(`/context/${encodeURIComponent(target.event_id)}?limit=0`);
   assert.deepEqual(context.events_before, []);
   assert.deepEqual(context.events_after, []);
@@ -3077,7 +3092,7 @@ test('server: room account data from a live entry survives incremental sync and 
   bundle.snapshot.initialSync.rooms.join[ROOM_ID].account_data = { events: [original] };
   bundle.liveEntries = [
     {
-      tauMs: 100,
+      tauMs: 1_500,
       response: { rooms: { join: { [ROOM_ID]: { account_data: { events: [updated] } } } } },
     },
   ];
@@ -3091,7 +3106,7 @@ test('server: room account data from a live entry survives incremental sync and 
   assert.deepEqual(initial.rooms.join[ROOM_ID].account_data.events, [original]);
   let since = initial.next_batch;
   let room;
-  for (let i = 0; i < 4 && !room; i++) {
+  for (let i = 0; i < 20 && !room; i++) {
     const inc = await api(`/sync?since=${since}&timeout=250`);
     room = inc.rooms.join[ROOM_ID];
     since = inc.next_batch;
@@ -3207,7 +3222,7 @@ test('capture: requires matching --device-id for live capture and refuses --out 
   }
 });
 
-test('capture: fetches descendants when the server ignores recurse and keeps IDs out of errors', async (t) => {
+test('capture: fetches descendants when the server returns only direct relations and keeps IDs out of errors', async (t) => {
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'replay-descendants-'));
   t.after(() => fs.rmSync(out, { recursive: true, force: true }));
   const root = '$orchid-root';
@@ -3234,7 +3249,7 @@ test('capture: fetches descendants when the server ignores recurse and keeps IDs
     if (endpoint === 'event') return Response.json({ event_id: root });
     if (endpoint === 'relations') {
       if (id === reply && fail) return new Response(null, { status: 503 });
-      return Response.json({ chunk: batches[id] });
+      return Response.json({ chunk: batches[id], recursion_depth: 1 });
     }
     return Response.json({ chunk: [] });
   };
@@ -3396,4 +3411,38 @@ test('multiplier: keep-timestamps plays recorded live traffic exactly once', () 
     response.rooms.join[ROOM_ID].timeline.events
   );
   assert.deepEqual(replay.advance(4 * replay.meta.durationMs), { rooms: {}, accountData: [] });
+});
+
+test('multiplier: queued mid-turn messages survive rebuilt live snapshots', () => {
+  const queued = [{ event_id: '$queued', state: 'queued' }];
+  const docs = {
+    md: '',
+    reasoning: '',
+    tools: [],
+    status: 'streaming',
+    activity: '',
+    segments: [],
+  };
+  const withQueue = applyLiveDeltaToDocs(docs, { pending_mid_turn: queued });
+  assert.deepEqual(withQueue.pending_mid_turn, queued);
+  const later = applyLiveDeltaToDocs(withQueue, { activity: 'Working' });
+  assert.deepEqual(later.pending_mid_turn, queued);
+  assert.deepEqual(applyLiveDeltaToDocs(later, { pending_mid_turn: [] }).pending_mid_turn, []);
+
+  const bundle = makeFixtureBundle();
+  const live = {
+    type: 'io.mindroom.live',
+    sender: AGENT,
+    content: {
+      v: 1,
+      reply: '$rep1',
+      sid: '1720000000000-0a1b2c3d',
+      seq: 1,
+      snapshot: { ...docs, pending_mid_turn: queued },
+    },
+  };
+  const response = { rooms: { join: { [ROOM_ID]: { ephemeral: { events: [live] } } } } };
+  const replay = createReplayMultiplier({ ...bundle, liveEntries: [{ tauMs: 0, response }] }, {});
+  const [frame] = replay.advance(1).rooms[ROOM_ID].ephemeralEvents;
+  assert.deepEqual(frame.content.snapshot.pending_mid_turn, queued);
 });

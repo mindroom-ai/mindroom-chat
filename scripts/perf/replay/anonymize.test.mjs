@@ -578,6 +578,7 @@ test('clones the account data, room state and redactions that a homeserver adds'
 test('refuses encrypted timeline events and directories under a Git worktree', (t) => {
   const { input, out, base } = fixture(t, { timelineType: 'm.room.encrypted' });
   assert.throws(() => anonymize({ in: input, out }), /Cannot anonymize encrypted/);
+  assert.deepEqual(fs.readdirSync(out), ['report.json']);
   fs.mkdirSync(path.join(base, '.git'));
   const linked = path.join(empty(t), 'linked');
   fs.symlinkSync(base, linked);
@@ -1801,4 +1802,145 @@ test('keeps apostrophes and balanced parentheses inside shared preview URLs', (t
   assert.match(aliases[2], /\([^)]*\)$/);
   const previews = readJson(out, 'previews.json');
   for (const alias of aliases) assert.ok(lookupPreviewKey(previews, alias, 60_000));
+});
+
+test('keeps values that the app matches across events', (t) => {
+  const { input, out, source } = fixture(t);
+  const { snapshot } = source;
+  const slot = 'rAnd0mSlot000007';
+  const task = `s1_${slot}_xAnd0mSlot000001`;
+  const join = snapshot.initialSync.rooms.join[ids.room];
+  join.state.events.push(
+    { type: 'm.room.create', state_key: '', content: { type: 'm.space' } },
+    { type: 'io.mindroom.thread_mode', state_key: '', content: { mode: 'mixed' } },
+    { type: 'com.mindroom.thread.tags', state_key: ids.root, content: { tags: { orchids: {} } } },
+    {
+      type: 'com.mindroom.thread.tags',
+      state_key: JSON.stringify([ids.root, 'orchids']),
+      content: {},
+    }
+  );
+  join.ephemeral.events[0].content[ids.root]['m.read'][ids.reader].thread_id = 'main';
+  const question = {
+    question_text: 'Copper Lantern',
+    options: { '🔧': 'Lantern', 1: 'Lantern' },
+    option_labels: { '🔧': 'Copper', 1: 'Copper' },
+    recommended_key: '🔧',
+  };
+  snapshot.rooms[ids.room].threadRelations[ids.root].push(
+    event('$Question_abcdefghijklmnop', {
+      msgtype: 'm.text',
+      body: 'Copper Lantern',
+      'io.mindroom.interactive': question,
+      'io.mindroom.scheduled_task_id': task,
+    }),
+    {
+      ...event('$Answer_abcdefghijklmnop', {
+        'm.relates_to': { rel_type: 'm.annotation', event_id: ids.root, key: '🔧' },
+      }),
+      type: 'm.reaction',
+    },
+    event('$Picture_abcdefghijklmnop', {
+      msgtype: 'm.image',
+      body: 'garden.png',
+      url: ids.attachment,
+      info: { thumbnail_url: ids.png, thumbnail_info: { mimetype: 'image/png', size: 7 } },
+    })
+  );
+  fs.writeFileSync(path.join(input, 'snapshot.json'), JSON.stringify(snapshot));
+  anonymize({ in: input, out, seed: 3 });
+  const manifest = readJson(out, 'manifest.json');
+  const clone = readJson(out, 'snapshot.json');
+  const room = clone.initialSync.rooms.join[manifest.primaryRoomId];
+  const [create, mode, legacyTags, tombstone] = room.state.events.slice(-4);
+  assert.equal(create.content.type, 'm.space');
+  assert.equal(mode.content.mode, 'mixed');
+  const [tag] = Object.keys(legacyTags.content.tags);
+  assert.notEqual(tag, 'orchids');
+  assert.equal(JSON.parse(tombstone.state_key)[1], tag);
+  const [receipt] = Object.values(room.ephemeral.events[0].content);
+  assert.equal(receipt['m.read'][manifest.userId].thread_id, 'main');
+  const [asked, answer, picture] = Object.values(
+    clone.rooms[manifest.primaryRoomId].threadRelations
+  )[0].slice(-3);
+  const {
+    options,
+    option_labels: labels,
+    recommended_key,
+  } = asked.content['io.mindroom.interactive'];
+  const { key } = answer.content['m.relates_to'];
+  assert.notEqual(key, '🔧');
+  assert.deepEqual(Object.keys(options), ['1', key]);
+  assert.deepEqual(Object.keys(labels), ['1', key]);
+  assert.equal(recommended_key, key);
+  const scheduled = room.state.events.find((ev) => ev.type === 'com.mindroom.scheduled.slot');
+  assert.equal(asked.content['io.mindroom.scheduled_task_id'], scheduled.content.scheduled_task_id);
+  const { info } = picture.content;
+  assert.equal(info.thumbnail_info.size, readBlob(out, manifest, info.thumbnail_url).length);
+});
+
+test('scrubs the declared type of a file that was not captured', (t) => {
+  const { input, out, source } = fixture(t);
+  source.snapshot.rooms[ids.room].threadRelations[ids.root].push(
+    event('$Odd_abcdefghijklmnop', {
+      msgtype: 'm.file',
+      body: 'Moonlight.dat',
+      url: 'mxc://media.example.org/odd_abcdefghijklmnop',
+      info: { mimetype: 'application/Orchid Canopy', size: 12 },
+    })
+  );
+  fs.writeFileSync(path.join(input, 'snapshot.json'), JSON.stringify(source.snapshot));
+  anonymize({ in: input, out, seed: 3 });
+  assert.doesNotMatch(fs.readFileSync(path.join(out, 'manifest.json'), 'utf8'), /Orchid|Canopy/i);
+});
+
+test('accepts namespaced names and scrubs their values', (t) => {
+  const { input, out } = fixture(t, {
+    extra: { 'io.mindroom.future_feature': { title: 'Copper Lantern' }, waiting_on: 'Orchid' },
+  });
+  const report = anonymize({ in: input, out, seed: 3 });
+  assert.deepEqual(report.unknownKeys, []);
+  const text = fs.readFileSync(path.join(out, 'snapshot.json'), 'utf8');
+  assert.match(text, /"io\.mindroom\.future_feature":\{"title":"/);
+  assert.doesNotMatch(text, /Copper|Orchid/i);
+});
+
+test('handles malformed markers, inherited entity names, and many numeric hosts', () => {
+  const scrub = createTextScrubber(randomFrom(8), new Set(), undefined, reportObject());
+  const text = (value) => scrub.text(value, scrub.context());
+  const marker = '[[MINDROOM-PASTE:{orchid}]]';
+  assert.equal(text(marker).length, marker.length);
+  assert.doesNotMatch(text(marker), /orchid/i);
+  const name = 'Mindroom-Paste-ABCDEF.txt';
+  assert.match(text(name), /^Mindroom-\w{5}-\w{6}\.txt$/);
+  assert.notEqual(text(name), name);
+  const entity = '<p>&constructor; &valueOf;</p>';
+  assert.equal(scrub.html(entity, scrub.context()).length, entity.length);
+  for (const header of ['stateDiagram-v2', 'sankey-beta', 'xychart-beta'])
+    assert.match(text(`\`\`\`mermaid\n${header}\n\`\`\``), new RegExp(`\n${header}\n`));
+  const hosts = Array.from({ length: 300 }, (_, i) => `10.0.${i >> 8}.${i & 255}`);
+  const v6 = Array.from({ length: 300 }, (_, i) => `[fd00::${i.toString(16)}]`);
+  const aliases = [...hosts, ...v6].map((host) => new URL(scrub.url(`http://${host}/`)).host);
+  assert.equal(new Set(aliases).size, 600);
+});
+
+test('writes the same Ogg and WebM stand-ins for the same seed', { skip: !ffmpeg }, (t) => {
+  const { input, base, source } = fixture(t);
+  source.snapshot.rooms[ids.room].threadRelations[ids.root].push(
+    ...['audio/ogg', 'video/webm'].map((mimetype, i) =>
+      event(`$Media${i}_abcdefghijklmnop`, {
+        msgtype: mimetype.startsWith('audio') ? 'm.audio' : 'm.video',
+        body: 'Moonlight',
+        url: `mxc://media.example.org/media${i}_abcdefghijklmnop`,
+        info: { mimetype, size: 900, duration: 200, w: 16, h: 16 },
+      })
+    )
+  );
+  fs.writeFileSync(path.join(input, 'snapshot.json'), JSON.stringify(source.snapshot));
+  const [first, second] = ['first', 'second'].map((name) => {
+    anonymize({ in: input, out: path.join(base, name), seed: 3 });
+    return readJson(path.join(base, name), 'manifest.json').blobIndex;
+  });
+  assert.equal(Object.values(first).filter((v) => /ogg|webm/.test(v.contentType)).length, 2);
+  assert.deepEqual(first, second);
 });

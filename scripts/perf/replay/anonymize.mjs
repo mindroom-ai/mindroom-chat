@@ -14,28 +14,31 @@ import {
 } from './capture.mjs';
 import { collectWords, createTextScrubber, set } from './anonymize-text.mjs';
 
-// Matrix wire keys, capture keys and the MindRoom extensions read by src/app/matrix/protocol.
+// Names in captures and in the content read by src/app/matrix/protocol. `isSchemaKey` also accepts
+// every namespaced Matrix and MindRoom name.
 const keys = set(`
   manifest snapshot live previews anonymized initialSync threadRelations messagesTail members capturedAt capturedAtMs homeserver userId viewerDomain primaryRoomId primaryRoomName focusedRoomIds durationMs stats liveEntries blobs blobsSkipped blobsTooLarge blobIndex contentType bytes tauMs response
-  account_data rooms join invite knock leave ephemeral presence to_device device_lists device_one_time_keys_count device_unused_fallback_key_types changed left next_batch prev_batch next_token prev_token start end limited timeline state events chunk notification_count highlight_count unread_notifications unread_thread_notifications summary m.heroes m.joined_member_count m.invited_member_count
-  event_id origin_server_ts room_id sender type state_key unsigned age transaction_id replaces_state redacted_because auth_events prev_events depth origin content prev_content prev_sender redacts membership displayname avatar_url is_direct alias alt_aliases topic m.topic m.federate room_version predecessor creator guest_access join_rule history_visibility allow users users_default events_default state_default ban kick redact invite notifications pinned via ts thread_id m.fully_read m.receipt m.read m.read.private m.marked_unread m.direct m.tag m.ignored_user_list ignored_users tags canonical_alias
-  m.audio m.in_reply_to m.mentions m.new_content m.relates_to m.relations m.replace m.thread m.reference m.annotation m.poll.start m.poll.response m.poll.end m.text m.image m.video m.file m.space.parent m.space.child latest_event current_user_participated is_falling_back rel_type user_ids key msgtype format reason body formatted_body name filename info file url thumbnail_url thumbnail_file thumbnail_info h w duration mimetype size v iv hashes sha256 key_ops kty k alg ext waveform org.matrix.msc1767.audio org.matrix.msc3245.voice org.matrix.msc1767.file org.matrix.msc1767.text org.matrix.msc3381.poll.start org.matrix.msc3381.poll.response org.matrix.msc3381.poll.end answers answer_ids max_selections question
-  com.mindroom.acting_requester com.mindroom.attachment_ids com.mindroom.hook_source com.mindroom.original_sender com.mindroom.skip_mentions com.mindroom.source_kind com.mindroom.turn_restrictions com.mindroom.visible_router_voice_echo com.mindroom.voice_source_event_id com.mindroom.voice_transcript com.mindroom.voice_raw_audio_fallback com.mindroom.thread.tags com.mindroom.thread.pull_request com.mindroom.scheduled.task com.mindroom.scheduled.slot
-  io.mindroom.ai_run io.mindroom.compactions io.mindroom.delivery_id io.mindroom.exact_mentions io.mindroom.interactive io.mindroom.live_checkpoint io.mindroom.long_text io.mindroom.mid_turn io.mindroom.model_selection io.mindroom.model_selection_result io.mindroom.reactive_trigger.dedupe_key io.mindroom.reactive_trigger.id io.mindroom.external_trigger.id io.mindroom.external_trigger.kind io.mindroom.external_trigger.event_id io.mindroom.reasoning io.mindroom.reply_id io.mindroom.scheduled_task_id io.mindroom.secret_request io.mindroom.skill_review io.mindroom.stream_status io.mindroom.suppress_push io.mindroom.thread_snooze io.mindroom.todo_poke io.mindroom.tool_trace io.mindroom.trigger_health io.mindroom.ui_action io.mindroom.wake_mentioned io.mindroom.workflow_run io.mindroom.paste_attachment io.mindroom.submission io.mindroom.thread_model io.mindroom.fork io.mindroom.pinned_canvases io.mindroom.thread_summary io.mindroom.tool_approval io.mindroom.inline_media io.mindroom.latest_reply io.mindroom.title io.mindroom.default_view_mode io.mindroom.thread_mode io.mindroom.background_jobs io.mindroom.active_runs io.mindroom.live io.mindroom.subagents
-  action added after_tokens after_tool agent agent_user_id args_preview assigned_agent at attempt attempt_cost_usd before_tokens body_line branches cache_read_input_tokens cache_read_tokens cache_write_input_tokens cache_write_tokens cached canvas changes chars command_event_id compacted_run_count compaction completed config content_truncated context cost cost_unknown cost_usd count counts creator_agent decision delivery_id denied description detail diff diff_truncated disk display_name done duration_ms edges encoding ended_at ended_for env error error_code estimated_tokens event expires_at failed fallback fallback_from files graph group groups history_budget_tokens html id indeterminate inline input_tokens is_complete_content is_error items job job_id keep kept kind label large limit_tokens log memory messages mode model nodes omitted operation option_labels options order original_event_size outcome output_tokens output_tokens_per_second override parent path phase phases placeholder placeholder_body prepared_context preview preview_size principal priority projected_cost_usd provider question_text queued reasoning_tokens recommended_key removed replay_plan reply_id request_id request_tokens requester requester_id response_event_id result_preview retryable run run_id running runs_before runtime_device_id runtime_user_id segments seq session session_id sid skill source_event_id stage started_at status status_code subagents_usd summary summary_model text threads time_to_first_token title tokens tool_call_id tool_calls tool_name tools total total_count total_tokens trigger_id trigger_tokens truncated turns uncached_input_tokens until usage usd version waiting window_tokens workflows_usd
-  updated_at ttl_ms jobs service set_by set_at marked_unread tags_by_thread auto_approval auto_approve_options approvable approved_by approved_at grant_id grant_card_event_id granted_by revoked_at resolved_at resolved_by resolution_reason scheduled_for scheduled_scope_options scheduled_window_seconds scheduled_task_id approver_user_id arguments arguments_truncated argument_labels requested_at full_arguments_file full_arguments_url entity_name invoking_agent mcp_server_id mcp_tool_name scope document mxc_url mxcUrl source_room_id source_thread_id root_event_id parent_event_id task_id schedule_id user_id owner message status_text enabled timezone cron scheduled_at next_run_at taken_at locked_at slot prompt agent_name executor payload index delete insert snapshot delta docs splices markdown prose reasoning tool_events member_count encryption_algorithm format_version
-  io.mindroom.scheduled_run io.mindroom.silent_scheduled ended_at_ms prompt_preview started_at_ms trigger_event_id generated_at message_count tool m.voice subagent initial_enrichment_complete
+  account_data rooms join invite knock leave ephemeral presence to_device device_lists device_one_time_keys_count device_unused_fallback_key_types changed left next_batch prev_batch next_token prev_token start end limited timeline state events chunk notification_count highlight_count unread_notifications unread_thread_notifications summary
+  event_id origin_server_ts room_id sender type state_key unsigned age transaction_id replaces_state redacted_because auth_events prev_events depth origin content prev_content prev_sender redacts membership displayname avatar_url is_direct alias alt_aliases topic room_version predecessor creator guest_access join_rule history_visibility allow users users_default events_default state_default ban kick redact notifications pinned via ts thread_id ignored_users tags canonical_alias
+  latest_event current_user_participated is_falling_back rel_type user_ids key msgtype format reason body formatted_body name filename info file url thumbnail_url thumbnail_file thumbnail_info h w duration mimetype size v iv hashes sha256 key_ops kty k alg ext waveform answers answer_ids max_selections question
+  action added after_tokens after_tool agent agent_user_id args_preview assigned_agent at attempt attempt_cost_usd before_tokens body_line branches cache_read_input_tokens cache_read_tokens cache_write_input_tokens cache_write_tokens cached canvas changes chars command_event_id compacted_run_count compaction completed config content_truncated context cost cost_unknown cost_usd count counts creator_agent decision delivery_id denied description detail diff diff_truncated disk display_name done duration_ms edges encoding ended_at ended_for env error error_code estimated_tokens event expires_at failed fallback fallback_from files graph group groups history_budget_tokens html id indeterminate inline input_tokens is_complete_content is_error items job job_id keep kept kind label large limit_tokens log memory messages mode model nodes omitted operation option_labels options order original_event_size outcome output_tokens output_tokens_per_second override parent path phase phases placeholder placeholder_body prepared_context preview preview_size principal priority projected_cost_usd provider question_text queued reasoning_tokens recommended_key removed replay_plan reply_id request_id request_tokens requester requester_id response_event_id result_preview retryable run run_id running runs_before runtime_device_id runtime_user_id segments seq session session_id sid skill source_event_id stage started_at status status_code subagents_usd summary_model text threads time_to_first_token title tokens tool_call_id tool_calls tool_name tools total total_count total_tokens trigger_id trigger_tokens truncated turns uncached_input_tokens until usage usd version waiting window_tokens workflows_usd
+  updated_at ttl_ms jobs service set_by set_at marked_unread tags_by_thread auto_approval auto_approve_options approvable approved_by approved_at grant_id grant_card_event_id granted_by revoked_at resolved_at resolved_by resolution_reason scheduled_for scheduled_scope_options scheduled_window_seconds scheduled_task_id approver_user_id arguments arguments_truncated argument_labels requested_at full_arguments_file full_arguments_url entity_name invoking_agent mcp_server_id mcp_tool_name scope document mxc_url mxcUrl source_room_id source_thread_id root_event_id parent_event_id task_id schedule_id user_id owner message status_text enabled timezone cron scheduled_at next_run_at taken_at locked_at slot prompt agent_name executor payload index delete insert delta docs splices markdown prose reasoning tool_events member_count encryption_algorithm format_version
+  ended_at_ms prompt_preview started_at_ms trigger_event_id generated_at message_count tool subagent initial_enrichment_complete
   md activity ins del len set compactions doc job_ids source_type trigger triage scheduler_id workflow slot_id slot_room_id scheduled_for_ms execution_id queued_at queue_depth
   signed_curve25519 curve25519 canvases schedule_type execute_at created_by created_at cron_schedule cron_timezone cron_description minute hour day month weekday new_thread silent is_conditional pre_approved_call history_limit legacy_id revision
   meta root source caller caller_tool_call_id interrupted_by_restart pending_mid_turn task result reply
   approval_id approval_scope approval_provenance approval_target explicit_confirmation background_run_id granted_at duration_seconds scheduled_scope full_arguments full_arguments_info auto_approve_seconds args
-  global override underride room sender content conditions pattern actions push_rules rule_id default profile_tag event_match contains_display_name room_member_count sender_notification_permission set_tweak value is
-  from from_name to to_name sent_at more role xyz.amorgan.blurhash io.mindroom.conversation failure_reason code background_job_id io.mindroom.run_error_action com.mindroom.message_received_depth
-  io.mindroom.preview og:title og:description og:site_name og:image og:image:alt og:image:height og:image:width og:image:type og:video og:video:type og:video:width og:video:height og:type og:url twitter:card matrix:image:size author handle media media_thumbnail media_type thumbnail quote width height bitrate layout thumbnail_width thumbnail_height
+  global underride room conditions pattern actions push_rules rule_id default profile_tag event_match contains_display_name room_member_count sender_notification_permission set_tweak value is
+  from from_name to to_name sent_at more role xyz.amorgan.blurhash failure_reason code background_job_id
+  og:title og:description og:site_name og:image og:image:alt og:image:height og:image:width og:image:type og:video og:video:type og:video:width og:video:height og:type og:url twitter:card matrix:image:size author handle media media_thumbnail media_type thumbnail quote width height bitrate layout thumbnail_width thumbnail_height platform avatar verified mime_type
+  passive_total waiting_on worker_wait_ms log_append messages_append question_id free_text max_cost_usd call_id transcript_event_id app_name offset_seconds remote_speaker peer_room_id peer_thread_id thread_root_id owner_user_id additional_creators new_service path_prefix placeholder_env pin_batches
 `);
+const isSchemaKey = (key) =>
+  keys.has(key) ||
+  /^(?:m\.[a-z_.]+|(?:io|com)\.mindroom\.[a-z_.]+|org\.matrix\.msc\d+\.[a-z_.]+)$/.test(key);
 const enumValues = {
   __proto__: null,
-  type: /^(?:m\.(?:room\.[a-z_]+|space\.(?:child|parent)|receipt|typing|presence|direct|tag|fully_read|ignored_user_list|push_rules|marked_unread|reaction|call\.[a-z_]+|sticker)|(?:io|com)\.mindroom\.[a-z_]+(?:\.[a-z_]+)?|org\.matrix\.msc\d+\.[a-z_.]+|tool_call_(?:started|ended|completed)|snapshot|delta|heartbeat|reset|text|image|video|audio|file)$/,
+  type: /^(?:m\.(?:room\.[a-z_]+|space(?:\.(?:child|parent))?|receipt|typing|presence|direct|tag|fully_read|ignored_user_list|push_rules|marked_unread|reaction|call\.[a-z_]+|sticker)|(?:io|com)\.mindroom\.[a-z_]+(?:\.[a-z_]+)?|org\.matrix\.msc\d+\.[a-z_.]+|tool_call_(?:started|ended|completed)|snapshot|delta|heartbeat|reset|text|image|video|audio|file)$/,
   msgtype:
     /^(?:m\.(?:text|notice|emote|image|video|audio|file|location|key\.verification\.request)|io\.mindroom\.tool_approval|org\.matrix\.msc\d+\.[a-z_.]+)$/,
   format: /^org\.matrix\.custom\.html$/,
@@ -51,8 +54,8 @@ const enumValues = {
   v: /^v\d+$/,
   key_ops: /^(?:encrypt|decrypt)$/,
   status:
-    /^(?:ok|saved|applied|streaming|suppressed|error|queued|pending|running|waiting|completed|complete|failed|cancelled|canceled|active|inactive|paused|stopped|started|finished|in_progress|success|succeeded|expired|recovered|approved|declined|denied|accepted|awaiting_approval|indeterminate|skipped|cached|resolved|request|provided|received|revoked|ignored|no_change)$/,
-  kind: /^(?:once|timed_grant|scheduled_approval|tool|foreach|session|subagent|runtime_error|sleep|value|turn|authentication_failed|stream_stalled|provider_unavailable|rate_limited|context_window|tokens_per_minute|safeguard_refusal|quota_exhausted|missing_api_key|tool_job|workflow|step|call|action|agent|group|serial|sequential|parallel|fanout|map|branch|loop|phase|python|code|function|async|sync|unknown|provider|api|rate_limit|timeout|cancelled|context_length|content_filter|message|event|trigger|scheduled|reactive|external|key|secret|text|image|video|audio|file|gif|photo|input|output|canvas|run|webhook|http|poll|event_match|event_property_is|event_property_contains|related_event_match|contains_display_name|room_member_count|sender_notification_permission)$/,
+    /^(?:ok|open|answered|saved|applied|streaming|suppressed|error|queued|pending|running|waiting|completed|complete|failed|cancelled|canceled|active|inactive|paused|stopped|started|finished|in_progress|success|succeeded|expired|recovered|approved|declined|denied|accepted|awaiting_approval|indeterminate|skipped|cached|resolved|request|provided|received|revoked|ignored|no_change)$/,
+  kind: /^(?:once|post|timed_grant|scheduled_approval|tool|foreach|session|subagent|runtime_error|sleep|value|turn|authentication_failed|stream_stalled|provider_unavailable|rate_limited|context_window|tokens_per_minute|safeguard_refusal|quota_exhausted|missing_api_key|tool_job|workflow|step|call|action|agent|group|serial|sequential|parallel|fanout|map|branch|loop|phase|python|code|function|async|sync|unknown|provider|api|rate_limit|timeout|cancelled|context_length|content_filter|message|event|trigger|scheduled|reactive|external|key|secret|text|image|video|audio|file|gif|photo|input|output|canvas|run|webhook|http|poll|event_match|event_property_is|event_property_contains|related_event_match|contains_display_name|room_member_count|sender_notification_permission)$/,
   set_tweak: /^(?:highlight|sound)$/,
   stage:
     /^(?:initial|placeholder|final|reply|progress|update|complete|start|end|source|draft|stream|error|followup|response|ack)$/,
@@ -63,7 +66,7 @@ const enumValues = {
     /^(?:skipped|no_report|suppressed|compacted|not_needed|failed|success|succeeded|none|completed|deferred|no_op)$/,
   source_kind:
     /^(?:scheduled|silent_scheduled|external_trigger|reactive_trigger|hook_dispatch|hook|trusted_internal|trusted_internal_replay|trusted_internal_relay|user|manual|trigger_health)$/,
-  mode: /^(?:room|configured|limited|idle|thread|compact|threads|classic|automatic|auto|none|full|tail|replay|selective|compact|summary|incremental|steer|queue|interrupt|replace|append|new|existing|live|silent)$/,
+  mode: /^(?:room|mixed|configured|limited|idle|thread|compact|threads|classic|automatic|auto|none|full|tail|replay|selective|compact|summary|incremental|steer|queue|interrupt|replace|append|new|existing|live|silent)$/,
   operation:
     /^(?:set|show|clear|select|reset|query|get|list|remove|create|update|delete|run|revoke|inspect)$/,
   priority: /^(?:low|normal|medium|high|urgent|critical|p[0-4])$/i,
@@ -83,6 +86,7 @@ const enumValues = {
   state: /^(?:queued|steering)$/,
   schedule_type: /^(?:once|cron)$/,
   device_unused_fallback_key_types: /^(?:signed_curve25519|curve25519)$/,
+  platform: /^(?:x|bluesky)$/,
   encryption_algorithm: /^(?:m\.megolm\.v1\.aes-sha2|m\.olm\.v1\.curve25519-aes-sha2)$/,
   'io.mindroom.mid_turn': /^(?:steer|queue|interrupt|new|drop|ignore|wait|queued|steered)$/,
 };
@@ -129,7 +133,7 @@ const jsonObject = (value) => {
   }
 };
 const reportPath = (parts) =>
-  `/${parts.map((p) => (keys.has(p.replace(/\[\d+\]$/, '')) ? p.replace(/\[\d+\]$/, '[]') : '*')).join('/')}`;
+  `/${parts.map((p) => (isSchemaKey(p.replace(/\[\d+\]$/, '')) ? p.replace(/\[\d+\]$/, '[]') : '*')).join('/')}`;
 const sha = (v) => crypto.createHash('sha256').update(v).digest();
 const mxcKey = (v) => parseMxcUri(v)?.key;
 const textMime =
@@ -183,6 +187,9 @@ const ffmpeg = (args) =>
     ...args,
     '-threads',
     '1',
+    // Without this, Ogg and WebM files get random stream IDs.
+    '-fflags',
+    '+bitexact',
     'pipe:1',
   ]);
 const imageFormats = {
@@ -386,8 +393,6 @@ const eventRoot = (v) =>
 const eventShape = (v) =>
   typeof v.type === 'string' && (typeof v.event_id === 'string' || typeof v.state_key === 'string');
 const sidecarKey = /^<== (?:MAIN_EVENT|REPLACEMENT_EVENT_\d+) ==>$/;
-const eventTypeKey =
-  /^(?:m\.[a-z_.]+|(?:io|com)\.mindroom\.[a-z_.]+|org\.matrix\.msc\d+\.[a-z_.]+)$/;
 const dynamicIdMaps = set(
   'join invite leave knock threadRelations users m.direct ignored_users m.receipt m.read m.read.private unread_thread_notifications'
 );
@@ -416,6 +421,10 @@ export function anonymize({ in: input, out, seed, allowUnknown = false }) {
     attributes: {},
     blobs: [],
     summary: { encrypted: 0, sidecars: 0, written: 0, missing: 0, generatedMissing: 0 },
+  };
+  const refuse = (reason) => {
+    write('report.json', JSON.stringify(report, null, 2));
+    throw new Error(reason);
   };
   const rngBlock = Buffer.alloc(16 * 1024);
   let cursor = rngBlock.length;
@@ -467,6 +476,8 @@ export function anonymize({ in: input, out, seed, allowUnknown = false }) {
     }
     return reactions.get(key);
   };
+  // The reaction that answers a question carries the key of the chosen option.
+  const optionKey = (key) => (/^\d+$/.test(key) ? key : annotation(key));
   const rootContexts = new Map(),
     enumFallbacks = new Map();
   const message = (root) => {
@@ -502,7 +513,7 @@ export function anonymize({ in: input, out, seed, allowUnknown = false }) {
     }
     if (!isRecord(v)) return;
     if (v.type === 'm.room.encrypted' && isRecord(v.content))
-      throw new Error('Cannot anonymize encrypted m.room.encrypted timeline events');
+      refuse('Cannot anonymize encrypted m.room.encrypted timeline events');
     if (eventShape(v)) root = eventRoot(v) ?? root;
     const enc = v.file?.key ? v.file : v.key?.k ? v : undefined;
     addRef(
@@ -538,14 +549,9 @@ export function anonymize({ in: input, out, seed, allowUnknown = false }) {
       scan(child, root);
     }
   }
-  try {
-    scan(snapshot);
-    scan(live);
-    scan(previews);
-  } catch (error) {
-    write('report.json', JSON.stringify(report, null, 2));
-    throw error;
-  }
+  scan(snapshot);
+  scan(live);
+  scan(previews);
   for (const v of [manifest, snapshot, live, previews]) collect(v);
   const prepared = new Map(),
     blobIndex = manifest.blobIndex ?? {};
@@ -727,20 +733,23 @@ export function anonymize({ in: input, out, seed, allowUnknown = false }) {
       return countKey(scrub.id(key), 'mxc_keys');
     if (parent === 'blobIndex') return countKey(scrub.id(`mxc://${key}`).slice(6), 'mxc_keys');
     if (parent === 'options' || parent === 'option_labels')
-      return countKey(/^\d+$/.test(key) ? key : scrub.text(key, ctx), 'option_keys');
+      return countKey(optionKey(key), 'option_keys');
     if (parent === 'changes' && loc.includes('io.mindroom.skill_review'))
       return countKey(scrub.alias(key), 'skill_keys');
     if (scrub.isId(key) || key === '@room') return countKey(scrub.id(key), 'id_keys');
-    if (dynamicIdMaps.has(parent) && (parent !== 'join' || loc.includes('rooms')) && !keys.has(key))
+    if (
+      dynamicIdMaps.has(parent) &&
+      (parent !== 'join' || loc.includes('rooms')) &&
+      !isSchemaKey(key)
+    )
       return countKey(scrub.id(key), 'id_keys');
     if (parent === 'tags' && tagNames.has(key)) return key;
-    if (parent === 'tags' || parent === 'tags_by_thread' || parent === 'argument_labels')
-      return countKey(scrub.text(key, ctx), 'content_keys');
-    if (parent === 'events' && eventTypeKey.test(key)) return key;
-    if (keys.has(key) || sidecarKey.test(key)) return key;
+    if (parent === 'tags' || parent === 'tags_by_thread')
+      return countKey(scrub.alias(key), 'content_keys');
+    if (parent === 'argument_labels') return countKey(scrub.text(key, ctx), 'content_keys');
+    if (isSchemaKey(key) || sidecarKey.test(key)) return key;
     const replacement = scrub.text(key, ctx);
-    if (!besideThread(loc))
-      report.unknownKeys.push({ key: replacement, path: reportPath(loc) });
+    if (!besideThread(loc)) report.unknownKeys.push({ key: replacement, path: reportPath(loc) });
     return countKey(replacement, 'unknown_keys');
   }
   function scalar(value, key, loc, ctx, root, type) {
@@ -748,6 +757,7 @@ export function anonymize({ in: input, out, seed, allowUnknown = false }) {
     if (parent === 'argument_labels') return scrub.text(value, ctx);
     if (key === 'viewerDomain') return scrub.viewerAlias;
     if (key === 'via') return scrub.server(value);
+    if (key === 'recommended_key') return optionKey(value);
     if (key === 'sid' && sidAliases.has(value)) return sidAliases.get(value);
     if (key === 'workflow' && scheduleTypes.has(type)) {
       const decoded = jsonObject(value);
@@ -792,7 +802,8 @@ export function anonymize({ in: input, out, seed, allowUnknown = false }) {
         loc.some((v) => v === 'compaction' || v === 'io.mindroom.compactions') &&
         /^[a-z][a-z_]{0,45}$/.test(value)) ||
       (key === 'code' && parent === 'error' && /^[a-z][a-z_]{0,45}$/.test(value)) ||
-      (parent === 'tags' && tagNames.has(value))
+      (parent === 'tags' && tagNames.has(value)) ||
+      (key === 'thread_id' && value === 'main')
     ) {
       scrub.count('enums');
       return value;
@@ -847,7 +858,7 @@ export function anonymize({ in: input, out, seed, allowUnknown = false }) {
       });
     }
     if (
-      /^(?:state_key|task_id|scheduled_task_id|slot|slot_id)$/.test(key) &&
+      /^(?:state_key|task_id|scheduled_task_id|slot|slot_id)$/.test(leaf) &&
       /^(?:v1:|s1_)/.test(value)
     )
       return value.replace(/(?<=^v1:|^s1_|^s1_[A-Za-z0-9_-]{16}_)[A-Za-z0-9_-]{16}/g, scrub.alias);
@@ -988,7 +999,7 @@ export function anonymize({ in: input, out, seed, allowUnknown = false }) {
       topArgs ? Object.keys(v).filter((k) => literalArgumentKey(k, tool)) : []
     );
     let blob = !inArgs && stands.get(mxcKey(v.file?.url ?? v.url));
-    if (!inArgs && !blob && attachment && /^(?:file|info|key|hashes|thumbnail_file)$/.test(key))
+    if (!inArgs && !blob && attachment && /^(?:file|info|key|hashes|thumbnail_\w+)$/.test(key))
       blob = attachment;
     const map = new Map();
     for (const [k, value] of Object.entries(v)) {
@@ -1006,7 +1017,7 @@ export function anonymize({ in: input, out, seed, allowUnknown = false }) {
         k === 'size' &&
         typeof value === 'number' &&
         blob &&
-        (v.url || /^(?:file|info|thumbnail_file)$/.test(key))
+        (v.url || /^(?:file|info|thumbnail_\w+)$/.test(key))
       )
         result = blob.data.length;
       else if (!inArgs && k === 'matrix:image:size' && stands.has(mxcKey(v['og:image'])))
@@ -1032,7 +1043,13 @@ export function anonymize({ in: input, out, seed, allowUnknown = false }) {
         (value === 'request' || value === 'accept')
       )
         result = value;
-      else result = walk(value, [...loc, k], ctx, root, type, blob, tool);
+      else {
+        const file =
+          k === 'thumbnail_info'
+            ? stands.get(mxcKey(v.thumbnail_file?.url ?? v.thumbnail_url))
+            : blob;
+        result = walk(value, [...loc, k], ctx, root, type, file, tool);
+      }
       map.set(alias, result);
     }
     if (!inArgs && key === 'io.mindroom.reasoning' && typeof v.text === 'string')
@@ -1057,9 +1074,13 @@ export function anonymize({ in: input, out, seed, allowUnknown = false }) {
     const stand = stands.get(key);
     if (!entry && !stand) continue;
     // The file name is replaced below, so it must not draw an alias here.
-    const fields = entry
-      ? walk({ ...entry, file: null }, ['manifest', 'blobIndex', 'blob_entry'], message())
-      : { file: null, contentType: ref.meta.mimetype ?? 'application/octet-stream' };
+    const fields = walk(
+      entry
+        ? { ...entry, file: null }
+        : { file: null, contentType: ref.meta.mimetype ?? 'application/octet-stream' },
+      ['manifest', 'blobIndex', 'blob_entry'],
+      message()
+    );
     cloneManifest.blobIndex[scrub.id(`mxc://${key}`).slice(6)] = {
       ...fields,
       file: stand?.file ?? scrub.alias(entry.file),
@@ -1068,11 +1089,11 @@ export function anonymize({ in: input, out, seed, allowUnknown = false }) {
   }
   report.summary.written = stands.size;
   report.enumFallbacks = [...enumFallbacks].map(([path, count]) => ({ path, count }));
-  write('report.json', JSON.stringify(report, null, 2));
   if (!allowUnknown && report.unknownKeys.length)
-    throw new Error(
+    refuse(
       `Unknown schema keys: ${report.unknownKeys.length}; see private report.json (or use --allow-unknown)`
     );
+  write('report.json', JSON.stringify(report, null, 2));
   fs.mkdirSync(path.join(out, 'blobs'), { mode: 0o700 });
   const files = new Map([...stands.values()].map(({ file, data }) => [file, data]));
   for (const [file, data] of files) write(`blobs/${file}`, data);
