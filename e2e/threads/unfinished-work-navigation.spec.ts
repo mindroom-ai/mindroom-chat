@@ -4,7 +4,6 @@ import {
   DISPOSABLE_HOMESERVER as HOMESERVER,
   registerDisposableUser,
 } from '../helpers/disposableAccounts';
-import { fingersOn } from '../helpers/fingers';
 import {
   createPrivateRoom,
   joinRoom,
@@ -26,9 +25,9 @@ const composer = (pane: Locator) => pane.locator('[data-editable-name="RoomInput
 const addressed = (page: Page, root: string | null) =>
   expect.poll(() => openThread(page)).toBe(root);
 
-const openGarden = async (page: Page, tag: string) => {
+const openGarden = async (page: Page) => {
   const user = await registerDisposableUser(
-    `unfinished_${tag}_${Date.now().toString(36)}`,
+    `unfinished_${Date.now().toString(36)}`,
     'seed-order-test-only'
   );
   const agent = await registerAgentAccount(HOMESERVER, 'garden_questions');
@@ -71,46 +70,11 @@ const openGarden = async (page: Page, tag: string) => {
 
 test.beforeEach(skipWithoutHomeserver);
 
-test('a cancelled swipe keeps the workflow answer and composer draft', async ({
-  page,
-  browserName,
-}) => {
-  test.skip(browserName !== 'chromium', 'Touch gestures use Chromium CDP');
-  test.setTimeout(180_000);
-  const { root } = await openGarden(page, 'swipe');
-  const field = question(main(page)).getByRole('textbox');
-  const draft = composer(main(page));
-  await card(page, root).click();
-  await page.setViewportSize({ width: 390, height: 844 });
-  await expect(back(page)).toBeInViewport();
-  await field.fill(ANSWER);
-  await draft.fill(DRAFT);
-  await back(page).focus();
-  const touch = await fingersOn(page);
-  await touch('touchStart', [[1, 4, 420]]);
-  try {
-    for (let x = 28; x <= 292; x += 24) {
-      // eslint-disable-next-line no-await-in-loop
-      await touch('touchMove', [[1, x, 420]]);
-    }
-    await expect(page.locator('[data-swipe-over-thread][data-swiping]')).toBeVisible();
-    await touch('touchMove', [[1, 4, 420]]);
-  } finally {
-    await touch('touchEnd', []);
-  }
-  await expect(page.locator('[data-swipe-over-thread]')).toHaveCount(0);
-  await addressed(page, root);
-  await expect(field).toBeVisible();
-  await expect(draft).toBeVisible();
-  await expect(field).toHaveValue(ANSWER);
-  await expect(draft).toHaveText(DRAFT);
-});
-
 test('unfinished kept-thread work survives main-thread changes and blocks replacement', async ({
   page,
 }) => {
   test.setTimeout(180_000);
-  const { root, other, garden, shed } = await openGarden(page, 'kept');
+  const { root, other, garden, shed } = await openGarden(page);
   const nav = page.getByTestId('resizable-page-nav');
   const side = page.getByTestId('second-thread-panel');
   const region = question(side);

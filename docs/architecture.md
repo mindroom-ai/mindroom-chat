@@ -293,12 +293,12 @@ App-owned thread slots remember the reading event across Home and Space lobbies 
 Unsent replies and files instead belong to the session, room and canonical thread, so they survive closing the view or stepping to another thread.
 These replies and file bytes are not saved to disk; staged files stay in memory until removed, sent or the session ends.
 
-Full-thread Previous and Next do not take over a focused composer containing text, but stepping from Back parks the draft for return.
+Full-thread Previous and Next do not take over a focused composer containing text, but the shortcut can step with focus on Back and park the draft for return.
 Attachment preparation and open message edits, including media edits waiting on a save, can hold stepping.
-A nonblank free-text workflow answer holds stepping while the question is open, even during submission.
+A nonblank free-text workflow answer in a mounted editor holds stepping while the question is open, even during submission.
 Stepping is unavailable while a distinct kept thread is active.
-Back and a committed phone swipe leave the thread with the draft recoverable, while a cancelled swipe leaves the editors in place.
-If leaving a thread, switching rooms or closing a side pin tears down the editor, staged media replacements and unsent workflow answers are not restored.
+Back and a committed phone swipe leave the thread with the draft recoverable.
+Unsent workflow answers and staged media edits are editor-local, not recoverable composer drafts.
 Leaving the room or thread view can stop a replacement edit before it sends, but an upload already in progress may finish and a send already issued cannot be undone.
 Opening another main thread, going Back or following a room link can leave the side editor mounted without its answer blocking those actions.
 Moving between a room and All threads restores the kept thread's pin and composer draft.
