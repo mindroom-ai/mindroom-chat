@@ -462,6 +462,12 @@
       "passwordsDoNotMatch": "Las contraseñas no coinciden."
     },
     "clientRoot": {
+      "pausedTabTitle": "El chat está en pausa en esta pestaña",
+      "pausedTab": "El chat está abierto en otra pestaña.",
+      "pausedTabBusy": "Hay trabajo en curso en otra pestaña. Si usas el chat aquí, podrías perderlo.",
+      "pausedTabWaiting": "La otra pestaña no respondió. Ciérrala para continuar aquí.",
+      "useHere": "Usar aquí",
+      "useHereAnyway": "Usar aquí de todos modos",
       "keysLostTitle": "Claves de cifrado perdidas",
       "keysLost": "Este navegador perdió las claves de cifrado de {{userId}}. Los mensajes cifrados no se pueden leer aquí, y el servidor no acepta claves nuevas para este inicio de sesión. Vuelve a iniciar sesión para continuar como un dispositivo nuevo; tus otras cuentas siguen con la sesión iniciada. Después, verifica el dispositivo nuevo o usa tu clave de recuperación para leer los mensajes anteriores.",
       "signInAgain": "Volver a iniciar sesión"

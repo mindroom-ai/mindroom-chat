@@ -462,6 +462,12 @@
       "passwordsDoNotMatch": "As palavras-passe não coincidem."
     },
     "clientRoot": {
+      "pausedTabTitle": "O chat está em pausa neste separador",
+      "pausedTab": "O chat está aberto noutro separador.",
+      "pausedTabBusy": "Há trabalho em curso noutro separador. Se usar o chat aqui, poderá perder esse trabalho.",
+      "pausedTabWaiting": "O outro separador não respondeu. Feche-o para continuar aqui.",
+      "useHere": "Usar aqui",
+      "useHereAnyway": "Usar aqui mesmo assim",
       "keysLostTitle": "Chaves de encriptação perdidas",
       "keysLost": "Este navegador perdeu as chaves de encriptação de {{userId}}. As mensagens encriptadas não podem ser lidas aqui, e o servidor não aceita chaves novas para este início de sessão. Inicie sessão novamente para continuar como um dispositivo novo; as suas outras contas continuam com sessão iniciada. Depois, verifique o dispositivo novo ou use a sua chave de recuperação para ler as mensagens anteriores.",
       "signInAgain": "Iniciar sessão novamente"

@@ -453,6 +453,12 @@
       "passwordsDoNotMatch": "De wachtwoorden komen niet overeen."
     },
     "clientRoot": {
+      "pausedTabTitle": "Chat is gepauzeerd in dit tabblad",
+      "pausedTab": "Chat is geopend in een ander tabblad.",
+      "pausedTabBusy": "Er is nog werk bezig in een ander tabblad. Als je Chat hier gebruikt, kan dat werk verloren gaan.",
+      "pausedTabWaiting": "Het andere tabblad reageert niet. Sluit het om hier verder te gaan.",
+      "useHere": "Hier gebruiken",
+      "useHereAnyway": "Toch hier gebruiken",
       "keysLostTitle": "Versleutelingssleutels kwijt",
       "keysLost": "Deze browser is de versleutelingssleutels van {{userId}} kwijt. Versleutelde berichten zijn hier niet te lezen, en de server accepteert geen nieuwe sleutels voor deze aanmelding. Log opnieuw in om verder te gaan als nieuw apparaat; je andere accounts blijven ingelogd. Verifieer daarna het nieuwe apparaat of gebruik je herstelsleutel om eerdere berichten te lezen.",
       "signInAgain": "Opnieuw inloggen"

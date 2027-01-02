@@ -297,13 +297,13 @@ describe('application bootstrap', () => {
   });
 
   it.each([true, false])(
-    'watches for IndexedDB server loss (native app: %s)',
+    'does not start IndexedDB loss recovery without a live session (native app: %s)',
     async (nativeApp) => {
       mocks.isNativeApp.mockReturnValue(nativeApp);
 
       await import('./index');
 
-      expect(mocks.installIndexedDbLossRecovery).toHaveBeenCalledOnce();
+      expect(mocks.installIndexedDbLossRecovery).not.toHaveBeenCalled();
       expect(mocks.createRoot).toHaveBeenCalledOnce();
     }
   );
@@ -321,7 +321,7 @@ describe('application bootstrap', () => {
     expect(mocks.initializeDeepTraceRecorder.mock.invocationCallOrder[0]).toBeLessThan(
       mocks.recordDeepTraceEvent.mock.invocationCallOrder[0]!
     );
-    expect(mocks.installIndexedDbLossRecovery).toHaveBeenCalledOnce();
+    expect(mocks.installIndexedDbLossRecovery).not.toHaveBeenCalled();
   });
 
   it('records nothing without a recovery reload', async () => {
@@ -330,7 +330,7 @@ describe('application bootstrap', () => {
     await import('./index');
 
     expect(mocks.recordDeepTraceEvent).not.toHaveBeenCalled();
-    expect(mocks.installIndexedDbLossRecovery).toHaveBeenCalledOnce();
+    expect(mocks.installIndexedDbLossRecovery).not.toHaveBeenCalled();
   });
 
   it.each([true, false])(
@@ -386,16 +386,6 @@ describe('application bootstrap', () => {
       }
     }
   );
-
-  it('continues boot when IndexedDB loss recovery setup throws', async () => {
-    mocks.installIndexedDbLossRecovery.mockImplementationOnce(() => {
-      throw new TypeError('indexeddb unavailable');
-    });
-
-    await expect(import('./index')).resolves.toBeDefined();
-
-    expect(mocks.createRoot).toHaveBeenCalledOnce();
-  });
 
   it.each([
     ['', '', true],

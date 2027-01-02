@@ -241,6 +241,13 @@ Dismiss the keyboard to bring the top bars and full title back.`,
     ...tourGuides,
     ...shortcutGuides,
     guide(
+      'use-chat-in-this-tab',
+      'navigation',
+      'How do I move Chat to a paused tab?',
+      `In a paused browser tab, press “${t('sharedUi.clientRoot.useHere')}” to move Chat here. If the other tab has work in progress, only press “${t('sharedUi.clientRoot.useHereAnyway')}” if you are willing to lose that work.`,
+      ['paused tab', 'other tab', 'use here']
+    ),
+    guide(
       'reopen-thread',
       'threads',
       'I resolved a thread by accident. How do I get it back?',

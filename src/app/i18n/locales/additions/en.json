@@ -447,6 +447,12 @@
       "passwordsDoNotMatch": "The passwords do not match."
     },
     "clientRoot": {
+      "pausedTabTitle": "Chat is paused in this tab",
+      "pausedTab": "Chat is open in another tab.",
+      "pausedTabBusy": "Another tab has work in progress. Using Chat here may lose that work.",
+      "pausedTabWaiting": "The other tab did not respond. Close it to continue here.",
+      "useHere": "Use here",
+      "useHereAnyway": "Use here anyway",
       "keysLostTitle": "Encryption keys lost",
       "keysLost": "This browser lost the encryption keys of {{userId}}. Encrypted messages can't be read here, and the server won't accept new keys for this sign-in. Sign in again to continue as a new device; your other accounts stay signed in. Then verify the new device or use your recovery key to read earlier messages.",
       "signInAgain": "Sign in again"

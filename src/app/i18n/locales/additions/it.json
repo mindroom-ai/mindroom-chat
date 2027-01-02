@@ -462,6 +462,12 @@
       "passwordsDoNotMatch": "Le password non corrispondono."
     },
     "clientRoot": {
+      "pausedTabTitle": "La chat è in pausa in questa scheda",
+      "pausedTab": "La chat è aperta in un’altra scheda.",
+      "pausedTabBusy": "C’è del lavoro in corso in un’altra scheda. Usando la chat qui potresti perderlo.",
+      "pausedTabWaiting": "L’altra scheda non ha risposto. Chiudila per continuare qui.",
+      "useHere": "Usa qui",
+      "useHereAnyway": "Usa comunque qui",
       "keysLostTitle": "Chiavi di crittografia perse",
       "keysLost": "Questo browser ha perso le chiavi di crittografia di {{userId}}. Qui non è possibile leggere i messaggi crittografati, e il server non accetta nuove chiavi per questo accesso. Accedi di nuovo per continuare come nuovo dispositivo; gli altri tuoi account restano connessi. Poi verifica il nuovo dispositivo o usa la tua chiave di ripristino per leggere i messaggi precedenti.",
       "signInAgain": "Accedi di nuovo"

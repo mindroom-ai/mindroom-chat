@@ -11,6 +11,7 @@ import {
   type Room,
   type RoomEventHandlerMap,
 } from 'matrix-js-sdk';
+import { isLeavingForTabHandoff } from '../../../boot/inviteFragment';
 import { isRecord } from '../../lib/isRecord';
 import {
   getSafeLocalStorage,
@@ -66,6 +67,11 @@ const writeUnsent = (userId: string, messages: UnsentMessage[]): void => {
   const storage = getSafeLocalStorage();
   if (messages.length === 0) removeStorageItemSafe(storage, storageKey(userId));
   else setStorageItemSafe(storage, storageKey(userId), JSON.stringify(messages));
+};
+
+export const wasUnsentMessageKept = (event: MatrixEvent, userId: string): boolean => {
+  const txnId = event.getTxnId();
+  return !!txnId && readUnsent(userId).some((message) => message.txnId === txnId);
 };
 
 /** Forgets the unsent messages of an account, as signing out does with its drafts. */
@@ -128,7 +134,8 @@ export const keepUnsentMessages = (mx: MatrixClient): (() => void) => {
   let waitingUploads = false;
 
   const warnBeforeLeaving = (event: BeforeUnloadEvent) => {
-    if (sending.size === 0 && mx.getCurrentUploads().length === 0) return;
+    if (isLeavingForTabHandoff() || (sending.size === 0 && mx.getCurrentUploads().length === 0))
+      return;
     event.preventDefault();
     // Older Safari and Firefox ask only when a return value is set.
     // eslint-disable-next-line no-param-reassign

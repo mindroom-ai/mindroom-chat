@@ -22,10 +22,8 @@ import {
   syncDesktopDebugMode,
 } from './app/diagnostics/debugMode';
 import { startMemorySampler } from './app/diagnostics/memorySampler';
-import {
-  installIndexedDbLossRecovery,
-  readRecoveryReloadAge,
-} from './app/account/lifecycle/indexedDbLossRecovery';
+import { clearPausedTab } from './app/shell/liveTab';
+import { readRecoveryReloadAge } from './app/account/lifecycle/indexedDbLossRecovery';
 import { resolveInitialTheme } from './app/theme/themeBootstrap';
 import { applyAppTheme } from './app/theme/appliedTheme';
 import { migratePrefetchSettingsStorage } from './app/event-store/engine/prefetchSettingsStorage';
@@ -108,7 +106,6 @@ const startDiagnostics = (): void => {
     if (reloadAge !== undefined) {
       recordDeepTraceEvent('storage.indexeddb_loss_reload', { reload_ms_ago: reloadAge });
     }
-    installIndexedDbLossRecovery();
   });
 };
 
@@ -290,6 +287,13 @@ if (window.frameElement !== null) {
 runSafely('error capture', installErrorCapture);
 startDiagnostics();
 prepareDocument();
+runSafely('paused tab marker', () => {
+  const clearOnSignOut = () => {
+    if (!getActiveSession()) clearPausedTab();
+  };
+  subscribeToSessionStore(clearOnSignOut);
+  clearOnSignOut();
+});
 runSafely('new version watch', () => {
   // A part that cannot load after a deployment offers the new version (src/app/config/appUpdate.ts).
   watchForNewVersion();

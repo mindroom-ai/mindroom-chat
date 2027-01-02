@@ -1,3 +1,4 @@
+import { isLeavingForTabHandoff } from '../../boot/inviteFragment';
 import { useEffect } from 'react';
 import { Text } from 'folds';
 import { Surface } from '../ui/glass/GlassPrimitives';
@@ -59,7 +60,8 @@ function CallLifetime() {
         dropActiveCall(store);
         return;
       }
-      rememberCallForResume(mx, active);
+      if (isLeavingForTabHandoff()) forgetCallResume();
+      else rememberCallForResume(mx, active);
       leaveCallNow(active);
     };
     // A page back from the cache starts without a call, whatever a page before it remembered.
