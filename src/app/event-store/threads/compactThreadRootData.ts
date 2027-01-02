@@ -18,6 +18,7 @@ import { isUnmarkedNotice } from '../../matrix/protocol/conversationNotice';
 import { isSilentScheduledEvent } from '../../matrix/protocol/silentScheduleRun';
 import {
   findThreadRootEvent,
+  getKnownThreadReplyCount,
   getPreferredVisibleThreadReplyEvents,
   hasLoadedThreadReplyEvents,
   isVisibleThreadReplyEvent,
@@ -130,16 +131,23 @@ export const hasCompactThreadActivity = (
   }
 
   const linkedReplyState = getLinkedThreadReplyState(thread);
-  if (!hasLoadedThreadReplyEvents(thread) && !linkedReplyState?.hasLoadedEvents) {
-    return hasActivity;
-  }
-
   const hasVisibleReply =
     getPreferredVisibleThreadReplyEvents(thread).length > 0 ||
     (!!thread.replyToEvent && isVisibleThreadReplyEvent(thread.replyToEvent, thread.room)) ||
     linkedReplyState?.hasVisibleReply;
   if (hasVisibleReply) return true;
 
+  // A summary-backed SDK count can reach zero before the thread's history is loaded.
+  // Without a summary, the SDK's initial zero does not establish that history is empty.
+  if (
+    thread.length === 0 &&
+    (thread.serverThreadSummary ||
+      getKnownThreadReplyCount(thread.rootEvent ?? rootEvent) !== undefined)
+  ) {
+    return false;
+  }
+
+  if (!hasLoadedThreadReplyEvents(thread) && !linkedReplyState?.hasLoadedEvents) return true;
   return linkedReplyState ? !linkedReplyState.historyComplete : false;
 };
 

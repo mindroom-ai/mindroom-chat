@@ -630,9 +630,12 @@ export const useCrossRoomThreadIndex = () => {
         },
       });
       const handleActiveRunsRoomChange = () => syncActiveRuns();
-      // Read the edit relation before the SDK prunes it; the queued rebuild runs after redaction.
-      const handleBeforeRedaction = (event: MatrixEvent) =>
+      const handleBeforeRedaction = (event: MatrixEvent) => {
+        // Hydration can redact an indexed event without emitting Room.redaction.
+        enqueueTrackedEntriesContainingEvent(room, event);
+        // Read the edit relation before the SDK prunes it; the rebuild runs after redaction.
         enqueueTrackedEntriesContainingEventId(room, getReplaceRelationTargetId(event));
+      };
       const handleRedaction: RoomEventHandlerMap[RoomEvent.Redaction] = (event, _, rootId) => {
         syncActiveRuns();
         enqueueTrackedEntriesContainingEventId(room, event.getAssociatedId());

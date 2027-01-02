@@ -490,7 +490,8 @@ describe('buildCompactThreadRootData', () => {
           id: '$redacted-root',
           rootEvent: redactedRoot,
           events: [redactedReply],
-          length: 2,
+          length: 0,
+          serverThreadSummary: { count: 0 },
           getUnfilteredTimelineSet: () => ({ getLiveTimeline: () => liveTimeline }),
         } as never,
       ],
@@ -550,45 +551,53 @@ describe('buildCompactThreadRootData', () => {
     expect(data.ids).toEqual([]);
   });
 
-  it('keeps a redacted root while older thread history remains unloaded', () => {
-    const redactedRoot = makeEvent('$redacted-root', 'Deleted root', undefined, undefined, {
-      isRedacted: true,
-    });
-    const redactedReply = makeEvent(
-      '$redacted-reply',
-      'Deleted reply',
-      undefined,
-      {
-        event_id: '$redacted-root',
-        rel_type: 'm.thread',
-      },
-      { isRedacted: true, threadRootId: '$redacted-root' }
-    );
-    const liveTimeline = {
-      getEvents: () => [redactedReply],
-      getNeighbouringTimeline: () => null,
-      getPaginationToken: (direction: Direction) =>
-        direction === Direction.Backward ? 'older-history' : null,
-    };
-
-    const data = buildCompactThreadRootData({
-      room: makeRoom({ '$redacted-root': redactedRoot }),
-      visibleIds: [],
-      visibleIndexMap: new Map(),
-      visibleEventMap: new Map(),
-      threads: [
+  it.each([
+    { count: 2, ids: ['$redacted-root'] },
+    { count: 0, ids: [] },
+    { count: undefined, ids: ['$redacted-root'] },
+  ])(
+    'checks the known reply count ($count) when older history remains unloaded',
+    ({ count, ids }) => {
+      const redactedRoot = makeEvent('$redacted-root', 'Deleted root', undefined, undefined, {
+        isRedacted: true,
+      });
+      const redactedReply = makeEvent(
+        '$redacted-reply',
+        'Deleted reply',
+        undefined,
         {
-          id: '$redacted-root',
-          rootEvent: redactedRoot,
-          events: [redactedReply],
-          length: 2,
-          getUnfilteredTimelineSet: () => ({ getLiveTimeline: () => liveTimeline }),
-        } as never,
-      ],
-    });
+          event_id: '$redacted-root',
+          rel_type: 'm.thread',
+        },
+        { isRedacted: true, threadRootId: '$redacted-root' }
+      );
+      const liveTimeline = {
+        getEvents: () => [redactedReply],
+        getNeighbouringTimeline: () => null,
+        getPaginationToken: (direction: Direction) =>
+          direction === Direction.Backward ? 'older-history' : null,
+      };
 
-    expect(data.ids).toEqual(['$redacted-root']);
-  });
+      const data = buildCompactThreadRootData({
+        room: makeRoom({ '$redacted-root': redactedRoot }),
+        visibleIds: [],
+        visibleIndexMap: new Map(),
+        visibleEventMap: new Map(),
+        threads: [
+          {
+            id: '$redacted-root',
+            rootEvent: redactedRoot,
+            events: [redactedReply],
+            length: count ?? 0,
+            serverThreadSummary: count === undefined ? undefined : { count },
+            getUnfilteredTimelineSet: () => ({ getLiveTimeline: () => liveTimeline }),
+          } as never,
+        ],
+      });
+
+      expect(data.ids).toEqual(ids);
+    }
+  );
 
   it('does not append nested thread replies from the server thread list as compact roots', () => {
     const nestedThreadRoot = makeEvent('$nested-thread-root', 'Thinking... ⋯', undefined, {
