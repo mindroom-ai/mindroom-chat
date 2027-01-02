@@ -1,16 +1,27 @@
 /* eslint-disable no-console */
 
 import { Direction } from 'matrix-js-sdk/lib/models/event-timeline';
-import { MatrixEvent, THREAD_RELATION_TYPE, type EventTimeline, type IEvent } from 'matrix-js-sdk';
+import {
+  MatrixEvent,
+  THREAD_RELATION_TYPE,
+  ThreadFilterType,
+  type EventTimeline,
+  type IEvent,
+  type IThreadBundledRelationship,
+} from 'matrix-js-sdk';
 import type { Room } from 'matrix-js-sdk/lib/models/room';
 import { Thread, ThreadEvent } from 'matrix-js-sdk/lib/models/thread';
-import { hasLoadedFirstThreadPage } from '../sdk/threadBootstrapSdk';
+import {
+  hasLoadedFirstThreadPage,
+  useFetchedThreadRootForInitialization,
+} from '../sdk/threadBootstrapSdk';
 import {
   exactThreadReceiptState,
   isAfterThreadReceipt,
   type RoomReceiptLookup,
   type ThreadReceiptState,
 } from '../../matrix/receiptReadTs';
+import { isKnownRedactedEventId } from '../../matrix/eventRevision';
 import { getBundledEditActivityTs } from '../../matrix/editEvent';
 import { findReply } from '../../matrix/client/unopenedThreadEdits';
 import { getSyncedEdit, isStreamedReply } from '../../matrix/client/syncedEdits';
@@ -512,4 +523,173 @@ export const loadRoomThreads = (
     signal?.removeEventListener('abort', removeConsumer);
     removeConsumer();
   });
+};
+
+type OlderThreadList = {
+  scope: object;
+  next: string | null;
+  activity: number;
+  skipped: Set<string>;
+};
+const olderThreadLists = new WeakMap<Room, OlderThreadList>();
+const olderListedThreads = new WeakSet<Thread>();
+
+export const cameFromOlderThreadList = (thread: Thread | null | undefined): boolean =>
+  !!thread && olderListedThreads.has(thread);
+
+const processListedRoots = (room: Room, roots: Partial<IEvent>[]) => {
+  const mapper = room.client.getEventMapper();
+  room.processListedThreadRoots(
+    roots.map((raw) => mapper({ ...raw, room_id: room.roomId })),
+    true,
+    roots
+  );
+};
+
+export const readOlderThreads = async (
+  room: Room,
+  {
+    scope,
+    isSaved,
+    signal,
+    cutoff = -Infinity,
+    onLoaded,
+  }: {
+    scope: object;
+    isSaved: (raw: Partial<IEvent>) => boolean;
+    signal: AbortSignal;
+    cutoff?: number;
+    onLoaded?: () => void;
+  }
+): Promise<void> => {
+  const timeline = getAllThreadsLiveTimeline(room);
+  if (
+    signal.aborted ||
+    !timeline ||
+    !roomThreadListHasFirstPage(room) ||
+    hasCompleteServerThreadList(room)
+  )
+    return;
+  const previous = olderThreadLists.get(room);
+  const state =
+    previous?.scope === scope
+      ? { ...previous }
+      : {
+          scope,
+          next: timeline.getPaginationToken(Direction.Backward),
+          activity: committedPageActivity(room),
+          skipped: new Set<string>(),
+        };
+  olderThreadLists.set(room, state);
+  const current = () =>
+    !signal.aborted && olderThreadLists.get(room) === state && !hasCompleteServerThreadList(room);
+  const retry = createThreadListRetry(room, current);
+  signal.addEventListener('abort', retry.wake, { once: true });
+  try {
+    while (state.next !== null && state.activity >= cutoff && current()) {
+      // eslint-disable-next-line no-await-in-loop
+      if (!(await waitForScheduledWork(signal, afterNextPaint)) || !current()) return;
+      // eslint-disable-next-line no-await-in-loop
+      await waitForInteractionIdle(signal);
+      if (!current()) return;
+      const from = state.next;
+      let page;
+      try {
+        // eslint-disable-next-line no-await-in-loop
+        page = await room.client.createThreadListMessagesRequest(
+          room.roomId,
+          from,
+          30,
+          Direction.Backward,
+          ThreadFilterType.All,
+          timeline.getTimelineSet().getFilter()
+        );
+      } catch (error) {
+        if (!current()) return;
+        const again = retry.after(error, from);
+        if (!again) throw error;
+        // eslint-disable-next-line no-await-in-loop
+        if (!(await again)) return;
+        continue;
+      }
+      if (!current()) return;
+      const roots = page.chunk.filter((raw) => {
+        const id = raw.event_id;
+        if (!id) return false;
+        if (room.getThread(id) || !isSaved(raw)) return true;
+        state.skipped.add(id);
+        return false;
+      });
+      state.next = page.end ?? null;
+      state.activity = fullPageActivity(page.chunk, 30) ?? Infinity;
+      if (roots.length) {
+        const newIds = roots.flatMap(({ event_id: id }) => (id && !room.getThread(id) ? [id] : []));
+        processListedRoots(room, roots);
+        newIds.forEach((id) => {
+          const thread = room.getThread(id);
+          if (thread) olderListedThreads.add(thread);
+        });
+        onLoaded?.();
+      }
+      if (state.next === from) return;
+    }
+  } finally {
+    signal.removeEventListener('abort', retry.wake);
+  }
+};
+
+export const hasReadWholeThreadList = (room: Room): boolean =>
+  hasCompleteServerThreadList(room) || olderThreadLists.get(room)?.next === null;
+
+export const isListedThread = (room: Room, id: string): boolean | undefined => {
+  if (hasCompleteServerThreadList(room)) return !!getThreadListRoot(room, id);
+  const older = olderThreadLists.get(room);
+  if (older?.next === null)
+    return older.skipped.has(id) || !!getThreadListRoot(room, id) || !!room.getThread(id);
+  return undefined;
+};
+
+const skippedLoads = new WeakMap<Room, Map<string, Promise<Thread | undefined>>>();
+
+export const loadSkippedThread = (
+  room: Room,
+  id: string
+): Promise<Thread | undefined> | undefined => {
+  const state = olderThreadLists.get(room);
+  if (!state?.skipped.has(id)) return undefined;
+  const existing = room.getThread(id);
+  if (existing) return Promise.resolve(existing);
+  const loads = skippedLoads.get(room) ?? new Map<string, Promise<Thread | undefined>>();
+  skippedLoads.set(room, loads);
+  const signal = room.client.getBackgroundAbortSignal();
+  const load =
+    loads.get(id) ??
+    room.client
+      .fetchRoomEvent(room.roomId, id, { abortSignal: signal })
+      .then((raw) => {
+        if (signal?.aborted || olderThreadLists.get(room)?.scope !== state.scope) return undefined;
+        const existing = room.getThread(id);
+        if (existing) return existing;
+        const root = new MatrixEvent(raw);
+        const bundle = root.getServerAggregatedRelation<IThreadBundledRelationship>(
+          THREAD_RELATION_TYPE.name
+        );
+        if (
+          raw.event_id !== id ||
+          (raw.room_id && raw.room_id !== room.roomId) ||
+          root.isRedacted() ||
+          isKnownRedactedEventId(room, id) ||
+          !bundle?.latest_event ||
+          bundle.count <= 0
+        )
+          return undefined;
+        processListedRoots(room, [raw]);
+        const thread = room.getThread(id);
+        if (!thread) return undefined;
+        useFetchedThreadRootForInitialization(thread);
+        return thread;
+      })
+      .finally(() => loads.delete(id));
+  loads.set(id, load);
+  return load;
 };

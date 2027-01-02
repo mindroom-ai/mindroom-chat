@@ -130,7 +130,11 @@ import {
 } from '../../event-store/cache/eventRepository';
 import { hasLoadedEveryThreadReply } from '../../event-store/threads/threadUtils';
 import { DAY_MS } from '../../event-store/threads/threadTimeFilter';
-import { loadRoomThreads, roomThreadListIsListed } from '../../event-store/threads/roomThreadList';
+import {
+  hasReadWholeThreadList,
+  loadRoomThreads,
+  roomThreadListIsListed,
+} from '../../event-store/threads/roomThreadList';
 import type { ScrollAnchorMemory, ScrollAnchorSnapshot } from '../../ui/scrollAnchorMemory';
 import { ROOM_OVERVIEW_HEIGHT } from '../../ui/styles/threadHeaderInset';
 import {
@@ -139,6 +143,10 @@ import {
   getCrossRoomThreadIndexKey,
   type CrossRoomThreadIndexEntry,
 } from '../cross-room/crossRoomThreadIndex';
+import {
+  clearThreadSidebarPreferencesStore,
+  makeThreadSidebarPreferencesAtom,
+} from '../cross-room/threadSidebarPreferences';
 import { useCrossRoomThreadIndex } from '../cross-room/useCrossRoomThreadIndex';
 import { QUESTION_WAITS_MS } from '../cross-room/threadSignals';
 import { getThreadSignalsReader } from '../cross-room/threadSignalsReader';
@@ -157,6 +165,7 @@ import * as windowReader from './allThreadsCheckpointWindow';
 import * as checkpointModel from './allThreadsCheckpointModel';
 import * as checkpointProjections from './allThreadsProjection';
 import * as allThreadsModel from './allThreadsModel';
+import { useJoinedRoomThreadLists } from '../page/useJoinedRoomThreadLists';
 import { useAllThreadsCheckpoint } from './useAllThreadsCheckpoint';
 import { createAllThreadsRoomSnapshot } from './allThreadsRoomSnapshot';
 import { filterAndSortMultiRoomThreads } from './allThreadsModel';
@@ -322,7 +331,7 @@ const setup = (
   };
 };
 
-const controllerWrapper = ({ mx, store }: ReturnType<typeof setup>) => {
+const controllerWrapper = ({ mx, store }: Pick<ReturnType<typeof setup>, 'mx' | 'store'>) => {
   const queryClient = new QueryClient();
   return ({ children }: PropsWithChildren) => (
     <Provider store={store}>
@@ -436,6 +445,7 @@ afterEach(() => {
   clearCompactRoomSectionsStore(ME);
   clearCompactLaterSortStore(ME);
   clearRoomThreadFiltersStore(ME);
+  clearThreadSidebarPreferencesStore(ME);
   resetCacheStoreForTesting();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -1461,7 +1471,7 @@ it('settles the recent range without dropping an older saved row, then resumes w
     expect(await savedIds(ORCHARD)).toContain('$retained');
 
     act(() => result.current.updateFilter((state) => ({ ...state, time: undefined })));
-    await waitFor(() => expect(roomThreadListIsListed(room)).toBe(true));
+    await waitFor(() => expect(hasReadWholeThreadList(room)).toBe(true));
     expect(tokens()).toEqual([null, 'older']);
     expect(result.current.result.effectiveFilterState.time).toBeUndefined();
     expect(result.current.displayKeys).toContain(getCrossRoomThreadIndexKey(ORCHARD, '$retained'));
@@ -4880,7 +4890,7 @@ it.each([
 
 // Mount the actual list consumers, without any card or viewport. A fresh client has
 // no saved SDK sync. Leave both the room listing and /messages outstanding.
-const coldVisit = (children = [ORCHARD], roomIds?: string[]) => {
+const coldVisit = (children = [ORCHARD], roomIds?: string[], serveLists = false) => {
   const client = setup(false, '', false, false, roomIds);
   const { store, roomById, mx } = client;
   vi.mocked(mx.http.authedRequest).mockReturnValue(new Promise(() => {}));
@@ -4894,8 +4904,11 @@ const coldVisit = (children = [ORCHARD], roomIds?: string[]) => {
     children,
     chatRoom: false,
   });
-  for (const r of roomById.values())
-    vi.spyOn(r, 'fetchRoomThreads').mockReturnValue(new Promise(() => {}));
+  if (serveLists)
+    store.set(crossRoomThreadIndexAtom, (snapshot) => ({ ...snapshot, bootstrapped: true }));
+  else
+    for (const r of roomById.values())
+      vi.spyOn(r, 'fetchRoomThreads').mockReturnValue(new Promise(() => {}));
   const wrapper = controllerWrapper(client);
   const multi = (
     scope: 'space' | 'all',
@@ -4954,6 +4967,291 @@ const coldVisit = (children = [ORCHARD], roomIds?: string[]) => {
   };
   return { room, space, multi, compact, store, wrapper };
 };
+
+const olderIOS = () => {
+  vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('ios');
+  vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
+  const { hasServerSideSupport, hasServerSideListSupport } = Thread;
+  Thread.hasServerSideSupport = Thread.hasServerSideListSupport = FeatureSupport.Stable;
+  onTestFinished(() => {
+    Object.assign(Thread, { hasServerSideSupport, hasServerSideListSupport });
+  });
+  const visit = coldVisit([ORCHARD], [ORCHARD], true);
+  const { room } = visit;
+  const recent = Date.now() - 16 * DAY_MS;
+  const raw = (id: string, ts: number, answer = reply(`${id}-reply`, ts + 1, `Answer ${id}`)) => ({
+    ...root().event,
+    event_id: id,
+    origin_server_ts: ts,
+    sender: ME,
+    unsigned: {
+      'm.relations': {
+        'm.thread': {
+          count: 2,
+          latest_event: {
+            ...answer.event,
+            sender: ME,
+            content: {
+              ...answer.getContent(),
+              'm.relates_to': { rel_type: 'm.thread', event_id: id },
+            },
+          },
+          current_user_participated: true,
+        },
+      },
+    },
+  });
+  const first = Array.from({ length: 30 }, (_, i) => raw(`$sample-${i}`, recent - i));
+  const kept = raw('$kept', recent - 100);
+  const omitted = raw('$omitted', recent - 200);
+  const tokens: (string | null | undefined)[] = [];
+  const pages = (older: MatrixEvent['event'][], end?: string) =>
+    vi.mocked(room.client.http.authedRequest).mockImplementation((_method, path, query) => {
+      if (!path.endsWith('/threads') || query?.include !== 'all')
+        return Promise.resolve({ chunk: [] });
+      const from = query.from as string | undefined;
+      tokens.push(from ?? null);
+      return Promise.resolve(
+        from
+          ? { chunk: structuredClone(older), next_batch: end }
+          : { chunk: structuredClone(first), next_batch: 'older' }
+      );
+    });
+  const saveRows = (...rows: MatrixEvent['event'][]) => {
+    const priorRoom = setup(false, '', false, false, [ORCHARD]).roomById.get(ORCHARD)!;
+    const before = rows.map((wire) => {
+      const event = priorRoom.client.getEventMapper()(structuredClone(wire));
+      priorRoom.processListedThreadRoots([event], true, [wire]);
+      return captureLive(priorRoom, liveEntry(priorRoom, event));
+    });
+    return seedFacts(captureAllThreadsWriteLease(SESSION, ORCHARD), before);
+  };
+  const open = (scope: 'all' | 'space') => {
+    const view = visit.multi(scope);
+    act(() => view.result.current.resetFilters());
+    return view;
+  };
+  return { ...visit, raw, recent, kept, omitted, tokens, pages, saveRows, open };
+};
+
+it('keeps matching rows in order, drops an omitted row, and shares the completed read with Space', async () => {
+  const { room, kept, omitted, tokens, pages, saveRows, open } = olderIOS();
+  await saveRows(kept, omitted);
+  pages([kept]);
+  const all = open('all');
+  await waitFor(() => expect(all.result.current.isSettled).toBe(true));
+  const key = getCrossRoomThreadIndexKey(ORCHARD, kept.event_id);
+  const preview = (view: typeof all) =>
+    view.result.current.result.entryByKey.get(key)?.threadRecord.presentation
+      .latestReplyPreviewText;
+  expect(preview(all)).toBe('Answer $kept');
+  expect(all.result.current.displayKeys).toHaveLength(31);
+  expect(all.result.current.displayKeys.at(-1)).toBe(key);
+  expect(room.getThread(kept.event_id)).toBeNull();
+  expect(all.result.current.displayKeys).not.toContain(
+    getCrossRoomThreadIndexKey(ORCHARD, omitted.event_id)
+  );
+  expect(tokens).toEqual([null, 'older']);
+  all.unmount();
+  const space = open('space');
+  await waitFor(() => expect(space.result.current.isSettled).toBe(true));
+  expect(preview(space)).toBe('Answer $kept');
+  expect(room.getThread(kept.event_id)).toBeNull();
+  expect(tokens).toEqual([null, 'older']);
+  await act(() => clearRoomCachedContent(SESSION, ORCHARD));
+  await waitFor(() =>
+    expect(room.getThread(kept.event_id)?.rootEvent?.getId()).toBe(kept.event_id)
+  );
+  expect(preview(space)).toBe('Answer $kept');
+  expect(tokens).toEqual([null, 'older', 'older']);
+});
+
+it('loads new replies, reply edits, removed edits, titles, root edits and fewer replies', async () => {
+  const { room, raw, recent, pages, saveRows, open } = olderIOS();
+  const ts = recent - 100;
+  const changeEdit = <T extends MatrixEvent['event']>(event: T, body: string) => ({
+    ...event,
+    unsigned: {
+      'm.relations': {
+        'm.replace': {
+          event_id: `${event.event_id}-edit`,
+          type: event.type,
+          sender: event.sender,
+          origin_server_ts: ts + 20,
+          content: {
+            msgtype: 'm.text',
+            body: `* ${body}`,
+            'm.new_content': { msgtype: 'm.text', body },
+            'm.relates_to': { rel_type: 'm.replace', event_id: event.event_id },
+          },
+        },
+      },
+    },
+  });
+  const revisedAnswer = (id: string, body: string) =>
+    changeEdit(
+      new MatrixEvent({
+        ...reply(`${id}-reply`, ts + 1, `Answer ${id}`).event,
+        sender: ME,
+      }).event,
+      body
+    );
+  const title = reply('$notice', ts + 10, 'Rosemary garden', {
+    msgtype: 'm.notice',
+    'io.mindroom.thread_summary': { version: 1, summary: 'Rosemary garden' },
+  });
+  const withTitle = raw('$title', ts, title);
+  const bundle = withTitle.unsigned['m.relations']['m.thread'];
+  Object.assign(bundle, {
+    'io.mindroom.title': bundle.latest_event,
+    'io.mindroom.latest_reply': raw('$title', ts).unsigned['m.relations']['m.thread'].latest_event,
+  });
+  const before = [
+    raw('$new', ts),
+    raw('$edit', ts),
+    raw('$undo-edit', ts, new MatrixEvent(revisedAnswer('$undo-edit', 'Before undo'))),
+    raw('$title', ts),
+    raw('$root-edit', ts),
+    raw('$fewer', ts),
+  ];
+  await saveRows(...before);
+  const after = [
+    raw('$new', ts, reply('$newest', ts + 2, 'A new reply')),
+    raw('$edit', ts, new MatrixEvent(revisedAnswer('$edit', 'Edited reply'))),
+    raw('$undo-edit', ts),
+    withTitle,
+    {
+      ...changeEdit(raw('$root-edit', ts), 'Edited root'),
+      unsigned: {
+        'm.relations': {
+          ...changeEdit(raw('$root-edit', ts), 'Edited root').unsigned['m.relations'],
+          ...raw('$root-edit', ts).unsigned['m.relations'],
+        },
+      },
+    },
+    raw('$fewer', ts, reply('$surviving', ts, 'Surviving reply')),
+  ];
+  after[5]!.unsigned['m.relations']['m.thread'].count = 1;
+  pages(after);
+  const view = open('all');
+  const card = (id: string) =>
+    view.result.current.result.entryByKey.get(getCrossRoomThreadIndexKey(ORCHARD, id));
+  await waitFor(() => {
+    expect(card('$new')?.threadRecord.presentation.latestReplyPreviewText).toBe('A new reply');
+    expect(card('$edit')?.threadRecord.presentation.latestReplyPreviewText).toBe('Edited reply');
+    expect(card('$undo-edit')?.threadRecord.presentation.latestReplyPreviewText).toBe(
+      'Answer $undo-edit'
+    );
+    expect(card('$title')?.threadRecord.presentation.summaryText).toBe('Rosemary garden');
+    expect(card('$root-edit')?.threadRecord.presentation.rootPreviewText).toBe('Edited root');
+    expect(card('$fewer')?.threadRecord.presentation.latestReplyPreviewText).toBe(
+      'Surviving reply'
+    );
+    expect(card('$fewer')?.threadRecord.status.replyCount).toBe(1);
+  });
+  expect(after.every(({ event_id }) => room.getThread(event_id)?.serverThreadSummary)).toBe(true);
+});
+
+it('loads old sidebar pins, active runs and snoozes, but not quiet rows', async () => {
+  const { room, store, raw, recent, kept, pages, saveRows, open } = olderIOS();
+  const [pin, run, snooze, woke] = ['$pin', '$run', '$snooze', '$woke'].map((id) =>
+    raw(id, recent - 100)
+  );
+  store.set(makeThreadSidebarPreferencesAtom(ME), {
+    type: 'TOGGLE_PIN',
+    threadKey: getCrossRoomThreadIndexKey(ORCHARD, '$pin'),
+  });
+  const now = Date.now();
+  const agent = sectionAgentMember(room).getStateKey()!;
+  room.currentState.setStateEvents([
+    new MatrixEvent({
+      ...root().event,
+      event_id: '$active',
+      type: MINDROOM_ACTIVE_RUNS_EVENT,
+      sender: agent,
+      state_key: agent,
+      origin_server_ts: now,
+      content: { version: 1, updated_at: now, threads: [{ thread_id: '$run' }] },
+    }),
+    ...['$snooze', '$woke'].map(
+      (id, i) =>
+        new MatrixEvent({
+          ...root().event,
+          event_id: `${id}-tag`,
+          type: MINDROOM_THREAD_TAGS_EVENT,
+          sender: ME,
+          state_key: JSON.stringify([id, SNOOZED_TAG]),
+          content: {
+            set_by: ME,
+            set_at: new Date(now - DAY_MS).toISOString(),
+            data: { until: new Date(now + (i ? -1 : 1) * 60_000).toISOString() },
+          },
+        })
+    ),
+  ]);
+  const rows = [pin!, run!, snooze!, woke!, kept];
+  await saveRows(...rows);
+  pages(rows);
+  const all = open('all');
+  await waitFor(() => expect(all.result.current.isSettled).toBe(true));
+  expect(rows.map(({ event_id }) => room.getThread(event_id)?.id)).toEqual([
+    '$pin',
+    '$run',
+    '$snooze',
+    '$woke',
+    undefined,
+  ]);
+});
+
+it.each([14, 30, null, undefined])(
+  'uses the older reader only for an extended range (%s)',
+  async (days) => {
+    const { room, kept, tokens, pages } = olderIOS();
+    pages([kept]);
+    const client = room.client;
+    const gate = deferred<void>();
+    const read = vi.fn(() => gate.promise);
+    const { result } = renderHook(
+      () =>
+        useJoinedRoomThreadLists(
+          true,
+          [room.roomId],
+          true,
+          'foreground',
+          undefined,
+          undefined,
+          undefined,
+          days,
+          read
+        ),
+      { wrapper: controllerWrapper({ mx: client, store: createStore() }) }
+    );
+    if (days === 30 || days === null) {
+      await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+      expect(read).toHaveBeenCalledWith(
+        room,
+        expect.any(AbortSignal),
+        days === null ? undefined : expect.any(Number)
+      );
+      expect(result.current).toBe(false);
+      expect(tokens).toEqual([null]);
+      await act(async () => gate.resolve());
+    }
+    await waitFor(() => expect(result.current).toBe(true));
+    if (days === 14 || days === undefined) expect(read).not.toHaveBeenCalled();
+    expect(tokens).toEqual(days === undefined ? [null, 'older'] : [null]);
+  }
+);
+
+it.each(['empty cache', 'disabled cache'])('loads the SDK list with %s', async (cache) => {
+  const { room, kept, pages, open } = olderIOS();
+  if (cache === 'disabled cache') vi.stubGlobal('indexedDB', undefined);
+  pages([kept]);
+  const view = open('all');
+  await waitFor(() => expect(view.result.current.isSettled).toBe(true));
+  expect(roomThreadListIsListed(room)).toBe(true);
+  expect(room.getThread(kept.event_id)?.serverThreadSummary?.count).toBe(2);
+});
 
 it.each(['all', 'space'] as const)(
   'keeps a card in %s read after its cached reply leaves the viewport',

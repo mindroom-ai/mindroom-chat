@@ -161,14 +161,17 @@ const repliesAfter = (sent: MatrixEvent[], { count, through }: ConfirmedReplies)
 };
 
 /** The count owner already subtracted a removed latest reply. Keep its time, not its ID. */
-export const serverThreadReplyBoundary = (thread?: Thread | null) => {
-  const latest = thread?.serverThreadSummary?.latest_event;
-  if (!thread || !latest?.event_id || !Number.isFinite(latest.origin_server_ts)) return undefined;
+export const listedThreadReplyBoundary = (room: Room, summary?: ThreadSummary) => {
+  const latest = summary?.latest_event;
+  if (!latest?.event_id || !Number.isFinite(latest.origin_server_ts)) return undefined;
   return {
     ts: latest.origin_server_ts,
-    eventId: isKnownRedactedEventId(thread.room, latest.event_id) ? undefined : latest.event_id,
+    eventId: isKnownRedactedEventId(room, latest.event_id) ? undefined : latest.event_id,
   };
 };
+
+export const serverThreadReplyBoundary = (thread?: Thread | null) =>
+  thread ? listedThreadReplyBoundary(thread.room, thread.serverThreadSummary) : undefined;
 
 /** A wire summary plus its locally held suffix, or a retained count from before a sync gap. */
 export const reconcileThreadReplyCount = (

@@ -35,6 +35,11 @@ export function createInitializedThreadForRoot(room: Room, root: MatrixEvent): T
   return thread;
 }
 
+/** Keep the constructor's root processing when initialize would otherwise fetch this root again. */
+export const useFetchedThreadRootForInitialization = (thread: Thread): void => {
+  (thread as unknown as { initializationDeferred: boolean }).initializationDeferred = false;
+};
+
 /** One bounded fallback page; mapping and cancellation belong to the caller. */
 export function fetchThreadBootstrapRelations(
   mx: MatrixClient,

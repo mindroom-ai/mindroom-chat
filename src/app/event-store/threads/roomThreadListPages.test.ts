@@ -11,6 +11,9 @@ import { FeatureSupport, Thread } from 'matrix-js-sdk/lib/models/thread';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   hasCompleteServerThreadList,
+  hasReadWholeThreadList,
+  isListedThread,
+  readOlderThreads,
   loadRoomThreads,
   roomThreadListIsComplete,
   roomThreadListIsListed,
@@ -75,7 +78,8 @@ const serve = (
   fail?: (request: ListRequest) => Failure | undefined,
   pageRoots?: (roots: IEvent[], start: number) => Partial<IEvent>[],
   threadCount = THREADS,
-  beforeResponse?: (request: ListRequest) => Promise<void> | undefined
+  beforeResponse?: (request: ListRequest) => Promise<void> | undefined,
+  nextToken?: (from: string | null) => string | undefined
 ) => {
   const all = Array.from({ length: threadCount }, (_, index) => listedRoot(index));
   const lists: Record<string, IEvent[]> = {
@@ -125,7 +129,7 @@ const serve = (
       const roots = list.slice(start, end);
       return json({
         chunk: include === 'all' && pageRoots ? pageRoots(roots, start) : roots,
-        next_batch: end < list.length ? String(end) : undefined,
+        next_batch: nextToken?.(from) ?? (end < list.length ? String(end) : undefined),
       });
     },
   });
@@ -530,6 +534,75 @@ describe('room thread list pages', () => {
     afterEach(() => {
       vi.useRealTimers();
     });
+
+    const bounded = async (room: Room) => {
+      const load = watch(
+        loadRoomThreads(room, undefined, undefined, { resume: true, cutoff: 510_000 })
+      );
+      await runClockUntil(() => load.settled, 100);
+      expect(load).toEqual({ settled: true });
+    };
+
+    it('leaves matching roots and the SDK cursor alone, and resumes an interrupted read', async () => {
+      const { room, requests } = serve(undefined, undefined, undefined, 65);
+      await bounded(room);
+      const timeline = room.threadsTimelineSets[0]!.getLiveTimeline();
+      const first = new AbortController();
+      const options = {
+        scope: {},
+        isSaved: (root: Partial<IEvent>) => root.event_id !== '$thread-35',
+        cutoff: 0,
+      };
+      const read = watch(
+        readOlderThreads(room, { ...options, signal: first.signal, onLoaded: () => first.abort() })
+      );
+      await runClockUntil(() => read.settled, 100);
+      expect(roomPages(requests)).toEqual([null, '30']);
+      expect(isListedThread(room, '$omitted')).toBeUndefined();
+      const resume = watch(
+        readOlderThreads(room, { ...options, signal: new AbortController().signal })
+      );
+      await runClockUntil(() => resume.settled, 100);
+      await readOlderThreads(room, { ...options, signal: new AbortController().signal });
+      expect(roomPages(requests)).toEqual([null, '30', '60']);
+      expect(isListedThread(room, '$thread-63')).toBe(true);
+      expect(isListedThread(room, '$omitted')).toBe(false);
+      expect(timeline.getPaginationToken(Direction.Backward)).toBe('30');
+      expect(room.getThreads()).toHaveLength(46);
+      expect(room.getThread('$thread-35')?.serverThreadSummary?.count).toBe(1);
+      const sdk = watch(loadRoomThreads(room, undefined, undefined, { resume: true }));
+      await runClockUntil(() => sdk.settled, 100);
+      expect(room.getThreads()).toHaveLength(65);
+    });
+
+    it.each(['error', 'abort', 'repeat', 'cutoff'])(
+      'does not prove an omission on %s',
+      async (stop) => {
+        const life = new AbortController();
+        const { room } = serve(
+          stop === 'abort' ? () => life.abort() : undefined,
+          ({ from }) => (stop === 'error' && from ? 403 : undefined),
+          undefined,
+          65,
+          undefined,
+          (from) => (stop === 'repeat' && from ? from : undefined)
+        );
+        await bounded(room);
+        const read = watch(
+          readOlderThreads(room, {
+            scope: {},
+            isSaved: () => false,
+            cutoff: stop === 'cutoff' ? 510_000 : 0,
+            signal: life.signal,
+          })
+        );
+        await runClockUntil(() => read.settled, 100);
+        expect(read.settled).toBe(true);
+        expect(hasReadWholeThreadList(room)).toBe(false);
+        expect(isListedThread(room, '$omitted')).toBeUndefined();
+        if (stop === 'abort') expect(room.getThread('$thread-35')).toBeNull();
+      }
+    );
 
     it('settles a bounded caller that joins while an older shared page is in flight', async () => {
       const { room, requests } = serve();

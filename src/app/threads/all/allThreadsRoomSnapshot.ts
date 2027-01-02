@@ -223,6 +223,7 @@ export const createAllThreadsRoomSnapshot = (
   retainEdits();
   return {
     room,
+    fence,
     current,
     removed,
     removalVersion: () => fence.version,

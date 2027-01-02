@@ -3,7 +3,7 @@ import type { AllThreadsFact } from '../../event-store/cache/eventRepository';
 import { hasLoadedFirstThreadPage } from '../../event-store/sdk/threadBootstrapSdk';
 import {
   getThreadListRoot,
-  hasCompleteServerThreadList,
+  hasReadWholeThreadList,
 } from '../../event-store/threads/roomThreadList';
 import { getRoomPinnedEventIds } from '../../event-store/threads/threadPinning';
 import {
@@ -49,7 +49,7 @@ const roomInputs = (snapshot: RoomSnapshot, userId: string) => {
     membersLoaded: room.membersLoaded(),
     encrypted: room.hasEncryptionStateEvent(),
     agentTrust: getAgentTrustVersion(room.roomId),
-    fullyListed: hasCompleteServerThreadList(room),
+    fullyListed: hasReadWholeThreadList(room),
     receipts: receiptEventsVersion(room),
     oldestThreadReceipt: room.getOldestThreadedReceiptTs(),
   };

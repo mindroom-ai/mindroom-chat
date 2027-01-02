@@ -348,6 +348,8 @@ export const saveAllThreadsLocation = async (
   }
 };
 
+export const THREAD_RESTORE_LIMIT = 20_000;
+
 export type ThreadFactCursor = { roomId: string; activity: number; id: string };
 type Query = {
   limit?: number;
@@ -376,10 +378,7 @@ export const loadAllThreadsCheckpoint = async (
     roomIds.filter(isRoomId).map((id) => [id, captureAllThreadsWriteLease(sessionId, id)])
   );
   const locationLease = captureCacheStoreWriteLease(sessionId, ALL_THREADS_LOCATION_ROOM);
-  const limit = Math.max(
-    1,
-    Math.min(query.limit ?? THREAD_CATALOGUE_LIMIT, THREAD_CATALOGUE_LIMIT)
-  );
+  const limit = Math.max(1, Math.min(query.limit ?? THREAD_CATALOGUE_LIMIT, THREAD_RESTORE_LIMIT));
   const db = await openCacheStore(sessionId);
   if (!db) throw new CacheStoreMetaUnavailableError();
   const txn = db.transaction(META_STORE);
