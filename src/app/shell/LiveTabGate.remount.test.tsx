@@ -18,6 +18,8 @@ it('bids when a visible paused gate remounts after sign-in', () => {
   );
   const { rerender } = render(show('old'));
   expect(bid).not.toHaveBeenCalled();
+  rerender(show('different-active-account'));
+  expect(bid).not.toHaveBeenCalled();
   rerender(show());
   rerender(show('new'));
   expect(bid).toHaveBeenCalledOnce();

@@ -58,6 +58,8 @@ export function LiveTabGate({ sessionId, children }: { sessionId: string; childr
   const status = useSyncExternalStore(subscribe, getSnapshot);
   useEffect(() => {
     if (liveTab && globalThis.document?.visibilityState === 'visible') liveTab.bid();
+  }, []);
+  useEffect(() => {
     liveTab ??= createLiveTab(
       isBundledApp() ? undefined : globalThis.window?.navigator.locks,
       sessionId,
