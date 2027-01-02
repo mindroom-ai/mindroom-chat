@@ -47,8 +47,8 @@ const oldestFirst = ({ event: a }: Request, { event: b }: Request) => a.getTs() 
  * Decrypts what is on screen first, and the rest in batches, newest first. Opening a room asks
  * for thousands of decryptions, and crypto works through them in order: a batch starts only after
  * the last one, so what the screen asks for later waits for one at most, and the page paints in
- * between. Messages that can notify start before the others, oldest first: a room's newest
- * notification must come last. The older ones on screen start newest first, because a thread opens
+ * between. Of what starts together, messages that can notify go first, oldest first: a room's
+ * newest notification must come last. Older ones on screen go newest first, because a thread opens
  * at its end, where a row that gets its text late moves all the rows above it.
  */
 export const queueDecryption = (
@@ -90,9 +90,8 @@ export const queueDecryption = (
   };
 
   const pump = () => {
-    if (pauses.size > 0 && !isPageHidden()) {
-      void startNext(0);
-      timer = queued.length > 0 ? setTimeout(pump, PAUSE_CHECK_MS) : undefined;
+    if (queued.length > 0 && pauses.size > 0 && !isPageHidden()) {
+      timer = setTimeout(pump, PAUSE_CHECK_MS);
       return;
     }
     const batch = startNext(isPageHidden() ? Infinity : BATCH);
