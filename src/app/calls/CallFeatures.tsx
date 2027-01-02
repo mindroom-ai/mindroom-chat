@@ -1,4 +1,3 @@
-import { isLeavingForTabHandoff } from '../../boot/inviteFragment';
 import { useEffect } from 'react';
 import { Text } from 'folds';
 import { Surface } from '../ui/glass/GlassPrimitives';
@@ -6,6 +5,7 @@ import { KitButton } from '../ui/kit/Button';
 import { App as NativeApp } from '@capacitor/app';
 import { useStore } from 'jotai';
 import { KnownMembership, type MatrixClient } from 'matrix-js-sdk';
+import { isLeavingForTabHandoff } from '../../boot/inviteFragment';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { mainContentFocusTarget } from '../ui/page/mainContentFocus';
 import { startAgentCall } from './agent/agentCaller';

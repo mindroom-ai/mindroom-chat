@@ -1,18 +1,10 @@
-import React, {
-  ReactNode,
-  Suspense,
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from 'react';
+import React, { ReactNode, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { Box, Icon, Icons, Spinner, Text, config, toRem, type RectCords } from 'folds';
 import { KitButton } from '../ui/kit/Button';
 import { PopOut } from '../ui/directional';
 import { Dialog, Menu, MenuItem, IconButton } from '../ui/glass/GlassPrimitives';
 import { FocusTrap } from 'focus-trap-react';
-import { createPath, Navigate, useLocation } from 'react-router-dom';
+import { Navigate } from 'react-router-dom';
 import { useStore } from 'jotai';
 import { hasPendingUploadWork } from '../composer/pendingUploadSend';
 import { detachedDictationSendsAtom } from '../composer/roomInputDrafts';
@@ -25,10 +17,6 @@ import { SplashScreen } from '../ui/splash/SplashScreen';
 import { MindRoomSplashScreen } from '../ui/splash/BrandedSplashScreen';
 import { ServerConfigsLoader } from '../matrix/ServerConfigsLoader';
 import { useClientConfig } from '../config/useClientConfig';
-import { getActiveSession } from '../matrix/session/sessions';
-import { resolveRootRouteRedirect } from '../navigation/routeSessionGuards';
-import { isBundledApp } from '../lib/nativeShell';
-import { installIndexedDbLossRecovery } from '../account/lifecycle/indexedDbLossRecovery';
 import { useActiveSession, useStoredSessions } from '../matrix/session/useSessionStore';
 import { MatrixClientProvider } from '../matrix/hooks/useMatrixClient';
 import { CapabilitiesProvider } from '../matrix/hooks/useCapabilities';
@@ -67,7 +55,7 @@ import {
 import { ClientStartupProvider } from '../matrix/ClientStartupContext';
 import { SpecVersions } from './SpecVersions';
 import { SyncStatus } from './SyncStatus';
-import { createLiveTab } from './liveTab';
+import { LiveTabGate, watchLiveTabWork } from './LiveTabGate';
 import { reloadWouldLoseWork } from './reloadWouldLoseWork';
 import { ReloadWouldLoseWorkContext } from '../ui/PartUnavailable';
 import type { TFunction } from 'i18next';
@@ -279,30 +267,6 @@ const startupFailureReason = (
   return { reason: describeKnownError(t, error) ?? '', showDetail: true };
 };
 
-function StartupDialog({ children }: { children: ReactNode }) {
-  return (
-    <SplashScreen>
-      <Box
-        grow="Yes"
-        direction="Column"
-        alignItems="Center"
-        justifyContent="Center"
-        style={{ padding: config.space.S400 }}
-      >
-        <Dialog>
-          <Box
-            direction="Column"
-            gap="300"
-            style={{ padding: config.space.S400, maxWidth: toRem(440) }}
-          >
-            {children}
-          </Box>
-        </Dialog>
-      </Box>
-    </SplashScreen>
-  );
-}
-
 /**
  * The device's encryption keys are gone from this browser, and its homeserver keeps the old ones:
  * no retry can help, so the way on is a new sign-in (a new device) on the same homeserver.
@@ -321,39 +285,57 @@ function EncryptionKeysLost({ session }: { session: StoredSession }) {
   )}`;
 
   return (
-    <StartupDialog>
-      <Text as="h2" size="H4">
-        {t('sharedUi.clientRoot.keysLostTitle')}
-      </Text>
-      {/* A user ID has no spaces, and a long one must still wrap on a phone. */}
-      <Text role="alert" size="T300" style={{ overflowWrap: 'anywhere' }}>
-        {t('sharedUi.clientRoot.keysLost', { userId: session.userId })}
-      </Text>
-      <KitButton
-        size="lg"
-        fullWidth
-        tone="primary"
-        disabled={busy}
-        before={recovery.signingInAgain ? <Spinner size="100" variant="Primary" /> : undefined}
-        onClick={() => recovery.signInAgain(loginHref)}
+    <SplashScreen>
+      <Box
+        grow="Yes"
+        direction="Column"
+        alignItems="Center"
+        justifyContent="Center"
+        style={{ padding: config.space.S400 }}
       >
-        <Text as="span" size="B400">
-          {t('sharedUi.clientRoot.signInAgain')}
-        </Text>
-      </KitButton>
-      <KitButton
-        size="lg"
-        fullWidth
-        tone="critical"
-        fill="None"
-        disabled={busy}
-        onClick={recovery.removeAccount}
-      >
-        <Text as="span" size="B400">
-          {t('sharedUi.clientRoot.removeAccount')}
-        </Text>
-      </KitButton>
-    </StartupDialog>
+        <Dialog>
+          <Box
+            direction="Column"
+            gap="300"
+            style={{ padding: config.space.S400, maxWidth: toRem(440) }}
+          >
+            <Text as="h2" size="H4">
+              {t('sharedUi.clientRoot.keysLostTitle')}
+            </Text>
+            {/* A user ID has no spaces, and a long one must still wrap on a phone. */}
+            <Text role="alert" size="T300" style={{ overflowWrap: 'anywhere' }}>
+              {t('sharedUi.clientRoot.keysLost', { userId: session.userId })}
+            </Text>
+            <KitButton
+              size="lg"
+              fullWidth
+              tone="primary"
+              disabled={busy}
+              before={
+                recovery.signingInAgain ? <Spinner size="100" variant="Primary" /> : undefined
+              }
+              onClick={() => recovery.signInAgain(loginHref)}
+            >
+              <Text as="span" size="B400">
+                {t('sharedUi.clientRoot.signInAgain')}
+              </Text>
+            </KitButton>
+            <KitButton
+              size="lg"
+              fullWidth
+              tone="critical"
+              fill="None"
+              disabled={busy}
+              onClick={recovery.removeAccount}
+            >
+              <Text as="span" size="B400">
+                {t('sharedUi.clientRoot.removeAccount')}
+              </Text>
+            </KitButton>
+          </Box>
+        </Dialog>
+      </Box>
+    </SplashScreen>
   );
 }
 
@@ -436,7 +418,7 @@ type AccountProvidersProps = {
 function AccountProviders({ mx, engine, sync, children }: AccountProvidersProps) {
   const store = useStore();
   const wouldLoseWork = useCallback(() => reloadWouldLoseWork(store, mx), [store, mx]);
-  useEffect(() => liveTab?.watchWork(wouldLoseWork), [wouldLoseWork]);
+  useEffect(() => watchLiveTabWork(wouldLoseWork), [wouldLoseWork]);
   return (
     <ServerConfigsLoader mx={mx}>
       {(serverConfigs) => (
@@ -504,6 +486,21 @@ function ClientSession({ session, children }: ClientSessionProps) {
   const subscribePrefetchConfig = usePrefetchConfigSubscription();
   const { mx } = startup;
   const { userId } = session;
+
+  useEffect(() => {
+    const warn = (event: BeforeUnloadEvent) => {
+      if (isLeavingForTabHandoff()) return;
+      if (
+        !hasPendingUploadWork(store) &&
+        ![...store.get(detachedDictationSendsAtom).values()].some((send) => send.warnBeforeUnload)
+      )
+        return;
+      event.preventDefault();
+      event.returnValue = true;
+    };
+    globalThis.addEventListener?.('beforeunload', warn);
+    return () => globalThis.removeEventListener?.('beforeunload', warn);
+  }, [store]);
 
   useEffect(() => {
     latestSession.current = session;
@@ -698,96 +695,15 @@ function ClientSession({ session, children }: ClientSessionProps) {
   );
 }
 
-// The document owns the lock even when the signed-in tree temporarily unmounts.
-let liveTab: ReturnType<typeof createLiveTab> | undefined;
-let restorePath: string | undefined;
-const noSubscription = () => () => undefined;
-const starting = () => 'starting' as const;
-
-function PausedTab({ tab }: { tab: ReturnType<typeof createLiveTab> }) {
-  const { t } = useTranslation();
-  const status = tab.getSnapshot();
-  return (
-    <StartupDialog>
-      <Text as="h2" size="H4">
-        {t('sharedUi.clientRoot.pausedTabTitle')}
-      </Text>
-      <Text role="status" size="T300">
-        {status === 'busy'
-          ? t('sharedUi.clientRoot.pausedTabBusy')
-          : status === 'waiting'
-            ? t('sharedUi.clientRoot.pausedTabWaiting')
-            : t('sharedUi.clientRoot.pausedTab')}
-      </Text>
-      <KitButton size="lg" fullWidth tone="primary" onClick={() => tab.bid(status === 'busy')}>
-        {status === 'busy'
-          ? t('sharedUi.clientRoot.useHereAnyway')
-          : t('sharedUi.clientRoot.useHere')}
-      </KitButton>
-    </StartupDialog>
-  );
-}
-
-/**
- * The signed-in root: starts the active account's Matrix client and provides
- * it to the pages below, or sends a visitor without an account to login.
- */
+/** Starts the active account only after this document can own the Matrix client. */
 export function ClientRoot({ children }: { children: ReactNode }) {
   const session = useActiveSession();
-  const sessionId = session?.sessionId;
-  const path = createPath(useLocation());
-  const store = useStore();
-  const [tab, setTab] = useState(liveTab);
-  const status = useSyncExternalStore(
-    tab?.subscribe ?? noSubscription,
-    tab?.getSnapshot ?? starting
-  );
-  useEffect(() => {
-    if (!sessionId) return;
-    liveTab ??= createLiveTab(
-      isBundledApp() ? undefined : globalThis.window?.navigator.locks,
-      sessionId,
-      (previous) => {
-        const active = getActiveSession();
-        if (active && active.sessionId !== previous) {
-          restorePath = resolveRootRouteRedirect(window.location.href, active).redirectTo;
-        }
-        try {
-          installIndexedDbLossRecovery();
-        } catch {
-          // The optional sentinel must not block startup.
-        }
-      },
-      () => getActiveSession()?.sessionId ?? sessionId
-    );
-    setTab(liveTab);
-  }, [sessionId]);
-  useEffect(() => {
-    if (status === 'live' && path === restorePath) restorePath = undefined;
-  }, [path, status]);
-  useEffect(() => {
-    if (status !== 'live') return undefined;
-    const warn = (event: BeforeUnloadEvent) => {
-      if (isLeavingForTabHandoff()) return;
-      if (
-        !hasPendingUploadWork(store) &&
-        ![...store.get(detachedDictationSendsAtom).values()].some((send) => send.warnBeforeUnload)
-      )
-        return;
-      event.preventDefault();
-      event.returnValue = true;
-    };
-    globalThis.addEventListener?.('beforeunload', warn);
-    return () => globalThis.removeEventListener?.('beforeunload', warn);
-  }, [status, store]);
   if (!session) return <Navigate to={getLoginPath()} replace />;
-  if (!tab || status === 'starting') return <MindRoomSplashScreen />;
-  if (status !== 'live') return <PausedTab tab={tab} />;
-  // Change the route without reloading, which would give up the newly acquired lock.
-  if (restorePath && path !== restorePath) return <Navigate to={restorePath} replace />;
   return (
-    <ClientSession key={session.sessionId} session={session}>
-      {children}
-    </ClientSession>
+    <LiveTabGate sessionId={session.sessionId}>
+      <ClientSession key={session.sessionId} session={session}>
+        {children}
+      </ClientSession>
+    </LiveTabGate>
   );
 }

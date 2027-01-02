@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { leavePage } from '../../boot/inviteFragment';
+import { isLeavingForTabHandoff, leavePage } from '../../boot/inviteFragment';
 import { fakeWebLocks, holdLockInOtherTab, settleLocks } from '../../test/utils/fakeWebLocks';
 import { createLiveTab, LIVE_TAB_LOCK, PAUSED_TAB_KEY } from './liveTab';
 
 vi.mock('../../boot/inviteFragment', () => ({
-  isLeavingForTabHandoff: () => false,
+  isLeavingForTabHandoff: vi.fn(() => false),
   leavePage: vi.fn(),
 }));
 
@@ -31,8 +31,7 @@ const show = (value: boolean) => {
   visible = value;
   document.dispatchEvent(new Event('visibilitychange'));
 };
-const start = (sessionId = 'alice') => {
-  const onLive = vi.fn();
+const start = (sessionId = 'alice', onLive = vi.fn()) => {
   const tab = createLiveTab(locks as unknown as LockManager, sessionId, onLive);
   return { ...tab, onLive, channel: Channel.latest };
 };
@@ -58,6 +57,7 @@ describe('one live tab', () => {
     locks = fakeWebLocks();
     sessionStorage.clear();
     vi.mocked(leavePage).mockClear();
+    vi.mocked(isLeavingForTabHandoff).mockReturnValue(false);
   });
   afterEach(() => {
     removeListeners();
@@ -102,6 +102,73 @@ describe('one live tab', () => {
     expect(first.getSnapshot()).toBe('paused');
     expect(first.onLive).not.toHaveBeenCalled();
     expect(newest.getSnapshot()).toBe('live');
+  });
+
+  it('lets a visible bidder win when a hidden tab gets the free lock first', async () => {
+    const query = locks.query;
+    const queried = Promise.withResolvers<Awaited<ReturnType<typeof query>>>();
+    vi.spyOn(locks, 'query').mockReturnValueOnce(queried.promise);
+    visible = false;
+    const hidden = start();
+    await settleLocks();
+    visible = true;
+    const foreground = start();
+    await settleLocks();
+    queried.resolve(await query());
+    await settleLocks();
+    expect(hidden.getSnapshot()).toBe('paused');
+    expect(hidden.onLive).not.toHaveBeenCalled();
+    expect(foreground.getSnapshot()).toBe('live');
+  });
+
+  it('releases a free lock when an ask arrives during an empty query', async () => {
+    const queried = Promise.withResolvers<Awaited<ReturnType<typeof locks.query>>>();
+    vi.spyOn(locks, 'query').mockReturnValueOnce(queried.promise);
+    visible = false;
+    const tab = start();
+    await settleLocks();
+    tab.channel.receive({ type: 'ask', id: 'waiter', force: false });
+    queried.resolve({ held: [], pending: [] });
+    await settleLocks();
+    expect(tab.getSnapshot()).toBe('paused');
+    expect(tab.onLive).not.toHaveBeenCalled();
+    expect(leavePage).not.toHaveBeenCalled();
+    expect((await locks.query()).held).toEqual([]);
+  });
+
+  it.each([true, false])(
+    'goes live when either request is refused (visible: %s)',
+    async (shown) => {
+      visible = shown;
+      vi.spyOn(locks, 'request').mockRejectedValueOnce(new Error('Unavailable'));
+      const tab = start();
+      await settleLocks();
+      expect(tab.getSnapshot()).toBe('live');
+      expect(tab.onLive).toHaveBeenCalledOnce();
+    }
+  );
+
+  it('keeps ownership and does not retry a throwing onLive callback', async () => {
+    vi.stubGlobal('reportError', vi.fn());
+    const tab = start(
+      'alice',
+      vi.fn(() => {
+        throw new Error('Startup failed');
+      })
+    );
+    await settleLocks();
+    expect(tab.getSnapshot()).toBe('live');
+    expect(tab.onLive).toHaveBeenCalledOnce();
+    expect((await locks.query()).held).toEqual([{ name: LIVE_TAB_LOCK }]);
+  });
+
+  it('honors later asks if the original reload did not happen', async () => {
+    const tab = start();
+    await settleLocks();
+    tab.channel.receive({ type: 'ask', id: 'first', force: true });
+    vi.mocked(isLeavingForTabHandoff).mockReturnValue(true);
+    tab.channel.receive({ type: 'ask', id: 'second', force: true });
+    expect(leavePage).toHaveBeenCalledTimes(2);
   });
 
   it('answers busy without yielding, then marks and leaves on a forced ask', async () => {
