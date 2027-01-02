@@ -122,6 +122,13 @@ The event repository indexes one summary per room and root by activity and refer
 
 All and Space restore up to 5,000 distinct roots across their eligible rooms, saved anchors first, without trimming the live list or deleting older history. Space can read more scoped pages near the end. Compact pages through room history as usual. Space can show live cards during the first local read when plain activity order and the room scope already apply. Totals and empty matches wait for a complete local catalogue. All retains its visit, and each client separately keeps its last completed Space first page for a compatible return. A paged Space rebuilds its bounded catalogue around saved anchors on remount. The current cards, counts and filters use the same entries, including cached-only cards. Warm Space counts include the current standalone scan and require completed search evidence for the requested encrypted rooms. Both recheck live entries, SDK changes, room state and receipt boundaries before reusing a card, and still reread stored discoveries on Back. The SDK Room tracks a redaction revision because cached history can redact a placed reply in place without `RoomEvent.Redaction`. Only global position is durable. Each view owns its scroll memory, pending work and detached hydration for visible cards, waiting signals and encrypted search.
 
+Navigation changes who needs a list's rows, never whether the rows are valid.
+`standaloneRows.ts` keeps the rows of top-level messages without replies for as long as the session's SDK room, not for as long as a list is open, and All and Space share them.
+A returning list compares what those rows were read from, when it renders and again when it starts listening, and reads only the rooms where something differs or a schedule expired.
+After at least a second it reads every room again in short slices that wait for scrolling and touches, so a change that nothing told of shows late instead of never.
+The diagnostics trace counts those corrections as `all_threads.rows_corrected`.
+When a standalone row gets a new input, add what moves with it to `readEvidence` and a case to `standaloneRows.test.ts`.
+
 ### Searching downloaded history
 
 After you enable downloaded-history search, Find anything projects visible text from the account's committed event cache and SDK, independently of the quick title and server search paths.

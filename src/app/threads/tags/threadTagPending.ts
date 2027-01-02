@@ -70,6 +70,9 @@ export const subscribePendingThreadTags = (listener: PendingThreadTagsListener):
   };
 };
 
+/** Moves with every change to the room's pending writes; 0 without any. */
+export const getPendingThreadTagsVersion = (room: Room) => pendingTags.get(room)?.version ?? 0;
+
 export const usePendingThreadTagsVersion = (room: Room) => {
   const subscribe = useCallback(
     (change: () => void) =>
@@ -78,7 +81,7 @@ export const usePendingThreadTagsVersion = (room: Room) => {
       }),
     [room]
   );
-  const getVersion = useCallback(() => pendingTags.get(room)?.version ?? 0, [room]);
+  const getVersion = useCallback(() => getPendingThreadTagsVersion(room), [room]);
   return useSyncExternalStore(subscribe, getVersion, getVersion);
 };
 

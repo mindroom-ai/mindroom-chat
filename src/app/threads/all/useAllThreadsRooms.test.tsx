@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { EventEmitter } from 'node:events';
-import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
+import { act, cleanup, render, renderHook, waitFor } from '@testing-library/react';
 import { createStore, Provider } from 'jotai';
 import {
   ClientEvent,
@@ -13,11 +13,12 @@ import {
   RoomStateEvent,
   type MatrixClient,
 } from 'matrix-js-sdk';
-import type { ReactNode } from 'react';
-import { afterEach, expect, it, vi } from 'vitest';
+import { Activity, StrictMode, useLayoutEffect, type ReactNode } from 'react';
+import { afterEach, expect, it, onTestFinished, vi } from 'vitest';
 import { RESOLVED_TAG } from '../../event-store/threads/threadTags';
 import { getRenderableEvents } from '../../event-store/timeline/roomTimelineEvents';
 import { getTimelineMessageKind } from '../../event-store/timeline/timelineRowTypes';
+import { closeClient, markClientDeactivated } from '../../matrix/client/closeClient';
 import { MatrixClientProvider } from '../../matrix/hooks/useMatrixClient';
 import { setKnownMindroomAgents } from '../../matrix/protocol/agentTrustStore';
 import slot from '../../matrix/protocol/__fixtures__/schedule-slot.json';
@@ -40,8 +41,10 @@ import {
   setPendingThreadTag,
 } from '../tags/threadTagPending';
 import { ALL_THREADS_SCOPE } from './roomCatalog';
+import { scanStandaloneRows } from './standaloneRows';
 import * as standaloneThreadEntries from './standaloneThreadEntries';
 import { useAllThreadsRooms } from './useAllThreadsRooms';
+import { joinedSdkRoomFactory } from '../../../test/utils/joinedSdkRoom';
 
 const scanStandalone = standaloneThreadEntries.scanStandaloneThreadEntries;
 
@@ -400,8 +403,11 @@ it('pauses subscriptions and refreshes names and cached entries on reveal', () =
   emitter.emit(RoomEvent.Name, rooms[0]);
   emitter.emit(ClientEvent.Event, {});
   expect(scans).toHaveBeenCalledTimes(2);
+  scans.mockClear();
   rerender({ passive: false, indexOnly: false });
-  expect(scans).toHaveBeenCalledTimes(4);
+  expect(new Set(scans.mock.calls.map(([room]) => room.roomId))).toEqual(
+    new Set(['!first', '!second'])
+  );
   expect(result.current.roomsById.get('!first')?.name).toBe('Renamed');
 });
 
@@ -592,4 +598,200 @@ it('reclassifies an agent DM as a group DM when only its room summary changes', 
     vi.runOnlyPendingTimers();
   });
   expect(result.current.roomsById.get(room.roomId)?.kind).toBe('dm');
+});
+
+/** Two rooms of a real client, and a list that leaves and returns as the app's do. */
+const session = async (
+  leaving: 'desktop' | 'desktop, StrictMode' | 'phone' | 'phone, back at once'
+) => {
+  vi.useFakeTimers();
+  const mx = createClient({ baseUrl: 'https://example.org', userId: USER_ID });
+  onTestFinished(() => closeClient(mx));
+  const makeJoinedRoom = joinedSdkRoomFactory(mx);
+  const rooms = ['!first:example.org', '!second:example.org'].map(makeJoinedRoom) as [Room, Room];
+  const say = (room: Room, id: string, content: object = {}) =>
+    room.addLiveEvents(
+      [
+        mx.getEventMapper()({
+          type: EventType.RoomMessage,
+          room_id: room.roomId,
+          event_id: id,
+          sender: USER_ID,
+          origin_server_ts: 100,
+          content: { msgtype: 'm.text', body: id, ...content },
+        }),
+      ],
+      { addToState: false }
+    );
+  await say(rooms[0], '$one');
+  await say(rooms[1], '$two');
+  const store = createStore();
+  const join = (...joined: Room[]) =>
+    store.set(allRoomsAtom, { type: 'INITIALIZE', rooms: joined.map(({ roomId }) => roomId) });
+  join(...rooms);
+  const scans = vi.spyOn(standaloneThreadEntries, 'scanStandaloneThreadEntries');
+  const frames: CrossRoomThreadIndexEntry[][] = [];
+  const names: (string | undefined)[] = [];
+  const beforeListening: (() => void)[] = [];
+  const List = ({ passive }: { passive: boolean }) => {
+    const { roomsById, standalone } = useAllThreadsRooms(ALL_THREADS_SCOPE, passive);
+    useLayoutEffect(() => {
+      if (passive) return;
+      frames.push([...standalone.values()].flatMap(({ entries }) => entries));
+      names.push(roomsById.get(rooms[0].roomId)?.name);
+      beforeListening.splice(0).forEach((run) => run());
+    });
+    return null;
+  };
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <Provider store={store}>
+      <MatrixClientProvider value={mx}>{children}</MatrixClientProvider>
+    </Provider>
+  );
+  const page = (shown: boolean) =>
+    leaving === 'desktop' ? (
+      shown && <List passive={false} />
+    ) : leaving === 'desktop, StrictMode' ? (
+      <StrictMode>{shown && <List passive={false} />}</StrictMode>
+    ) : (
+      <Activity mode={shown ? 'visible' : 'hidden'}>
+        <List passive={!shown && leaving === 'phone'} />
+      </Activity>
+    );
+  const view = render(page(true), { wrapper });
+  const show = (shown: boolean) => view.rerender(page(shown));
+  const scanned = () => scans.mock.calls.splice(0).map(([room]) => room.roomId);
+  const wait = () => act(() => vi.advanceTimersByTimeAsync(5000));
+  await wait();
+  // StrictMode runs the effects of a new list twice.
+  expect([...new Set(scanned())]).toEqual(rooms.map(({ roomId }) => roomId));
+  return { mx, rooms, join, say, show, wait, frames, names, scanned, beforeListening, wrapper };
+};
+const bodies = (frame: CrossRoomThreadIndexEntry[] | undefined) =>
+  frame?.map(({ rootPreviewText }) => rootPreviewText);
+
+it.each(['desktop', 'desktop, StrictMode', 'phone', 'phone, back at once'] as const)(
+  'returns to the same rows and reads only the rooms that changed (%s)',
+  async (leaving) => {
+    const { rooms, say, show, frames, scanned } = await session(leaving);
+    const before = frames.at(-1)!;
+    frames.length = 0;
+    show(false);
+    vi.advanceTimersByTime(5);
+    show(true);
+    expect(scanned()).toEqual([]);
+    expect(frames.every((frame) => frame.every((entry, i) => entry === before[i]))).toBe(true);
+
+    show(false);
+    await say(rooms[1], '$new');
+    await say(rooms[0], '$edit', {
+      'm.relates_to': { rel_type: 'm.replace', event_id: '$one' },
+      'm.new_content': { msgtype: 'm.text', body: 'edited' },
+    });
+    expect(scanned()).toEqual([]);
+    frames.length = 0;
+    show(true);
+    expect(scanned()).toEqual(rooms.map(({ roomId }) => roomId));
+    // Only a list that came back before it rendered as passive shows its old rows, for one frame.
+    if (leaving !== 'phone, back at once')
+      expect(bodies(frames[0])).toEqual(['edited', '$two', '$new']);
+    expect(bodies(frames.at(-1))).toEqual(['edited', '$two', '$new']);
+    expect(frames.at(-1)![1]).toBe(before[1]);
+  }
+);
+
+it('shows what another list read between its render and its listeners', async () => {
+  const { mx, rooms, show, frames, beforeListening } = await session('desktop');
+  const [root] = rooms[0].getLiveTimeline().getEvents();
+  show(false);
+  frames.length = 0;
+  beforeListening.push(() => {
+    root!.event.content!.body = 'read by another list';
+    scanStandaloneRows(mx, rooms[0], USER_ID);
+  });
+  show(true);
+  expect(frames.map(bodies)).toEqual([
+    ['$one', '$two'],
+    ['read by another list', '$two'],
+  ]);
+});
+
+it.each(['phone', 'phone, back at once'] as const)(
+  'refreshes a name that changed between its render and its listeners (%s)',
+  async (leaving) => {
+    const { rooms, show, names, beforeListening } = await session(leaving);
+    show(false);
+    beforeListening.push(() => {
+      rooms[0].name = 'Renamed';
+    });
+    show(true);
+    expect(names.at(-1)).toBe('Renamed');
+  }
+);
+
+it('reads a room again that left the open list and came back, and no other', async () => {
+  const { rooms, join, frames, scanned } = await session('desktop');
+  const [root] = rooms[1].getLiveTimeline().getEvents();
+  act(() => join(rooms[0]));
+  root!.event.content!.body = 'changed in place';
+  act(() => join(...rooms));
+  expect(bodies(frames.at(-1))).toEqual(['$one', 'changed in place']);
+  expect(scanned()).toEqual([rooms[1].roomId]);
+});
+
+it('returns to what another open list has read, without reading it again', async () => {
+  const { rooms, say, show, frames, scanned, wrapper } = await session('desktop');
+  show(false);
+  const other = renderHook(() => useAllThreadsRooms(ALL_THREADS_SCOPE), { wrapper });
+  await say(rooms[1], '$new');
+  act(() => {
+    vi.advanceTimersByTime(200);
+  });
+  expect(scanned()).toEqual([rooms[1].roomId]);
+  frames.length = 0;
+  show(true);
+  expect(scanned()).toEqual([]);
+  expect(bodies(frames[0])).toEqual(['$one', '$two', '$new']);
+  expect(frames[0]).toEqual(
+    [...other.result.current.standalone.values()].flatMap(({ entries }) => entries)
+  );
+});
+
+it('corrects a change no counter told of behind the returning list, and publishes nothing else', async () => {
+  const { rooms, show, wait, frames, scanned } = await session('desktop');
+  const [root] = rooms[0].getLiveTimeline().getEvents();
+  show(false);
+  show(true);
+  frames.length = 0;
+  await wait();
+  expect(scanned().sort()).toEqual(rooms.map(({ roomId }) => roomId).sort());
+  expect(frames).toEqual([]);
+
+  show(false);
+  root!.event.content!.body = 'changed in place';
+  show(true);
+  expect(bodies(frames.at(-1))).toEqual(['$one', '$two']);
+  frames.length = 0;
+  await wait();
+  expect(frames.map(bodies)).toEqual([['changed in place', '$two']]);
+
+  // A list that leaves first takes its check along.
+  show(false);
+  scanned();
+  await wait();
+  expect(scanned()).toEqual([]);
+});
+
+it('drops its check when the account starts to sign out behind a list that stays', async () => {
+  const { mx, rooms, show, wait, frames, scanned } = await session('desktop');
+  const [root] = rooms[0].getLiveTimeline().getEvents();
+  show(false);
+  root!.event.content!.body = 'changed in place';
+  show(true);
+  frames.length = 0;
+  scanned();
+  markClientDeactivated(mx);
+  await wait();
+  expect(scanned()).toEqual([]);
+  expect(frames).toEqual([]);
 });

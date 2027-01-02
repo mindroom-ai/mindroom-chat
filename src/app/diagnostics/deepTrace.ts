@@ -343,6 +343,7 @@ export const readKeyboardTraceSnapshot = (doc: Document) => ({
 const TRACE_REACT =
   import.meta.env?.VITE_MINDROOM_DESKTOP === '1' || import.meta.env?.MODE === 'test';
 const STATIC_EVENT_NAMES = new Set([
+  'all_threads.rows_corrected',
   'calls.agent_camera.interrupted',
   'calls.agent_camera.recovered',
   'calls.meeting.manual_verification_failed',
