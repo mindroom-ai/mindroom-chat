@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { keepIOSScrollWrites } from './iosScrollWrites';
+import { IOS_SCROLL_WRITE_DROPPED_EVENT, keepIOSScrollWrites } from './iosScrollWrites';
 
 const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_2 like Mac OS X) AppleWebKit/605.1.15';
 const DESKTOP = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/142.0.0.0';
@@ -81,6 +81,69 @@ describe('keepIOSScrollWrites', () => {
     expect(element.scrollTop).toBe(1_000);
     element.scrollTop = 9_000;
     expect(element.scrollTop).toBe(5_000);
+  });
+
+  describe('when a finger lands before iOS applied a write', () => {
+    const land = (element: HTMLElement) => {
+      const dropped: number[] = [];
+      element.addEventListener(IOS_SCROLL_WRITE_DROPPED_EVENT, (event) =>
+        dropped.push((event as CustomEvent<number>).detail)
+      );
+      element.dispatchEvent(new Event('touchstart'));
+      return dropped;
+    };
+    const scrollNative = (element: HTMLElement, moveNative: (top: number) => void, top: number) => {
+      moveNative(top);
+      element.dispatchEvent(new Event('scroll'));
+    };
+
+    it('announces the write that the touch went on from before', () => {
+      const { element, moveNative } = createScroller(IPHONE);
+      element.scrollTop = 1_000;
+      nextFrame();
+      nextFrame();
+      element.scrollTop = 2_300;
+      const dropped = land(element);
+      scrollNative(element, moveNative, 2_300);
+      nextFrame();
+      expect(dropped).toEqual([]);
+      scrollNative(element, moveNative, 940);
+      expect(dropped).toEqual([1_300]);
+      // Moving on from there is scrolling.
+      scrollNative(element, moveNative, 800);
+      expect(dropped).toEqual([1_300]);
+      expect(element.scrollTop).toBe(800);
+    });
+
+    it('counts only the writes after the position the touch went on from', () => {
+      const { element, moveNative } = createScroller(IPHONE);
+      element.scrollTop = 1_000;
+      element.scrollTop = 2_300;
+      element.scrollTop = 4_000;
+      const dropped = land(element);
+      nextFrame();
+      scrollNative(element, moveNative, 2_250);
+      expect(dropped).toEqual([1_700]);
+    });
+
+    it('stays quiet when the touch goes on from the newest write', () => {
+      const { element, moveNative } = createScroller(IPHONE);
+      element.scrollTop = 1_000;
+      const dropped = land(element);
+      for (let top = 980; top > 0; top -= 20) scrollNative(element, moveNative, top);
+      expect(dropped).toEqual([]);
+    });
+
+    it('stays quiet when iOS had applied every write before the finger landed', () => {
+      const { element, moveNative } = createScroller(IPHONE);
+      element.scrollTop = 1_000;
+      element.scrollTop = 2_300;
+      nextFrame();
+      nextFrame();
+      const dropped = land(element);
+      scrollNative(element, moveNative, 1_000);
+      expect(dropped).toEqual([]);
+    });
   });
 
   it('leaves other platforms alone', () => {

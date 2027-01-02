@@ -14,6 +14,7 @@ type VirtualizerInternals = {
   pendingMin?: number | null;
   itemSizeCacheVersion?: number;
   _holdOffset?: number;
+  _rangeRevision?: number;
   _externalScrollHold?: boolean;
   _canWriteScroll?: () => boolean;
   _awaitingCommandReadBack?: () => boolean;
@@ -114,6 +115,17 @@ export const clearVirtualizerHoldOffset = (virtualizer: {
   internal._holdOffset = 0;
   if (virtualizer.scrollElement) virtualizer.scrollOffset = virtualizer.scrollElement.scrollTop;
   internal.notify?.(false);
+};
+
+/**
+ * Holds `px` that the scroller lost, from a listener that runs before the virtualizer's own scroll
+ * handler: the rows stay where they were drawn, and the position is written when the touch ends.
+ */
+export const holdVirtualizerOffset = (virtualizer: unknown, px: number): void => {
+  const internal = readInternals(virtualizer);
+  if (!internal) return;
+  internal._holdOffset = (internal._holdOffset ?? 0) + px;
+  internal._rangeRevision = (internal._rangeRevision ?? 0) + 1;
 };
 
 export const readLiveClassificationOffset = (virtualizer: unknown): number | null | undefined =>
