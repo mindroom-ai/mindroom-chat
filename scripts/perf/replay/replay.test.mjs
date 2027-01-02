@@ -563,6 +563,7 @@ test('capture helpers: GET-only sync filter and prioritized mxc extraction', () 
 
   assert.deepEqual(parseMxcUri('mxc://srv.test/abc123'), {
     mxcUri: 'mxc://srv.test/abc123',
+    key: 'srv.test/abc123',
     server: 'srv.test',
     mediaId: 'abc123',
   });

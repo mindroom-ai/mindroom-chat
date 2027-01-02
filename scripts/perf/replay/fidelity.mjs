@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Measure how faithfully an anonymized bundle (anonymize.mjs) reproduces its source, and what leaked.
 //
-// Deliberately shares no code with anonymize.mjs, so a mistake there cannot hide itself here.
+// Deliberately shares no scrubbing rules with anonymize.mjs, so a mistake there cannot hide itself
+// here. Both read bundles and links with capture.mjs and use the same table of letter widths.
 // Prints JSON paths and numbers only. `--kept <file>` writes the surviving source words for a private audit.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -10,14 +11,17 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import {
+  decryptAttachment,
   faviconUrl,
+  isRecord,
+  loadCaptureDir,
   lookupPreviewKey,
   messageLinks,
   messageTime,
   messageTimes,
+  visitRecords,
 } from './capture.mjs';
 
-const isRecord = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const typeOf = (v) => (v === null ? 'null' : Array.isArray(v) ? 'array' : typeof v);
 const WORD = /\p{L}[\p{L}\p{M}]*|\p{N}+/gu;
 const isToken = (value) => [...value].length >= 3 || /^\p{N}+$/u.test(value);
@@ -50,7 +54,7 @@ const argumentNames = (preview) => [...preview.matchAll(ARGUMENT)].map(([, name]
 const enumField = set(`
   type msgtype format membership join_rule history_visibility guest_access rel_type status state kind stage
   phase mode outcome decision action operation role encoding schedule_type mimetype alg kty v key_ops
-  og:type og:image:type og:video:type twitter:card io.mindroom.stream_status
+  og:type og:image:type og:video:type twitter:card
 `);
 const publicEnums = set(`
   join invite leave ban knock public private restricted knock_restricted joined invited shared world_readable
@@ -167,9 +171,7 @@ function auditText(text, where) {
     if (date && publicModelId(text.slice(0, date.index))) return date[0];
     text = text.replace(modelFamilies, '$1 ');
   }
-  text = text.replace(/🔧[^\S\n]*(?:`[^`]*`|<code>[^<]*<\/code>)\s*\[(\d+)\]/gu, (marker) =>
-    marker.replace(/\[\d+\]$/, '')
-  );
+  text = text.replace(/(🔧[^\S\n]*(?:`[^`]*`|<code>[^<]*<\/code>)\s*)\[\d+\]/gu, '$1');
   text = text.replace(/<\/?([\w:-]+)([^<>]*)>/g, (_, tag, tail) => {
     const attrs = tail.replace(
       /(\s)([\w:-]+)(?:=("[^"]*"|'[^']*'))?/g,
@@ -212,31 +214,15 @@ function auditText(text, where) {
 const htmlText = (html) =>
   html.replace(/<br\s*\/?>|<\/(?:p|li|h\d|tr|pre|div)>/g, '\n').replace(/<[^>]*>/g, '');
 
-function loadBundle(dir) {
-  const read = (name) => JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8'));
-  const has = (name) => fs.existsSync(path.join(dir, name));
-  const live = has('live.jsonl') ? fs.readFileSync(path.join(dir, 'live.jsonl'), 'utf8') : '';
-  return {
-    dir,
-    manifest: read('manifest.json'),
-    snapshot: read('snapshot.json'),
-    previews: has('previews.json') ? read('previews.json') : {},
-    live: live
-      .split('\n')
-      .filter(Boolean)
-      .map((line) => JSON.parse(line)),
-  };
-}
-
 function readBlob(bundle, mxc) {
   const key = mxc?.slice(6).split(/[?#]/)[0].split('/').slice(0, 2).join('/');
   const entry = bundle.manifest.blobIndex?.[key];
   if (!entry || !/^[\da-f]{64}$/.test(entry.file)) return null;
-  const file = path.join(bundle.dir, 'blobs', entry.file);
+  const file = path.join(bundle.blobsDir, entry.file);
   if (
     !fs.existsSync(file) ||
     !fs.lstatSync(file).isFile() ||
-    fs.lstatSync(path.dirname(file)).isSymbolicLink()
+    fs.lstatSync(bundle.blobsDir).isSymbolicLink()
   )
     return null;
   return { ...entry, data: fs.readFileSync(file) };
@@ -244,16 +230,10 @@ function readBlob(bundle, mxc) {
 
 /** Decrypt an attachment and check the hash the event declares for it. */
 function openAttachment(blob, file) {
-  if (!file?.key) return blob.data;
   const hash = crypto.createHash('sha256').update(blob.data).digest();
-  if (!hash.equals(Buffer.from(file.hashes.sha256, 'base64')))
+  if (file?.key && !hash.equals(Buffer.from(file.hashes.sha256, 'base64')))
     throw new Error('attachment hash mismatch');
-  const decipher = crypto.createDecipheriv(
-    'aes-256-ctr',
-    Buffer.from(file.key.k, 'base64url'),
-    Buffer.from(file.iv, 'base64')
-  );
-  return Buffer.concat([decipher.update(blob.data), decipher.final()]);
+  return decryptAttachment(blob.data, file);
 }
 
 function probeMedia(blob) {
@@ -291,17 +271,14 @@ function probeMedia(blob) {
 
 function reactionGroups(...trees) {
   const events = new Map();
-  function visit(value) {
-    if (!value || typeof value !== 'object') return;
+  visitRecords(trees, (value) => {
     if (
       value.type === 'm.reaction' &&
       typeof value.event_id === 'string' &&
       (value.unsigned?.redacted_because || !events.has(value.event_id))
     )
       events.set(value.event_id, value);
-    for (const child of Object.values(value)) visit(child);
-  }
-  visit(trees);
+  });
   const targets = new Map();
   for (const event of events.values()) {
     const rel = event.content?.['m.relates_to'];
@@ -323,10 +300,9 @@ function reactionGroups(...trees) {
 
 /** Compare two bundles field by field. Returns numbers and JSON paths only, plus the private `kept` audit list. */
 export function compareBundles(sourceDir, cloneDir) {
-  const source = loadBundle(sourceDir);
-  const clone = loadBundle(cloneDir);
-  const bundles = [source, clone];
-  const times = bundles.map((bundle) => messageTimes([bundle.snapshot, bundle.live]));
+  const bundles = [sourceDir, cloneDir].map(loadCaptureDir);
+  const [source, clone] = bundles;
+  const times = bundles.map((bundle) => messageTimes([bundle.snapshot, bundle.liveEntries]));
   const differences = new Map();
   const totals = { values: 0, strings: 0, numbers: 0, keys: 0, renamedKeys: 0, sidecars: 0 };
   const text = {
@@ -338,7 +314,8 @@ export function compareBundles(sourceDir, cloneDir) {
     wrappedLines: {},
   };
   const html = { strings: 0, tags: 0, changedStrings: 0 };
-  const fields = { source: new Map(), clone: new Map() };
+  const compared = new Set();
+  const unreadable = new Set();
   const aliases = { forward: new Map(), backward: new Map(), conflicts: 0 };
   const words = { source: 0, keptSamePlace: 0, runs3: 0, longestRun: 0 };
   const kept = new Map();
@@ -389,7 +366,6 @@ export function compareBundles(sourceDir, cloneDir) {
       samePreview(key.replace(host, bareHosts.get(host)), key)
     );
   };
-  const countField = (side, where) => fields[side].set(where, (fields[side].get(where) ?? 0) + 1);
 
   function audit(value, side, where) {
     if (typeof value === 'number' && /\.(?:args|arguments|full_arguments)(?=\.|\[|$)/.test(where)) {
@@ -408,13 +384,9 @@ export function compareBundles(sourceDir, cloneDir) {
       for (const item of value) audit(item, side, `${where}[]`);
     } else if (isRecord(value)) {
       for (const [key, child] of Object.entries(value)) {
-        if (!schema.has(key) || /(?:blobIndex|previews)$/.test(where))
-          audit(key, side, `${where}.*key`);
-        audit(
-          child,
-          side,
-          `${where}.${schema.has(key) && !/(?:blobIndex|previews)$/.test(where) ? key : '*'}`
-        );
+        const named = schema.has(key) && !/(?:blobIndex|previews)$/.test(where);
+        if (!named) audit(key, side, `${where}.*key`);
+        audit(child, side, `${where}.${named ? key : '*'}`);
       }
     }
   }
@@ -474,7 +446,7 @@ export function compareBundles(sourceDir, cloneDir) {
       if (a.startsWith('mxc://') && !attachments.has(a)) attachments.set(a, { b, where });
       return;
     }
-    const isHtml = /(?:^|\.)formatted_body$/.test(where);
+    const isHtml = where.endsWith('.formatted_body');
     compareWords(a, b, where);
     if (isHtml) {
       const left = htmlTags(a).map(tagShape);
@@ -486,14 +458,13 @@ export function compareBundles(sourceDir, cloneDir) {
         differ('html tags', where);
       }
       compareLayout(htmlText(a), htmlText(b));
-    } else if (/(?:^|\.)body$/.test(where)) compareLayout(a, b);
+    } else if (where.endsWith('.body')) compareLayout(a, b);
   };
 
   const compareSidecar = (a, b, where, stamps) => {
     const [left, right] = [a, b].map((content, i) => {
-      const bundle = i === 0 ? source : clone;
       try {
-        const blob = readBlob(bundle, content.file?.url ?? content.url);
+        const blob = readBlob(bundles[i], content.file?.url ?? content.url);
         return blob && JSON.parse(openAttachment(blob, content.file).toString('utf8'));
       } catch {
         return undefined; // A damaged file counts as missing.
@@ -511,8 +482,8 @@ export function compareBundles(sourceDir, cloneDir) {
 
   function compare(a, b, where, stamps = [undefined, undefined]) {
     totals.values += 1;
-    countField('source', where);
-    if (b !== undefined) countField('clone', where);
+    compared.add(where);
+    if (b === undefined) unreadable.add(where);
     if (typeOf(a) !== typeOf(b)) {
       differ('type', where);
       return;
@@ -539,7 +510,7 @@ export function compareBundles(sourceDir, cloneDir) {
           continue;
         }
         if (key !== alias) totals.renamedKeys += 1;
-        if (where !== 'previews' && (dynamic || !named(key))) {
+        if (where !== 'previews' && !named(key)) {
           const prefix = where === 'manifest.blobIndex' ? 'mxc://' : '';
           compareStrings(prefix + key, prefix + alias, `${where}.*key`);
         }
@@ -590,11 +561,13 @@ export function compareBundles(sourceDir, cloneDir) {
     }
   }
 
-  const comparable = ({ manifest, snapshot, live, previews }) => {
-    const { anonymized, ...originalFields } = manifest;
-    return { manifest: originalFields, snapshot, live, previews };
-  };
-  const [leftBundle, rightBundle] = [comparable(source), comparable(clone)];
+  const comparable = ({
+    manifest: { anonymized, ...manifest },
+    snapshot,
+    liveEntries: live,
+    previews,
+  }) => ({ manifest, snapshot, live, previews });
+  const [leftBundle, rightBundle] = bundles.map(comparable);
   for (const key of Object.keys(leftBundle)) {
     compare(leftBundle[key], rightBundle[key], key);
     audit(leftBundle[key], 'source', key);
@@ -642,8 +615,8 @@ export function compareBundles(sourceDir, cloneDir) {
       if (JSON.stringify(probes[0]) !== JSON.stringify(probes[1])) differ('media shape', where);
     }
   }
-  const [leftGroups, rightGroups] = bundles.map(({ snapshot, live }) =>
-    reactionGroups(snapshot, live)
+  const [leftGroups, rightGroups] = bundles.map(({ snapshot, liveEntries }) =>
+    reactionGroups(snapshot, liveEntries)
   );
   for (const [target, sizes] of leftGroups) {
     const alias = aliases.forward.get(target) ?? target;
@@ -658,12 +631,9 @@ export function compareBundles(sourceDir, cloneDir) {
     kept.set(entry, (kept.get(entry) ?? 0) + 1);
   }
 
-  const fieldCounts = [...new Set([...fields.source.keys(), ...fields.clone.keys()])].filter(
-    (where) => fields.source.get(where) !== fields.clone.get(where)
-  );
   return {
     totals,
-    fields: { compared: fields.source.size, withDifferentCounts: fieldCounts.length },
+    fields: { compared: compared.size, withDifferentCounts: unreadable.size },
     identifiers: {
       mapped: aliases.forward.size,
       conflicts: aliases.conflicts,
@@ -694,8 +664,9 @@ function main(argv) {
     process.exit(2);
   }
   const { kept, ...report } = compareBundles(source, clone);
-  if (option('--kept')) {
-    fs.writeFileSync(option('--kept'), kept.map(([entry, n]) => `${n}\t${entry}\n`).join(''), {
+  const keptFile = option('--kept');
+  if (keptFile) {
+    fs.writeFileSync(keptFile, kept.map(([entry, n]) => `${n}\t${entry}\n`).join(''), {
       mode: 0o600,
       flag: 'wx',
     });

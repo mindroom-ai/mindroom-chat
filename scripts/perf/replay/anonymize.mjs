@@ -131,7 +131,7 @@ const jsonObject = (value) => {
 const reportPath = (parts) =>
   `/${parts.map((p) => (keys.has(p.replace(/\[\d+\]$/, '')) ? p.replace(/\[\d+\]$/, '[]') : '*')).join('/')}`;
 const sha = (v) => crypto.createHash('sha256').update(v).digest();
-const mxcKey = (v) => parseMxcUri(v)?.mxcUri.slice(6);
+const mxcKey = (v) => parseMxcUri(v)?.key;
 const textMime =
   /^(?:text\/|application\/(?:[\w.+-]+\+json|json|ndjson|x-ndjson|(?:x-)?javascript|xml|x-sh|x-python|x-yaml|toml))/;
 const maxBuffer = 24 * 1024 * 1024;

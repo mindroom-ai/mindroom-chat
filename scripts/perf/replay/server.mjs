@@ -6,7 +6,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { isRecord, lookupPreviewKey } from './capture.mjs';
+import { isRecord, loadCaptureDir, lookupPreviewKey } from './capture.mjs';
 import { applyLiveDeltaToDocs, createReplayMultiplier } from './multiplier.mjs';
 
 const TINY_PNG = Buffer.from(
@@ -43,25 +43,6 @@ const safeEqual = (a, b) => {
   const bufB = Buffer.from(b);
   return bufA.length === bufB.length && crypto.timingSafeEqual(bufA, bufB);
 };
-
-/** Load the snapshot, live deltas and optional previews from a capture directory. */
-export function loadCaptureDir(captureDir) {
-  const manifest = JSON.parse(fs.readFileSync(path.join(captureDir, 'manifest.json'), 'utf8'));
-  const snapshot = JSON.parse(fs.readFileSync(path.join(captureDir, 'snapshot.json'), 'utf8'));
-  const livePath = path.join(captureDir, 'live.jsonl');
-  const liveEntries = fs.existsSync(livePath)
-    ? fs
-        .readFileSync(livePath, 'utf8')
-        .split('\n')
-        .filter(Boolean)
-        .map((line) => JSON.parse(line))
-    : [];
-  const previewPath = path.join(captureDir, 'previews.json');
-  const previews = fs.existsSync(previewPath)
-    ? JSON.parse(fs.readFileSync(previewPath, 'utf8'))
-    : {};
-  return { manifest, snapshot, liveEntries, previews, blobsDir: path.join(captureDir, 'blobs') };
-}
 
 function readJsonBody(req) {
   return new Promise((resolve) => {
@@ -230,6 +211,12 @@ function createRoomStore(initRoom, userId) {
     edit.unsigned?.redacted_because ||
     eventsById.get(edit.event_id)?.unsigned?.redacted_because;
 
+  const appendToTimeline = (ev) => {
+    if (timelineIds.has(ev.event_id)) return;
+    timelineIds.add(ev.event_id);
+    timeline.push(ev);
+  };
+
   const ingestEvent = (ev, { addToTimeline = false, isLive = false, applyState = true } = {}) => {
     if (!isRecord(ev) || typeof ev.event_id !== 'string') return;
     if (ev.type === 'm.room.redaction') {
@@ -244,10 +231,7 @@ function createRoomStore(initRoom, userId) {
     const oldEdit = previous?.unsigned?.['m.relations']?.['m.replace'];
     const newEdit = ev.unsigned?.['m.relations']?.['m.replace'];
     if (previous?.unsigned?.redacted_because && !ev.unsigned?.redacted_because) {
-      if (addToTimeline && !timelineIds.has(ev.event_id)) {
-        timelineIds.add(ev.event_id);
-        timeline.push(previous);
-      }
+      if (addToTimeline) appendToTimeline(previous);
       return;
     }
     if (
@@ -270,10 +254,7 @@ function createRoomStore(initRoom, userId) {
     if (applyState && typeof ev.state_key === 'string') {
       ingestState(ev);
     }
-    if (addToTimeline && !timelineIds.has(ev.event_id)) {
-      timelineIds.add(ev.event_id);
-      timeline.push(ev);
-    }
+    if (addToTimeline) appendToTimeline(ev);
     indexRelation(ev);
     if (isRecord(ev.unsigned?.['m.relations']?.['m.thread'])) ensureThread(ev.event_id, ev);
     recordThreadReply(ev, { isLive });
@@ -1216,22 +1197,15 @@ export async function startReplayServer(options = {}) {
           const from = url.searchParams.get('from') ?? '';
           const total = store.timeline.length;
           const anchor = from.startsWith('ctx:') ? store.eventsById.get(from.slice(4)) : undefined;
-          let anchorIdx = anchor
-            ? store.timeline.findIndex((e) => e.event_id === anchor.event_id)
-            : -1;
-          if (anchor && anchorIdx === -1) {
+          let rawIdx = dir === 'b' ? total : 0;
+          if (anchor) {
+            const at = store.timeline.findIndex((e) => e.event_id === anchor.event_id);
             const next = store.timeline.findIndex((e) => compareEvents(e, anchor) > 0);
-            anchorIdx = next === -1 ? total : next;
-          } else if (anchor && dir === 'f') {
-            anchorIdx += 1;
+            if (at >= 0) rawIdx = dir === 'f' ? at + 1 : at;
+            else rawIdx = next >= 0 ? next : total;
+          } else if (from.startsWith('m')) {
+            rawIdx = Number.parseInt(from.slice(1), 10);
           }
-          const rawIdx = anchor
-            ? anchorIdx
-            : from.startsWith('m')
-              ? Number.parseInt(from.slice(1), 10)
-              : dir === 'b'
-                ? total
-                : 0;
           const idx = Math.min(total, Math.max(0, Number.isFinite(rawIdx) ? rawIdx : 0));
           if (dir === 'b') {
             const startIdx = Math.max(0, idx - limit);

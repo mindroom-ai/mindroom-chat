@@ -390,6 +390,13 @@ function maxSnapshotTimestamp(snapshot, manifest) {
   return maxTs || Date.now();
 }
 
+/** All copies in time order, tiebreaking by original index then copy. One copy keeps its order. */
+function interleaveCopies(events, copies) {
+  const entries = events.flatMap((ev) => Array.from({ length: copies }, (_, k) => ({ ev, k })));
+  const ts = ({ ev }) => (typeof ev?.origin_server_ts === 'number' ? ev.origin_server_ts : 0);
+  return copies > 1 ? entries.sort((a, b) => ts(a) - ts(b)) : entries;
+}
+
 /**
  * Create a deterministic replay & K×/R× multiplier engine from a loaded capture bundle.
  *
@@ -412,7 +419,7 @@ export function createReplayMultiplier(bundle, options = {}) {
   const maxTau = liveEntries.length ? liveEntries[liveEntries.length - 1].tauMs : 0;
   const durationMs = Math.max(1_000, manifest.durationMs || 60_000, maxTau + 1);
   const keepTimestamps = options.keepTimestamps ?? false;
-  const captureBaseTs = keepTimestamps ? startNowMs : maxSnapshotTimestamp(snapshot, manifest);
+  const captureBaseTs = maxSnapshotTimestamp(snapshot, manifest);
   const snapshotDeltaMs = startNowMs - captureBaseTs;
 
   const joined = snapshot.initialSync?.rooms?.join ?? {};
@@ -702,7 +709,7 @@ export function createReplayMultiplier(bundle, options = {}) {
   }
 
   function transformStateEvent(roomId, ev, ctx, copyKey, { nowMs, stampTs, isSpace }) {
-    if (keepTimestamps) return [remapEvent(ev, ctx)];
+    if (keepTimestamps) return [ev];
     if (ctx.k > 0 && STRUCTURAL_STATE_TYPES.has(ev.type)) return [];
     if (ev.type === 'io.mindroom.background_jobs' && ev.state_key) {
       return [updateJobsState(roomId, ev.state_key, copyKey, ev, ctx, nowMs)];
@@ -789,8 +796,7 @@ export function createReplayMultiplier(bundle, options = {}) {
   function applyLiveResponse(response, r, k, gen, nowMs) {
     const outRooms = {};
     const outAccountData = [];
-    const deltaMs = keepTimestamps ? 0 : nowMs - captureBaseTs;
-    const stampTs = keepTimestamps ? undefined : nowMs;
+    const deltaMs = nowMs - captureBaseTs;
     const ctx = makeCtx(r, k, gen, deltaMs);
     const copyKey = `${r}:${k}`;
     const join = response?.rooms?.join ?? {};
@@ -807,16 +813,16 @@ export function createReplayMultiplier(bundle, options = {}) {
 
       for (const ev of roomData?.state?.events ?? []) {
         stateEvents.push(
-          ...transformStateEvent(roomId, ev, ctx, copyKey, { nowMs, stampTs, isSpace })
+          ...transformStateEvent(roomId, ev, ctx, copyKey, { nowMs, stampTs: nowMs, isSpace })
         );
       }
       for (const ev of roomData?.timeline?.events ?? []) {
         if (typeof ev?.state_key === 'string') {
           timelineEvents.push(
-            ...transformStateEvent(roomId, ev, ctx, copyKey, { nowMs, stampTs, isSpace })
+            ...transformStateEvent(roomId, ev, ctx, copyKey, { nowMs, stampTs: nowMs, isSpace })
           );
         } else {
-          timelineEvents.push(remapEvent(ev, ctx, { stampTs }));
+          timelineEvents.push(remapEvent(ev, ctx, { stampTs: nowMs }));
         }
       }
       for (const ev of roomData?.ephemeral?.events ?? []) {
@@ -899,20 +905,7 @@ export function createReplayMultiplier(bundle, options = {}) {
         }
       }
 
-      // Chronologically interleave K copies of initialSync.timeline.events
-      // (origin_server_ts ascending, tiebreaking by original index then copy index).
-      const rawInitialTimeline = roomSync?.timeline?.events ?? [];
-      const timelineEntries = [];
-      for (let origIdx = 0; origIdx < rawInitialTimeline.length; origIdx += 1) {
-        const ev = rawInitialTimeline[origIdx];
-        const ts = typeof ev?.origin_server_ts === 'number' ? ev.origin_server_ts : 0;
-        for (let k = 0; k < threadCopies; k += 1) {
-          timelineEntries.push({ ev, ts, origIdx, k });
-        }
-      }
-      if (threadCopies > 1)
-        timelineEntries.sort((a, b) => a.ts - b.ts || a.origIdx - b.origIdx || a.k - b.k);
-      for (const { ev, k } of timelineEntries) {
+      for (const { ev, k } of interleaveCopies(roomSync?.timeline?.events ?? [], threadCopies)) {
         const ctx = ctxByK[k];
         if (typeof ev?.state_key === 'string') {
           for (const stEv of transformStateEvent(roomId, ev, ctx, `${r}:${k}`, {
@@ -927,20 +920,10 @@ export function createReplayMultiplier(bundle, options = {}) {
         }
       }
 
-      // Chronologically interleave K copies of messagesTail (newest-first per /messages?dir=b).
-      const rawTailChrono = [...(roomExtra.messagesTail ?? [])].reverse();
-      const tailEntries = [];
-      for (let origIdx = 0; origIdx < rawTailChrono.length; origIdx += 1) {
-        const ev = rawTailChrono[origIdx];
-        const ts = typeof ev?.origin_server_ts === 'number' ? ev.origin_server_ts : 0;
-        for (let k = 0; k < threadCopies; k += 1) {
-          tailEntries.push({ ev, ts, origIdx, k });
-        }
-      }
-      if (threadCopies > 1)
-        tailEntries.sort((a, b) => a.ts - b.ts || a.origIdx - b.origIdx || a.k - b.k);
+      // The tail is newest-first, as /messages?dir=b returns it.
       const tailChrono = [];
-      for (const { ev, k } of tailEntries) {
+      const capturedTail = [...(roomExtra.messagesTail ?? [])].reverse();
+      for (const { ev, k } of interleaveCopies(capturedTail, threadCopies)) {
         if (typeof ev?.state_key === 'string' && k > 0 && STRUCTURAL_STATE_TYPES.has(ev.type)) {
           continue;
         }
@@ -1023,11 +1006,11 @@ export function createReplayMultiplier(bundle, options = {}) {
       const elapsed = elapsedMs * speed + copyOffsetMs(cursor.k, K, durationMs);
       const targetVirtual = Math.max(
         cursor.virtualMs,
-        keepTimestamps ? Math.min(elapsed, durationMs) : elapsed
+        keepTimestamps ? Math.min(elapsed, durationMs - 1) : elapsed
       );
       if (cursor.started && targetVirtual <= cursor.virtualMs) continue;
       const startGen = Math.floor(cursor.virtualMs / durationMs);
-      const endGen = keepTimestamps ? 0 : Math.floor(targetVirtual / durationMs);
+      const endGen = Math.floor(targetVirtual / durationMs);
 
       for (let gen = startGen; gen <= endGen; gen += 1) {
         const genStart = gen * durationMs;
