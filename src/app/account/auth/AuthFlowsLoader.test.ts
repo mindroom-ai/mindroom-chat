@@ -1,4 +1,4 @@
-import React, { type ComponentProps, type ReactElement } from 'react';
+import React from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { act, create } from 'react-test-renderer';
 import { Text } from 'folds';
@@ -7,14 +7,6 @@ import { I18nextProvider } from 'react-i18next';
 import { AuthFlowsLoader } from './AuthFlowsLoader';
 import { AutoDiscoveryInfoProvider } from '../../matrix/hooks/useAutoDiscoveryInfo';
 import { createMatrixClient } from '../../matrix/client/matrixClientFactory';
-
-// createElement types its children as ReactNode and wants `children` among the props, so it is
-// typed once here for the loader and its render function.
-const createLoaderElement = React.createElement as unknown as (
-  type: typeof AuthFlowsLoader,
-  props: Omit<ComponentProps<typeof AuthFlowsLoader>, 'children'> | null,
-  render: ComponentProps<typeof AuthFlowsLoader>['children']
-) => ReactElement;
 
 vi.mock('../../matrix/client/matrixClientFactory', () => ({
   createMatrixClient: vi.fn(),
@@ -51,7 +43,7 @@ describe('AuthFlowsLoader', () => {
           React.createElement(
             AutoDiscoveryInfoProvider,
             { value: { 'm.homeserver': { base_url: 'https://example.com' } } },
-            createLoaderElement(AuthFlowsLoader, null, () => null)
+            React.createElement(AuthFlowsLoader, { children: () => null })
           )
         )
       );
@@ -87,14 +79,9 @@ describe('AuthFlowsLoader', () => {
         React.createElement(
           AutoDiscoveryInfoProvider,
           { value: { 'm.homeserver': { base_url: 'https://example.com' } } },
-          createLoaderElement(
-            AuthFlowsLoader,
-            {
-              fallback: () => React.createElement(Text, null, 'Loading'),
-              error: () => React.createElement(Text, null, 'Error'),
-            },
-            () => React.createElement(Text, null, 'Loaded')
-          )
+          React.createElement(AuthFlowsLoader, {
+            children: () => React.createElement(Text, null, 'Loaded'),
+          })
         )
       );
       await flushPromises();
