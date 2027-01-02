@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { logoutActiveAccount } from '../helpers/accounts';
-import { chooseFromAccountMenu, loginWithPassword } from '../helpers/auth';
+import { chooseFromAccountMenu, loginWithPassword, waitForLoggedInShell } from '../helpers/auth';
 import {
   DISPOSABLE_HOMESERVER as HOMESERVER,
   disposableHomeserverIsUp,
@@ -118,10 +118,19 @@ test("signing out deletes the account's plugin storage and the plugin forgets th
     await expect(await openSeenMark(page)).toHaveText('Seen before');
     await shot(page, 'alice-seen-before');
 
+    const paused = await context.newPage();
+    await paused.addInitScript(() => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+    });
+    await paused.goto(threadPath);
+    await expect(paused.getByRole('heading', { name: 'Chat is paused in this tab' })).toBeVisible();
+    const documentStarted = await paused.evaluate(() => performance.timeOrigin);
+
     // The last logout deletes the account's local data, then reloads the app.
     const reloaded = page.waitForEvent('load');
     await logoutActiveAccount(page);
     await reloaded;
+    await expect(paused).toHaveURL(/\/login(?:\/|$)/);
     expect(await pluginKeysOf(page, alice.userId)).toEqual([]);
     expect(await page.evaluate(() => sessionStorage.getItem('example-plugin.forgot'))).toBe(
       alice.userId
@@ -134,15 +143,29 @@ test("signing out deletes the account's plugin storage and the plugin forgets th
     await page.reload();
     expect(await pluginKeysOf(page, alice.userId)).toEqual([]);
 
-    await loginWithPassword(page, { homeserver: HOMESERVER, ...bob });
-    await expect(await openSeenMark(page)).toHaveCount(0);
-    await shot(page, 'bob-after-alice');
+    // Become visible on the login screen, then sign in without losing this document or its thread.
+    await page.close();
+    await paused.evaluate(() => {
+      Object.defineProperty(document, 'visibilityState', { value: 'visible' });
+    });
+    await paused.locator('input[name="serverInput"]').fill(HOMESERVER);
+    await paused.locator('input[name="usernameInput"]').fill(bob.username);
+    await paused.locator('input[name="passwordInput"]').fill(bob.password);
+    await paused.getByRole('button', { name: 'Login', exact: true }).click();
+    await waitForLoggedInShell(paused);
+    await expect(paused).toHaveURL(new URL(threadPath, server.origin).href);
+    expect(await paused.evaluate(() => performance.timeOrigin)).toBe(documentStarted);
+    await expect(
+      paused.locator(`[data-message-id="${replyId}"] [data-example-plugin]`)
+    ).toBeVisible();
+    await expect(paused.locator('[data-example-plugin-seen]')).toHaveCount(0);
+    await shot(paused, 'bob-after-alice');
 
     // Alice, back in the same browser, starts over too.
-    await chooseFromAccountMenu(page, 'Add account');
-    await loginWithPassword(page, { homeserver: HOMESERVER, ...alice, addAccount: true });
-    await expect(await openSeenMark(page)).toHaveCount(0);
-    await shot(page, 'alice-again');
+    await chooseFromAccountMenu(paused, 'Add account');
+    await loginWithPassword(paused, { homeserver: HOMESERVER, ...alice, addAccount: true });
+    await expect(await openSeenMark(paused)).toHaveCount(0);
+    await shot(paused, 'alice-again');
   } finally {
     await context.close();
     await server.close();

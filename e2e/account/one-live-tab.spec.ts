@@ -1,4 +1,5 @@
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
+import { buildLoginPath } from '../env';
 import { activeAccountButton, chooseFromAccountMenu, loginWithPassword } from '../helpers/auth';
 import { createRoom } from '../helpers/createRoom';
 import {
@@ -113,6 +114,40 @@ const oneLiveTab = async (context: BrowserContext, first: Page, engine: string) 
   await expect(activeAccountButton(first)).toHaveAccessibleName(new RegExp(alice.username));
 };
 
+const firstSignIn = async (context: BrowserContext, page: Page, engine: string) => {
+  const account = await registerDisposableUser(`first_tab_${engine}_${Date.now()}`, PASSWORD);
+  const problems: string[] = [];
+  await context.exposeBinding('noteFirstStartProblem', (_, text: string) => {
+    problems.push(text);
+  });
+  await context.addInitScript(() => {
+    const note = (window as unknown as { noteFirstStartProblem: (text: string) => void })
+      .noteFirstStartProblem;
+    const opened = new Set<string>();
+    const { open, deleteDatabase } = IDBFactory.prototype;
+    IDBFactory.prototype.open = function (this: IDBFactory, name, version) {
+      opened.add(name);
+      return version === undefined ? open.call(this, name) : open.call(this, name, version);
+    };
+    IDBFactory.prototype.deleteDatabase = function (this: IDBFactory, name) {
+      if (opened.has(name)) note(`Opened and deleted ${name}`);
+      return deleteDatabase.call(this, name);
+    };
+    new MutationObserver(() => {
+      if (document.body?.innerText.includes('Encryption keys lost')) note('Encryption keys lost');
+    }).observe(document, { childList: true, subtree: true });
+  });
+  const other = await context.newPage();
+  await other.addInitScript(() => {
+    Object.defineProperty(document, 'visibilityState', { value: 'hidden' });
+  });
+  await other.goto(buildLoginPath(HOMESERVER));
+  await expect(other.getByRole('button', { name: 'Login', exact: true })).toBeVisible();
+  await loginWithPassword(page, { homeserver: HOMESERVER, ...account });
+  await expect(paused(other)).toBeVisible({ timeout: 30_000 });
+  expect(problems).toEqual([]);
+};
+
 test.beforeEach(async () => {
   test.skip(!(await disposableHomeserverIsUp()), `No homeserver at ${HOMESERVER}`);
   test.setTimeout(300_000);
@@ -127,4 +162,18 @@ test('four tabs hand off one live Matrix client (WebKit)', async ({ baseURL }) =
   await onWebKitPage({ baseURL, viewport: { width: 1280, height: 800 } }, (page) =>
     oneLiveTab(page.context(), page, 'webkit')
   );
+});
+
+test('first sign-in with another tab does not lose encryption keys or delete freshly opened stores (Chromium)', async ({
+  context,
+  page,
+}) => {
+  await firstSignIn(context, page, 'chromium');
+});
+
+test('first sign-in with another tab does not lose encryption keys or delete freshly opened stores (WebKit)', async ({
+  baseURL,
+}) => {
+  test.skip(!WEBKIT_EXECUTABLE, 'Set PLAYWRIGHT_WEBKIT_EXECUTABLE to Playwright’s WebKit');
+  await onWebKitPage({ baseURL }, (page) => firstSignIn(page.context(), page, 'webkit'));
 });
