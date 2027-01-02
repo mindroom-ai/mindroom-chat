@@ -172,7 +172,6 @@ export function useAllThreadsController(
       effectiveCompactThreadLayout(choice, !outsideView && hasMindroomAgents, columnsAvailable)
   );
   const sectionsEnabled = layout !== 'list';
-  const sectionOrder = sectionsEnabled ? sectionControls.sectionOrder : undefined;
   const outsidePinRoomIds = useMemo(
     () => [...new Set(outsideNeedsYou.map(({ roomId }) => roomId))].sort().join('\0'),
     [outsideNeedsYou]
@@ -197,7 +196,13 @@ export function useAllThreadsController(
     });
     return keys;
   }, [pinnedByRoom]);
-  const sectionPinnedKeys = sectionsEnabled ? pinnedKeys : EMPTY_PINNED_KEYS;
+  const groupSections = useMemo(
+    () =>
+      sectionsEnabled
+        ? { laterSort, sectionOrder: sectionControls.sectionOrder, pinnedKeys }
+        : undefined,
+    [sectionsEnabled, laterSort, sectionControls.sectionOrder, pinnedKeys]
+  );
   const quietClock = useQuietClock(sectionsEnabled);
 
   const scopeGroups = useMemo(
@@ -405,9 +410,7 @@ export function useAllThreadsController(
         viewerUserId: myUserId,
         userDisplayName: (id) => mx.getUser?.(id)?.displayName,
         hasMindroomAgents,
-        groupSections: sectionsEnabled
-          ? { laterSort, sectionOrder, pinnedKeys: sectionPinnedKeys }
-          : undefined,
+        groupSections,
         isThreadIgnored: ({ roomId, threadRootId, threadRecord }) =>
           isThreadIgnoredIn(mx, ignoredThreads, roomId, threadRootId, threadRecord),
         signalsOf: (entry, forGrouping) => {
@@ -432,16 +435,13 @@ export function useAllThreadsController(
     allowedRoomIds,
     filterSignalsVersion,
     filterState,
+    groupSections,
     hasMindroomAgents,
     ignoredThreads,
     mx,
     myUserId,
-    sectionPinnedKeys,
     quietNow,
-    laterSort,
-    sectionOrder,
     roomsById,
-    sectionsEnabled,
     highlightSignal,
     searchMemberVersion,
     searchMetaVersion,
@@ -598,7 +598,6 @@ export function useAllThreadsController(
     layout,
     sectionControls,
     pinnedKeys,
-    sectionsEnabled,
     snoozeNow,
     metaVersion,
     isSettled,

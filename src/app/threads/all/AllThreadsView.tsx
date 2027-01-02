@@ -84,7 +84,6 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
     layout,
     sectionControls,
     pinnedKeys,
-    sectionsEnabled,
     snoozeNow,
     metaVersion,
     isSettled,
@@ -305,9 +304,9 @@ export function AllThreadsView({ scope }: { scope: AllThreadsScope }) {
           freeText={effectiveFilterState.freeText}
           entryKeys={displayKeys}
           entryByKey={result.entryByKey}
-          sections={sectionsEnabled ? result.sections : undefined}
+          sections={layout === 'list' ? undefined : result.sections}
           emptyNeedsYouFiltered={isNeedsYouEmptyFiltered(effectiveFilterState)}
-          needsYouActivityTs={sectionsEnabled ? result.needsYouActivityTs : undefined}
+          needsYouActivityTs={result.needsYouActivityTs}
           sectionControls={sectionControls}
           columns={layout === 'columns'}
           expandDone={shouldExpandCompactDone(effectiveFilterState)}

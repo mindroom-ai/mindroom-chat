@@ -6027,7 +6027,7 @@ it('bounds live All Threads work with 6000 rows across 200 rooms', async () => {
   const originalSibling = untouched();
   expect(card().isUnread).toBe(true);
   expect(current().displayKeys).toHaveLength(6000);
-  expect(current().sectionsEnabled).toBe(true);
+  expect(current().layout).toBe('group');
   const profile = async (name: string, change: () => void) => {
     const before = current().checkpoint;
     projected.length = frames.length = 0;
