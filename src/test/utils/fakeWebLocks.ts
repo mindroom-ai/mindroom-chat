@@ -14,11 +14,19 @@ export const fakeWebLocks = () => {
   };
   const request = (
     name: string,
-    ...args: [LockCallback] | [{ ifAvailable?: boolean }, LockCallback]
+    ...args: [LockCallback] | [{ ifAvailable?: boolean; signal?: AbortSignal }, LockCallback]
   ): Promise<unknown> => {
     const [options, callback] = args.length === 1 ? [{}, args[0]] : args;
     return new Promise((resolve, reject) => {
+      const { signal } = options;
+      const abort = () => {
+        clearTimeout(timer);
+        const index = queued.findIndex((entry) => entry.grant === grant);
+        if (index >= 0) queued.splice(index, 1);
+        reject(new DOMException('The lock request was aborted', 'AbortError'));
+      };
       const grant = () => {
+        signal?.removeEventListener('abort', abort);
         held.add(name);
         Promise.resolve()
           .then(() => callback({ name }))
@@ -28,11 +36,13 @@ export const fakeWebLocks = () => {
           })
           .then(resolve, reject);
       };
-      setTimeout(() => {
+      const timer = setTimeout(() => {
         if (!held.has(name) && !queued.some((entry) => entry.name === name)) grant();
         else if (options.ifAvailable) Promise.resolve(callback(null)).then(resolve, reject);
         else queued.push({ name, grant });
       }, 0);
+      if (signal?.aborted) abort();
+      else signal?.addEventListener('abort', abort, { once: true });
     });
   };
   return {

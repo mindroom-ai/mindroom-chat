@@ -33,7 +33,7 @@ import {
   type PendingUploadStop,
 } from './pendingUploadSend';
 import { captureAccountGuard } from './capture/liveCapture';
-import { isClientDeactivated } from '../matrix/client/closeClient';
+import { isClientDeactivated, onClientDeactivate } from '../matrix/client/closeClient';
 import { getActiveSession } from '../matrix/session/sessions';
 import {
   isConfirmedMatrixEventId,
@@ -41,6 +41,7 @@ import {
 } from '../event-store/threads/threadRouteUtils';
 import { useAppThreadDraftView, useInConversationView } from '../navigation/conversationView';
 import { useLatestRef } from '../lib/hooks/useLatestRef';
+import { watchLiveTabWork } from '../ui/liveTabWork';
 import { isUploadItemReady, TUploadItem, Upload, UploadStatus } from '../matrix/state/upload';
 import {
   forgetDraftPastes,
@@ -101,6 +102,7 @@ type SendSession = RoomInputSendSessionState & {
   replyDraft: IReplyDraft | undefined;
   threadingEnabled: boolean;
   textContent?: IContent;
+  textHandedOff?: true;
   midTurnMode?: MidTurnMode;
   rootModel?: ThreadModelContent;
   /** The pending row can leave after a partial failure; this snapshot can still be recovered. */
@@ -212,15 +214,30 @@ const createSendSlot = (detached?: true): SendSlot => ({
 // Sends are client-scoped even when their boards use different Jotai stores.
 type ClientSends = {
   slots: Set<SendSlot>;
+  textsBeside?: Set<SendSession>;
   listeners: Set<(finished?: SendSlot) => void>;
 };
 // Fast Refresh replaces this module while mounted slots and in-flight sends stay alive.
 const hotData = import.meta.hot?.data as { sends?: WeakMap<MatrixClient, ClientSends> } | undefined;
 const sendsByClient = hotData?.sends ?? new WeakMap<MatrixClient, ClientSends>();
 if (hotData) hotData.sends = sendsByClient;
+const hasUnsentComposerSends = ({ slots, textsBeside }: ClientSends): boolean => {
+  if (textsBeside?.size) return true;
+  for (const { queued, session } of slots) {
+    if (queued.length || (session?.textPending && !session.textHandedOff)) return true;
+  }
+  return false;
+};
+
 const sendsOf = (mx: MatrixClient): ClientSends => {
-  let sends = sendsByClient.get(mx);
-  if (!sends) sendsByClient.set(mx, (sends = { slots: new Set(), listeners: new Set() }));
+  const existing = sendsByClient.get(mx);
+  if (existing) return existing;
+  const sends: ClientSends = { slots: new Set(), listeners: new Set() };
+  sendsByClient.set(mx, sends);
+  onClientDeactivate(
+    mx,
+    watchLiveTabWork(() => hasUnsentComposerSends(sends))
+  );
   return sends;
 };
 
@@ -827,6 +844,8 @@ export const useRoomInputSendSessionController = ({
       }
       if (processing) processing.phase = 'sending';
       const sendPromise = mx.sendMessage(session.roomId, eventContent as never, txnId);
+      session.textHandedOff = true;
+      sendsByClient.get(mx)?.textsBeside?.delete(session);
       const localEvent = session.room.getEventForTxnId(txnId);
       const localEventId = localEvent?.getId();
       let roomMessageSentNotified = false;
@@ -1313,11 +1332,14 @@ export const useRoomInputSendSessionController = ({
             onTextConsumed,
             composer,
           });
-          const sending = activeSlot.textsBeside.then(() =>
-            sendSessionText(session).catch(() => {
+          const beside = (sends.textsBeside ??= new Set());
+          beside.add(session);
+          const sending = activeSlot.textsBeside
+            .then(() => sendSessionText(session))
+            .catch(() => {
               rollbackSession(mx, session, canSendSession(session) ? 'restore' : 'dispose');
             })
-          );
+            .finally(() => void beside.delete(session));
           activeSlot.textsBeside = sending;
           await sending;
           return;

@@ -88,17 +88,11 @@ const saveLog = async (engine: Engine, name: string, shown: Shown[]) => {
 
 const titles = (shown: Shown[]) => shown.map(({ title }) => title).sort();
 
-/**
- * Sends `text` to the room every tab shows and waits until each tab shows it: by then each has
- * applied every sync before it. A short wait more lets any late notification land.
- */
-const syncedThrough = async (tabs: Page[], writer: Account, roomId: string, text: string) => {
+/** Wait for the live tab to apply the sync and any notification it raises. */
+const syncedThrough = async (tab: Page, writer: Account, roomId: string, text: string) => {
   await sendRoomMessage(HOMESERVER, writer.accessToken, roomId, { msgtype: 'm.text', body: text });
-  for (const tab of tabs) {
-    // eslint-disable-next-line no-await-in-loop
-    await expect(tab.getByText(text, { exact: true })).toBeVisible({ timeout: 30_000 });
-  }
-  await tabs[0]?.waitForTimeout(1_500);
+  await expect(tab.getByText(text, { exact: true })).toBeVisible({ timeout: 30_000 });
+  await tab.waitForTimeout(1_500);
 };
 
 const openRoom = async (tab: Page, roomId: string) => {
@@ -115,6 +109,9 @@ const checkOncePerDevice = async (browser: Browser, baseURL: string, engine: Eng
   const opsId = await sharedRoom(reader, writer, 'Ops Desk');
 
   const context = await browser.newContext({ ...DESKTOP, baseURL });
+  await context.addInitScript(() => {
+    Object.defineProperty(document, 'visibilityState', { value: 'visible' });
+  });
   const shown: Shown[] = [];
   const tabs: Page[] = [];
   await recordNotifications(context, shown, tabs);
@@ -126,7 +123,7 @@ const checkOncePerDevice = async (browser: Browser, baseURL: string, engine: Eng
     password: PASSWORD,
   });
   await openRoom(first, designId);
-  await syncedThrough(tabs, writer, designId, 'Design review starts at noon');
+  await syncedThrough(first, writer, designId, 'Design review starts at noon');
   expect(shown, `${engine}: the open room's message is on screen`).toEqual([]);
 
   // An invite and a message in another room, while the tab runs: one notification each.
@@ -144,20 +141,23 @@ const checkOncePerDevice = async (browser: Browser, baseURL: string, engine: Eng
   let seen = shown.length;
   await first.reload();
   await waitForLoggedInShell(first);
-  await syncedThrough(tabs, writer, designId, 'Checked in after the reload');
+  await syncedThrough(first, writer, designId, 'Checked in after the reload');
   expect.soft(titles(shown.slice(seen)), `${engine}: raised after the reload`).toEqual([]);
 
-  // L5-F026: two more tabs of the same session; their start raises nothing, and each new invite
-  // or message raises one notification between the three tabs.
+  // A handoff raises nothing, and new activity notifies once with all three tabs still open.
   seen = shown.length;
+  let live = first;
   for (let index = 0; index < 2; index += 1) {
     // eslint-disable-next-line no-await-in-loop
     const tab = await context.newPage();
     tabs.push(tab);
     // eslint-disable-next-line no-await-in-loop
     await openRoom(tab, designId);
+    // eslint-disable-next-line no-await-in-loop
+    await expect(live.getByRole('heading', { name: 'Chat is paused in this tab' })).toBeVisible();
+    live = tab;
   }
-  await syncedThrough(tabs, writer, designId, 'Three tabs are open');
+  await syncedThrough(live, writer, designId, 'Three tabs are open');
   expect.soft(titles(shown.slice(seen)), `${engine}: raised as two more tabs started`).toEqual([]);
 
   seen = shown.length;
@@ -171,7 +171,7 @@ const checkOncePerDevice = async (browser: Browser, baseURL: string, engine: Eng
     'm.mentions': { user_ids: [reader.userId] },
   });
   await expect.poll(() => shown.length - seen, { timeout: 30_000 }).toBeGreaterThanOrEqual(2);
-  await syncedThrough(tabs, writer, designId, 'All three tabs have the news');
+  await syncedThrough(live, writer, designId, 'The new owner has the news');
   await saveLog(engine, 'once-per-device', shown);
   expect(titles(shown.slice(seen)), `${engine}: raised across three tabs`).toEqual([
     'Invitation',
@@ -225,7 +225,7 @@ const checkMutedRoom = async (browser: Browser, baseURL: string, engine: Engine)
     body: `${reader.userId} please take a look`,
     'm.mentions': { user_ids: [reader.userId] },
   });
-  await syncedThrough([page], writer, designId, 'Anything else for today?');
+  await syncedThrough(page, writer, designId, 'Anything else for today?');
 
   await shot(page, `${engine}-muted-room`);
   expect(shown, `${engine}: a muted room raises no notification`).toEqual([]);

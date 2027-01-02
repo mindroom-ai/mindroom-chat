@@ -1,7 +1,8 @@
+// @vitest-environment jsdom
 import { createStore } from 'jotai';
 import { EventStatus, type MatrixClient, type MatrixEvent, type Room } from 'matrix-js-sdk';
-import { describe, expect, it } from 'vitest';
-import { activeCallAtom, type ActiveCall } from '../calls/callStore';
+import { describe, expect, it, vi } from 'vitest';
+import { callStartingAtom } from '../calls/callStore';
 import {
   detachedDictationSendsAtom,
   getRoomInputDraftKey,
@@ -13,12 +14,12 @@ import {
   roomIdToUploadItemsAtomFamily,
   type TUploadItem,
 } from '../composer/roomInputDrafts';
-import { liveCaptureAtom } from '../composer/capture/liveCapture';
+import { instructionMicAtom, liveCaptureAtom } from '../composer/capture/liveCapture';
 import type { DictationSession } from '../composer/dictation/dictationSession';
 import type { VoiceCaptureSession } from '../composer/voice/voiceCaptureSession';
 import { reloadWouldLoseWork } from './reloadWouldLoseWork';
 
-const event = (status: EventStatus | null) => ({ status }) as MatrixEvent;
+const event = (status: EventStatus | null) => ({ status, getTxnId: () => 'txn' }) as MatrixEvent;
 
 /** A client with one room whose timeline (and one thread) hold events of these statuses. */
 const client = ({
@@ -27,6 +28,7 @@ const client = ({
   uploads = 0,
 } = {}) =>
   ({
+    getUserId: () => '@reader:example.org',
     getCurrentUploads: () => Array.from({ length: uploads }),
     getRooms: () => [
       {
@@ -48,9 +50,15 @@ describe('reloadWouldLoseWork', () => {
     expect(reloadWouldLoseWork(store, undefined)).toBe(false);
   });
 
-  it('loses a call in progress', () => {
+  it('loses a call that is starting', () => {
     const store = createStore();
-    store.set(activeCallAtom, { kind: 'room' } as ActiveCall);
+    store.set(callStartingAtom, { roomId: '!room:example.org' });
+    expect(reloadWouldLoseWork(store, undefined)).toBe(true);
+  });
+
+  it('loses an instruction recording', () => {
+    const store = createStore();
+    store.set(instructionMicAtom, new AbortController());
     expect(reloadWouldLoseWork(store, undefined)).toBe(true);
   });
 
@@ -99,6 +107,18 @@ describe('reloadWouldLoseWork', () => {
       ])
     );
     expect(reloadWouldLoseWork(store, undefined)).toBe(true);
+  });
+
+  it('does not lose a failed message that was kept in storage', () => {
+    const record = { roomId: '!room:example.org', txnId: 'txn', ts: 1, content: { body: 'Hi' } };
+    vi.stubGlobal('localStorage', { getItem: () => JSON.stringify([record]) });
+    try {
+      expect(reloadWouldLoseWork(createStore(), client({ room: [EventStatus.NOT_SENT] }))).toBe(
+        false
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('loses an upload in progress and a message not yet sent, in a room or a thread', () => {

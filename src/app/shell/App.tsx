@@ -16,6 +16,8 @@ import { SplashScreen } from '@capacitor/splash-screen';
 import { ClientConfigLoader } from '../config/ClientConfigLoader';
 import type { ClientConfig } from '../config/useClientConfig';
 import { ScreenSizeProvider, useScreenSize } from '../lib/hooks/useScreenSize';
+import { getActiveSession } from '../matrix/session/sessions';
+import { getOriginBaseUrl } from '../routes/pathUtils';
 import { useActiveSession } from '../matrix/session/useSessionStore';
 import { watchComposerAccount } from '../composer/roomInputDrafts';
 import { parkLiveCapture } from '../composer/capture/liveCapture';
@@ -46,6 +48,7 @@ import { installOverlayFocus } from '../lib/overlayFocus';
 import { desktopBridge, hasCustomTitlebar, isDesktopApp } from '../lib/nativeShell';
 import { useErrorReporting } from '../bug-reports/error-reporting/errorReporting';
 import { ConfigConfigError, ConfigConfigLoading } from './ConfigConfig';
+import { LiveTabGate, takePreviousTabSession } from './LiveTabGate';
 import { createRouter } from './Router';
 import { isInitialBrandedRoute } from '../theme/themeBootstrap';
 import { usesDeploymentBranding } from '../routes/brandedRoutes';
@@ -143,7 +146,14 @@ function AppRouter({
   const screenSize = useScreenSize();
   // One router while the app is mounted: a refreshed configuration replaces this one only when it
   // routes the same (ClientConfigLoader), so pages keep their state. Screen size reaches pages by context.
-  const [router] = useState(() => createRouter(clientConfig));
+  const [router] = useState(() => {
+    const previous = takePreviousTabSession();
+    const active = getActiveSession();
+    if (previous && active && previous !== active.sessionId) {
+      window.history.replaceState(null, '', `${getOriginBaseUrl(clientConfig.hashRouter)}/`);
+    }
+    return createRouter(clientConfig);
+  });
   useLayoutEffect(() => onRouter(router), [onRouter, router]);
   // Error reports, when the configuration names a collector, follow the router's pages.
   useErrorReporting(clientConfig, router);
@@ -156,6 +166,17 @@ function AppRouter({
       navigateNative(appPath, opts);
     });
   }, [router]);
+  return (
+    <ScreenSizeProvider value={screenSize}>
+      {/* Each new location renders at once, as before React Router 7, which would otherwise make
+          every router update a transition. */}
+      <RouterProvider router={router} useTransitions={false} />
+    </ScreenSizeProvider>
+  );
+}
+
+function ConfiguredApp(props: Parameters<typeof AppRouter>[0]) {
+  const { clientConfig } = props;
   // A configured brand names the browser tab too. A layout effect, so the unread count's title
   // (UnreadTitle, a passive effect) starts from it.
   const { pageTitle } = deploymentBranding(clientConfig);
@@ -169,11 +190,9 @@ function AppRouter({
     setDeploymentThemes(deploymentThemes);
   }, [setDeploymentThemes, deploymentThemes]);
   return (
-    <ScreenSizeProvider value={screenSize}>
-      {/* Each new location renders at once, as before React Router 7, which would otherwise make
-          every router update a transition. */}
-      <RouterProvider router={router} useTransitions={false} />
-    </ScreenSizeProvider>
+    <LiveTabGate>
+      <AppRouter {...props} />
+    </LiveTabGate>
   );
 }
 
@@ -255,7 +274,9 @@ function App() {
                     />
                   )}
                 >
-                  {(clientConfig) => <AppRouter clientConfig={clientConfig} onRouter={setRouter} />}
+                  {(clientConfig) => (
+                    <ConfiguredApp clientConfig={clientConfig} onRouter={setRouter} />
+                  )}
                 </ClientConfigLoader>
               </AppErrorBoundary>
             </NoticeLayout>

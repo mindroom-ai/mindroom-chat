@@ -18,6 +18,7 @@ import {
   type StartCallResult,
 } from './callStore';
 import { IncomingCalls } from './IncomingCalls';
+import { liveTabWouldLoseWork } from '../ui/liveTabWork';
 
 const ROOM_ID = '!direct:calls.test';
 const ME = '@me:calls.test';
@@ -218,7 +219,9 @@ describe('IncomingCalls handling', () => {
     vi.useFakeTimers();
     vi.setSystemTime(1_000_000);
     const renderer = mountAndRing(createStore());
+    expect(liveTabWouldLoseWork()).toBe(true);
     pressRingButton(renderer, action);
+    expect(liveTabWouldLoseWork()).toBe(false);
     expect(calls.rememberHandledRing).toHaveBeenCalledExactlyOnceWith(ME, '$ring', 1_030_000);
     expect(renderer.toJSON()).toBeNull();
     act(() => renderer.unmount());
@@ -277,6 +280,7 @@ describe('IncomingCalls handling', () => {
     const state = { phase: 'connecting' };
     try {
       expect(renderer.toJSON()).not.toBeNull();
+      expect(liveTabWouldLoseWork()).toBe(true);
       act(() => {
         store.set(activeCallAtom, {
           call: { room: { roomId: ROOM_ID }, getState: () => state, leave: async () => undefined },
@@ -284,6 +288,7 @@ describe('IncomingCalls handling', () => {
         } as ActiveCall);
       });
       expect(renderer.toJSON()).toBeNull();
+      expect(liveTabWouldLoseWork()).toBe(false);
       act(() => dropActiveCall(store));
       expect(store.get(activeCallAtom)).toBeUndefined();
       expect(renderer.toJSON()).toBeNull();
@@ -321,6 +326,7 @@ describe('IncomingCalls handling', () => {
       vi.advanceTimersByTime(30_000);
     });
     expect(renderer.toJSON()).toBeNull();
+    expect(liveTabWouldLoseWork()).toBe(false);
     expect(calls.rememberHandledRing).not.toHaveBeenCalled();
     act(() => renderer.unmount());
   });

@@ -13,6 +13,7 @@ import { installEventContentGuard } from '../../matrix/protocol/untrustedContent
 import { registerTrustClient } from '../../matrix/protocol/agentTrustStore';
 import { getReleasableEdits } from '../../matrix/room';
 import { removeSessionAndReload, removeStoredSession } from './sessionLifecycle';
+import { trackAccountOperation } from './accountOperation';
 import { SYNC_ARCHIVE_TIMELINE_LIMIT } from '../../matrix/client/clientSyncPolicy';
 import { restoreCachedReplies } from '../../event-store/sdk/restoreCachedReplies';
 import { dropSettledScheduledTasks } from '../../matrix/client/savedSyncScheduledTasks';
@@ -98,46 +99,43 @@ const logoutOnServer = async (
  * Cancels a connecting session and opens `nextHref`: stops any started client before server logout
  * so in-flight requests cannot race a `SessionLoggedOut` reload, then removes the local session.
  */
-export const cancelConnectingSession = async (
-  session: ClientBootstrapSession,
-  nextHref: string,
-  mx?: MatrixClient
-): Promise<void> => {
-  if (mx) {
-    try {
-      markClientClosed(mx);
-      mx.stopClient();
-      mx.http.abort();
-    } catch {
-      // Best effort: aborting in-flight requests avoids a racing SessionLoggedOut reload.
+export const cancelConnectingSession = trackAccountOperation(
+  async (session: ClientBootstrapSession, nextHref: string, mx?: MatrixClient) => {
+    if (mx) {
+      try {
+        markClientClosed(mx);
+        mx.stopClient();
+        mx.http.abort();
+      } catch {
+        // Best effort: aborting in-flight requests avoids a racing SessionLoggedOut reload.
+      }
     }
+    await logoutOnServer(session, false);
+    await removeSessionAndReload(session, mx, nextHref);
   }
-  await logoutOnServer(session, false);
-  await removeSessionAndReload(session, mx, nextHref);
-};
+);
 
 /**
  * Ends a session whose encryption keys this browser lost, then opens `nextHref`: the homeserver
  * logs the device out (and drops the keys it keeps for it), and this browser forgets the account
  * and deletes its stores by name, without opening them. Other accounts stay.
  */
-export const logoutSessionWithoutStores = async (
-  session: ClientBootstrapSession,
-  nextHref: string
-): Promise<void> => {
-  await logoutOnServer(session);
-  await removeSessionAndReload(session, undefined, nextHref);
-};
+export const logoutSessionWithoutStores = trackAccountOperation(
+  async (session: ClientBootstrapSession, nextHref: string) => {
+    await logoutOnServer(session);
+    await removeSessionAndReload(session, undefined, nextHref);
+  }
+);
 
 /**
  * Logs out an account that is not the active one, as Logout does for the active one: the
  * homeserver logs its device out, and this browser forgets the account and deletes its stores.
  * The active account goes on.
  */
-export const logoutStoredSession = async (session: StoredSession): Promise<void> => {
+export const logoutStoredSession = trackAccountOperation(async (session: StoredSession) => {
   await logoutOnServer(session);
   await removeStoredSession(session);
-};
+});
 
 const MAX_CLIENT_LISTENERS = 50;
 

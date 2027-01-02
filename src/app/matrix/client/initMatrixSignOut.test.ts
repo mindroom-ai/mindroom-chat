@@ -1,7 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MatrixClient } from 'matrix-js-sdk';
 import type { StoredSession } from '../session/sessions';
-import { cancelConnectingSession, logoutStoredSession } from '../../account/lifecycle/initMatrix';
+import { accountOperationInFlight } from '../../account/lifecycle/accountOperation';
+import {
+  cancelConnectingSession,
+  logoutSessionWithoutStores,
+  logoutStoredSession,
+} from '../../account/lifecycle/initMatrix';
 
 const lifecycle = vi.hoisted(() => ({
   removeStoredSession: vi.fn(async (): Promise<void> => undefined),
@@ -211,3 +216,43 @@ describe('canceling a connecting session', () => {
     }
   });
 });
+
+const loginHref = '/login/https%3A%2F%2Fhs.test';
+
+it.each([
+  ['inactive account', () => logoutStoredSession(session), lifecycle.removeStoredSession],
+  [
+    'connecting session',
+    () => cancelConnectingSession(session, loginHref),
+    lifecycle.removeSessionAndReload,
+  ],
+  [
+    'missing stores',
+    () => logoutSessionWithoutStores(session, loginHref),
+    lifecycle.removeSessionAndReload,
+  ],
+] as const)(
+  'guards the %s logout from its server wait through local removal',
+  async (_, logout, remove) => {
+    vi.clearAllMocks();
+    const serverLogout = Promise.withResolvers<object>();
+    const removal = Promise.withResolvers<void>();
+    server.logout.mockReturnValueOnce(serverLogout.promise);
+    remove.mockReturnValueOnce(removal.promise);
+
+    const operation = logout();
+    try {
+      await vi.waitFor(() => expect(server.logout).toHaveBeenCalled());
+      expect(accountOperationInFlight()).toBe(true);
+      expect(remove).not.toHaveBeenCalled();
+      serverLogout.resolve({});
+      await vi.waitFor(() => expect(remove).toHaveBeenCalled());
+      expect(accountOperationInFlight()).toBe(true);
+    } finally {
+      serverLogout.resolve({});
+      removal.resolve();
+      await operation;
+    }
+    expect(accountOperationInFlight()).toBe(false);
+  }
+);

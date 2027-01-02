@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode, type JSX } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { ReactNode, JSX } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { ClientEvent, KnownMembership, RoomEvent, type Room } from 'matrix-js-sdk';
@@ -15,6 +16,7 @@ import { PageMain } from '../ui/page/Page';
 import { CLAIM_TIMEOUT_MS, inviterOf, startClaim } from './inviteClaim';
 import { parseInviteFragment, type InviteLink } from './inviteLink';
 import { IsolatedText, isolateInSentence } from '../ui/directional';
+import { watchLiveTabWork } from '../ui/liveTabWork';
 import { dropInviteFragment } from '../../boot/inviteFragment';
 
 /** The link in the address, read once and then cleared: null when malformed, undefined when absent. */
@@ -66,6 +68,8 @@ export function InvitePage(): JSX.Element {
   }, [halt]);
 
   const framed = window.top !== window.self;
+  const holdsLink = !!link && !framed && state.status !== 'rejected';
+  useLayoutEffect(() => (holdsLink ? watchLiveTabWork(() => true) : undefined), [holdsLink]);
   if (framed || !link) {
     const notice = framed ? 'framed' : (link === null && 'invalid') || 'reopen';
     return (

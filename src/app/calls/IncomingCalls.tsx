@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useAtomValue, useStore } from 'jotai';
 import type { Room } from 'matrix-js-sdk';
@@ -32,6 +32,7 @@ import { callPanelRoomAtom, noteCallStart, useActiveCall, useCallActions } from 
 import { CallMemberAvatar } from './CallTile';
 import * as css from './IncomingCalls.css';
 import { revealDirectionControls } from '../ui/directional';
+import { watchLiveTabWork } from '../ui/liveTabWork';
 
 /** A ring and what can be done about it. */
 type RingCardProps = {
@@ -166,6 +167,7 @@ function RingAlerts({
 }
 
 export function RingCard({ room, ring, onAnswer, onDecline, onIgnore, onOpen }: RingCardProps) {
+  useLayoutEffect(() => watchLiveTabWork(() => true), []);
   const { t } = useTranslation();
   const mx = useMatrixClient();
   const direct = useAtomValue(mDirectAtom).has(room.roomId);

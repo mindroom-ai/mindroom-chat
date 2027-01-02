@@ -444,6 +444,12 @@
       "passwordsDoNotMatch": "Kata sandi tidak cocok."
     },
     "clientRoot": {
+      "pausedTabTitle": "Chat dijeda di tab ini",
+      "pausedTab": "Chat terbuka di tab lain.",
+      "pausedTabBusy": "Masih ada sesuatu yang terbuka di tab lain. Menggunakan Chat di sini bisa membuat pekerjaan yang belum disimpan di tab tersebut hilang.",
+      "pausedTabWaiting": "Tab lain tidak merespons. Tutup tab itu untuk melanjutkan di sini.",
+      "useHere": "Gunakan di sini",
+      "useHereAnyway": "Tetap gunakan di sini",
       "keysLostTitle": "Kunci enkripsi hilang",
       "keysLost": "Browser ini kehilangan kunci enkripsi {{userId}}. Pesan terenkripsi tidak dapat dibaca di sini, dan server tidak akan menerima kunci baru untuk login ini. Login lagi untuk melanjutkan sebagai perangkat baru; akun Anda yang lain tetap masuk. Setelah itu, verifikasi perangkat baru atau gunakan kunci pemulihan Anda untuk membaca pesan sebelumnya.",
       "signInAgain": "Login lagi"

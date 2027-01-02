@@ -5,6 +5,8 @@ import { KitButton } from '../ui/kit/Button';
 import { App as NativeApp } from '@capacitor/app';
 import { useStore } from 'jotai';
 import { KnownMembership, type MatrixClient } from 'matrix-js-sdk';
+import { forgetCallResume } from '../lib/callResumeStorage';
+import { isLeavingForTabHandoff } from '../../boot/inviteFragment';
 import { useMatrixClient } from '../matrix/hooks/useMatrixClient';
 import { mainContentFocusTarget } from '../ui/page/mainContentFocus';
 import { startAgentCall } from './agent/agentCaller';
@@ -18,7 +20,6 @@ import {
   useCallState,
 } from './callStore';
 import {
-  forgetCallResume,
   rememberCallForResume,
   takeCallResume,
   whenServerSynced,
@@ -59,7 +60,7 @@ function CallLifetime() {
         dropActiveCall(store);
         return;
       }
-      rememberCallForResume(mx, active);
+      if (!isLeavingForTabHandoff()) rememberCallForResume(mx, active);
       leaveCallNow(active);
     };
     // A page back from the cache starts without a call, whatever a page before it remembered.

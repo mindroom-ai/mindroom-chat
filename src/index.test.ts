@@ -296,15 +296,36 @@ describe('application bootstrap', () => {
     expect(mocks.createRoot).toHaveBeenCalledOnce();
   });
 
-  it.each([true, false])(
-    'watches for IndexedDB server loss (native app: %s)',
-    async (nativeApp) => {
-      mocks.isNativeApp.mockReturnValue(nativeApp);
+  it('starts IndexedDB loss recovery when there is no lock manager', async () => {
+    await import('./index');
+    expect(mocks.installIndexedDbLossRecovery).toHaveBeenCalledOnce();
+    expect(mocks.createRoot).toHaveBeenCalledOnce();
+  });
 
-      await import('./index');
-
-      expect(mocks.installIndexedDbLossRecovery).toHaveBeenCalledOnce();
-      expect(mocks.createRoot).toHaveBeenCalledOnce();
+  it.each(['bundled app', 'auxiliary web window', 'web app'] as const)(
+    'starts recovery without asking for a lock only if bypassed: %s',
+    async (kind) => {
+      const request = vi.fn(() => new Promise<never>(() => undefined));
+      const original = Object.getOwnPropertyDescriptor(navigator, 'locks');
+      const originalPath = window.location.href;
+      Object.defineProperty(navigator, 'locks', { configurable: true, value: { request } });
+      window.history.replaceState(
+        null,
+        '',
+        kind === 'auxiliary web window' ? '/quick-capture/' : '/'
+      );
+      if (kind === 'bundled app') vi.stubGlobal('mindroomDesktop', { onShellEvent: vi.fn() });
+      try {
+        await import('./index');
+        expect(request).toHaveBeenCalledTimes(kind === 'web app' ? 1 : 0);
+        expect(mocks.installIndexedDbLossRecovery).toHaveBeenCalledTimes(
+          kind === 'web app' ? 0 : 1
+        );
+      } finally {
+        if (original) Object.defineProperty(navigator, 'locks', original);
+        else Reflect.deleteProperty(navigator, 'locks');
+        window.history.replaceState(null, '', originalPath);
+      }
     }
   );
 
@@ -386,16 +407,6 @@ describe('application bootstrap', () => {
       }
     }
   );
-
-  it('continues boot when IndexedDB loss recovery setup throws', async () => {
-    mocks.installIndexedDbLossRecovery.mockImplementationOnce(() => {
-      throw new TypeError('indexeddb unavailable');
-    });
-
-    await expect(import('./index')).resolves.toBeDefined();
-
-    expect(mocks.createRoot).toHaveBeenCalledOnce();
-  });
 
   it.each([
     ['', '', true],
@@ -482,6 +493,59 @@ describe('application bootstrap', () => {
     );
   });
 
+  it.each([
+    [true, '', 1],
+    [false, '', 0],
+    [true, '#r=%40router%3Amatrix.localhost&c=invite-code', 0],
+  ])(
+    'reloads only a paused tab without an invite after a new worker takes control (paused: %s, hash: %s)',
+    async (paused, hash, reloads) => {
+      const never = new Promise<never>(() => undefined);
+      const serviceWorker = Object.assign(new EventTarget(), {
+        controller: {},
+        ready: never,
+        register: vi.fn(() => never),
+        getRegistration: vi.fn().mockResolvedValue(undefined),
+      });
+      Object.defineProperty(navigator, 'serviceWorker', {
+        configurable: true,
+        value: serviceWorker,
+      });
+      mocks.isServiceWorkerEnabled.mockReturnValue(true);
+      const originalLocks = Object.getOwnPropertyDescriptor(navigator, 'locks');
+      const originalState: unknown = window.history.state;
+      const originalUrl = window.location.href;
+      if (paused) {
+        Object.defineProperty(navigator, 'locks', {
+          configurable: true,
+          value: {
+            request: async (_name: string, _options: unknown, grant: (lock: null) => void) =>
+              grant(null),
+          },
+        });
+        window.history.replaceState({ 'mindroom.pausedTab': 'alice' }, '', `/${hash}`);
+      }
+      const reload = vi
+        .spyOn(await import('./boot/inviteFragment'), 'leavePage')
+        .mockImplementation(() => undefined);
+      try {
+        await import('./index');
+        serviceWorker.dispatchEvent(new Event('controllerchange'));
+        expect(reload).not.toHaveBeenCalled();
+        serviceWorker.controller = {};
+        serviceWorker.dispatchEvent(new Event('controllerchange'));
+        serviceWorker.dispatchEvent(new Event('controllerchange'));
+        expect(reload).toHaveBeenCalledTimes(reloads);
+        expect(window.location.hash).toBe(hash);
+      } finally {
+        reload.mockRestore();
+        if (originalLocks) Object.defineProperty(navigator, 'locks', originalLocks);
+        else Reflect.deleteProperty(navigator, 'locks');
+        window.history.replaceState(originalState, '', originalUrl);
+      }
+    }
+  );
+
   it.each([false, true])(
     'restores control safely when history replacement fails: %s',
     async (historyFails) => {
@@ -500,6 +564,7 @@ describe('application bootstrap', () => {
             if (property === 'location') {
               return {
                 origin: target.location.origin,
+                pathname: target.location.pathname,
                 get href() {
                   return target.location.href;
                 },

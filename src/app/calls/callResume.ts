@@ -12,6 +12,7 @@ import {
   removeStorageItemSafe,
   setStorageItemSafe,
 } from '../lib/safeLocalStorage';
+import { CALL_RESUME_KEY, callResumeStorage } from '../lib/callResumeStorage';
 import type { CallDevices } from './RoomCall';
 import type { ActiveCall, CallOrigin } from './callStore';
 import { matchesEnum } from '../lib/matchesEnum';
@@ -34,19 +35,10 @@ export type CallResumeRecord = {
   savedAt: number;
 };
 
-const RECORD_KEY = 'mindroom.call.resume';
 /** A page that comes back later than this (a tab restored long after) starts without the call. */
 export const RESUME_WINDOW_MS = 2 * 60_000;
 
 const CALL_MEMBER = StateEvent.GroupCallMemberPrefix as string;
-
-const sessionStore = (): Storage | undefined => {
-  try {
-    return typeof sessionStorage === 'undefined' ? undefined : sessionStorage;
-  } catch {
-    return undefined;
-  }
-};
 
 /** Remembers the active call as the page goes away, unless it is leaving or already over. */
 export const rememberCallForResume = (mx: MatrixClient, active: ActiveCall, now = Date.now()) => {
@@ -66,11 +58,8 @@ export const rememberCallForResume = (mx: MatrixClient, active: ActiveCall, now 
     devices: state.devices,
     savedAt: now,
   };
-  setStorageItemSafe(sessionStore(), RECORD_KEY, JSON.stringify(record));
+  setStorageItemSafe(callResumeStorage(), CALL_RESUME_KEY, JSON.stringify(record));
 };
-
-/** Drops the remembered call, such as when the page comes back from the back/forward cache. */
-export const forgetCallResume = () => removeStorageItemSafe(sessionStore(), RECORD_KEY);
 
 const isCallResumeRecord = (value: unknown): value is CallResumeRecord => {
   if (!value || typeof value !== 'object') return false;
@@ -99,10 +88,10 @@ export const takeCallResume = (
   mx: MatrixClient,
   startedAt = pageStartedAt()
 ): CallResumeRecord | undefined => {
-  const store = sessionStore();
-  const raw = getStorageItemSafe(store, RECORD_KEY);
+  const store = callResumeStorage();
+  const raw = getStorageItemSafe(store, CALL_RESUME_KEY);
   if (raw === null) return undefined;
-  removeStorageItemSafe(store, RECORD_KEY);
+  removeStorageItemSafe(store, CALL_RESUME_KEY);
   let record: unknown;
   try {
     record = JSON.parse(raw);

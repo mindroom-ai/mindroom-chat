@@ -453,6 +453,12 @@
       "passwordsDoNotMatch": "Die Passwörter stimmen nicht überein."
     },
     "clientRoot": {
+      "pausedTabTitle": "Chat ist in diesem Tab pausiert",
+      "pausedTab": "Chat ist in einem anderen Tab geöffnet.",
+      "pausedTabBusy": "In einem anderen Tab ist noch etwas geöffnet. Wenn du Chat hier nutzt, kann dort ungespeicherte Arbeit verloren gehen.",
+      "pausedTabWaiting": "Der andere Tab antwortet nicht. Schließe ihn, um hier fortzufahren.",
+      "useHere": "Hier verwenden",
+      "useHereAnyway": "Trotzdem hier verwenden",
       "keysLostTitle": "Verschlüsselungsschlüssel verloren",
       "keysLost": "Dieser Browser hat die Verschlüsselungsschlüssel von {{userId}} verloren. Verschlüsselte Nachrichten können hier nicht gelesen werden, und der Server nimmt für diese Anmeldung keine neuen Schlüssel an. Melde dich erneut an, um als neues Gerät weiterzumachen; deine anderen Konten bleiben angemeldet. Verifiziere danach das neue Gerät oder nutze deinen Wiederherstellungsschlüssel, um frühere Nachrichten zu lesen.",
       "signInAgain": "Erneut anmelden"

@@ -444,6 +444,12 @@
       "passwordsDoNotMatch": "兩次輸入的密碼不一致。"
     },
     "clientRoot": {
+      "pausedTabTitle": "此分頁中的聊天已暫停",
+      "pausedTab": "聊天已在另一個分頁中開啟。",
+      "pausedTabBusy": "另一個分頁中還有內容未關閉。在這裡使用聊天可能會遺失該分頁中尚未儲存的工作。",
+      "pausedTabWaiting": "另一個分頁沒有回應。請關閉它以在這裡繼續。",
+      "useHere": "在這裡使用",
+      "useHereAnyway": "仍要在這裡使用",
       "keysLostTitle": "加密金鑰已遺失",
       "keysLost": "此瀏覽器遺失了 {{userId}} 的加密金鑰。這裡無法讀取加密訊息，伺服器也不會為這次登入接受新的金鑰。請重新登入，以新裝置的身分繼續；您的其他帳戶仍保持登入。之後，請驗證新裝置或使用復原金鑰來讀取先前的訊息。",
       "signInAgain": "重新登入"

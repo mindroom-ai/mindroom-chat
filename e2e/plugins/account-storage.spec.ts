@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { logoutActiveAccount } from '../helpers/accounts';
-import { chooseFromAccountMenu, loginWithPassword } from '../helpers/auth';
+import { chooseFromAccountMenu, loginWithPassword, waitForLoggedInShell } from '../helpers/auth';
 import {
   DISPOSABLE_HOMESERVER as HOMESERVER,
   disposableHomeserverIsUp,
@@ -18,8 +18,8 @@ import { serveBuild } from '../helpers/staticBuildServer';
 // A production build with the example client plugin (src/app/plugins/__fixtures__/example-plugin),
 // served as a deployment serves it, against the disposable homeserver. The plugin's storage notes
 // each greeting an account saw, and a greeting seen in an earlier page load shows "Seen before".
-// When Alice signs out, the app deletes her plugin storage, which the plugin's component in neither
-// of her tabs writes back as it unmounts, and asks the plugin to forget her: Bob, signing in next
+// When Alice signs out, the app deletes her plugin storage and asks the plugin to forget her.
+// Bob, signing in next
 // in the same browser, finds nothing of hers, and neither does Alice when she signs in again. Set
 // PLUGIN_SHOTS=<directory> to save screenshots.
 const PLUGIN = resolve('src/app/plugins/__fixtures__/example-plugin');
@@ -117,16 +117,21 @@ test("signing out deletes the account's plugin storage and the plugin forgets th
     // The plugin keeps what it stored for Alice across page loads.
     await expect(await openSeenMark(page)).toHaveText('Seen before');
     await shot(page, 'alice-seen-before');
-    // A second tab shows it too; its plugin component saves again as the logout unmounts it.
-    const other = await context.newPage();
-    await expect(await openSeenMark(other)).toHaveText('Seen before');
+
+    const paused = await context.newPage();
+    await paused.addInitScript(() => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+    });
+    await paused.goto(threadPath);
+    await expect(paused.getByRole('heading', { name: 'Chat is paused in this tab' })).toBeVisible();
 
     // The last logout deletes the account's local data, then reloads the app.
     const reloaded = page.waitForEvent('load');
     await logoutActiveAccount(page);
     await reloaded;
-    await expect(other).toHaveURL(/\/login\//, { timeout: 60_000 });
-    await other.close();
+    await expect(page).toHaveURL(/\/login(?:\/|$)/);
+    await expect(paused).toHaveURL(new URL(threadPath, server.origin).href);
+    await expect(paused.getByRole('heading', { name: 'Chat is paused in this tab' })).toBeVisible();
     expect(await pluginKeysOf(page, alice.userId)).toEqual([]);
     expect(await page.evaluate(() => sessionStorage.getItem('example-plugin.forgot'))).toBe(
       alice.userId
@@ -137,17 +142,31 @@ test("signing out deletes the account's plugin storage and the plugin forgets th
       `mindroom.plugin:${encodeURIComponent(alice.userId)}/example/raced`
     );
     await page.reload();
+    await expect(page.getByRole('main')).toBeVisible();
     expect(await pluginKeysOf(page, alice.userId)).toEqual([]);
 
-    await loginWithPassword(page, { homeserver: HOMESERVER, ...bob });
-    await expect(await openSeenMark(page)).toHaveCount(0);
-    await shot(page, 'bob-after-alice');
+    // The live login page yields. The guard in the new owner saves the thread before login.
+    await paused.getByRole('button', { name: 'Use here', exact: true }).click();
+    await expect(paused).toHaveURL(/\/login(?:\/|$)/);
+    await expect(page.getByRole('heading', { name: 'Chat is paused in this tab' })).toBeVisible();
+    await paused.locator('input[name="serverInput"]').fill(HOMESERVER);
+    await paused.locator('input[name="serverInput"]').press('Enter');
+    await paused.locator('input[name="usernameInput"]').fill(bob.username);
+    await paused.locator('input[name="passwordInput"]').fill(bob.password);
+    await paused.getByRole('button', { name: 'Login', exact: true }).click();
+    await waitForLoggedInShell(paused);
+    await expect(paused).toHaveURL(new URL(threadPath, server.origin).href);
+    await expect(
+      paused.locator(`[data-message-id="${replyId}"] [data-example-plugin]`)
+    ).toBeVisible();
+    await expect(paused.locator('[data-example-plugin-seen]')).toHaveCount(0);
+    await shot(paused, 'bob-after-alice');
 
     // Alice, back in the same browser, starts over too.
-    await chooseFromAccountMenu(page, 'Add account');
-    await loginWithPassword(page, { homeserver: HOMESERVER, ...alice, addAccount: true });
-    await expect(await openSeenMark(page)).toHaveCount(0);
-    await shot(page, 'alice-again');
+    await chooseFromAccountMenu(paused, 'Add account');
+    await loginWithPassword(paused, { homeserver: HOMESERVER, ...alice, addAccount: true });
+    await expect(await openSeenMark(paused)).toHaveCount(0);
+    await shot(paused, 'alice-again');
   } finally {
     await context.close();
     await server.close();

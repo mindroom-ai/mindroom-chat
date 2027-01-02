@@ -2,27 +2,15 @@
 // may reload the page (src/app/ui/partRetry.ts); the account's providers (ClientRoot.tsx) hand
 // this check to it, since the part's view sits below the domains that hold the state.
 
-import { EventStatus, type MatrixClient, type MatrixEvent, type Room } from 'matrix-js-sdk';
+import type { MatrixClient } from 'matrix-js-sdk';
 import type { createStore } from 'jotai';
-import { activeCallAtom } from '../calls/callStore';
+import { isCallLive } from '../calls/callStore';
+import { instructionMicAtom } from '../composer/capture/liveCapture';
+import { holdsUnsentMessages } from '../matrix/client/unsentMessages';
 import { composersHoldUnsavedWork } from '../composer/roomInputDrafts';
 import { meetingCapturePending } from '../lib/meetingCaptureTypes';
 
 type JotaiStore = ReturnType<typeof createStore>;
-
-/** Local echoes a reload drops: not yet at the server, or failed and waiting for a resend. */
-const UNSENT_STATUSES = new Set<EventStatus | null>([
-  EventStatus.ENCRYPTING,
-  EventStatus.QUEUED,
-  EventStatus.SENDING,
-  EventStatus.NOT_SENT,
-]);
-
-const isUnsent = (event: MatrixEvent): boolean => UNSENT_STATUSES.has(event.status);
-
-const holdsUnsentMessages = (room: Room): boolean =>
-  room.getLiveTimeline().getEvents().some(isUnsent) ||
-  room.getThreads().some((thread) => thread.liveTimeline.getEvents().some(isUnsent));
 
 /**
  * Whether a reload would lose something: a live call, meeting capture or its drain, a file
@@ -30,8 +18,10 @@ const holdsUnsentMessages = (room: Room): boolean =>
  * a reply target, a voice message). Without a client (fixtures) skip the Matrix check.
  */
 export const reloadWouldLoseWork = (store: JotaiStore, mx: MatrixClient | undefined): boolean =>
-  store.get(activeCallAtom) !== undefined ||
+  isCallLive(store) ||
+  store.get(instructionMicAtom) !== undefined ||
   meetingCapturePending() ||
   composersHoldUnsavedWork(store) ||
   (mx !== undefined &&
-    (mx.getCurrentUploads().length > 0 || mx.getRooms().some(holdsUnsentMessages)));
+    (mx.getCurrentUploads().length > 0 ||
+      mx.getRooms().some((room) => holdsUnsentMessages(room, mx.getUserId()))));

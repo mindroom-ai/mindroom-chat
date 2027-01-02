@@ -11,6 +11,7 @@ import {
   type Room,
   type RoomEventHandlerMap,
 } from 'matrix-js-sdk';
+import { isLeavingForTabHandoff } from '../../../boot/inviteFragment';
 import { isRecord } from '../../lib/isRecord';
 import {
   getSafeLocalStorage,
@@ -68,6 +69,11 @@ const writeUnsent = (userId: string, messages: UnsentMessage[]): void => {
   else setStorageItemSafe(storage, storageKey(userId), JSON.stringify(messages));
 };
 
+const wasUnsentMessageKept = (event: MatrixEvent, userId: string): boolean => {
+  const txnId = event.getTxnId();
+  return !!txnId && readUnsent(userId).some((message) => message.txnId === txnId);
+};
+
 /** Forgets the unsent messages of an account, as signing out does with its drafts. */
 export const clearUnsentMessages = (userId: string): void => {
   removeStorageItemSafe(getSafeLocalStorage(), storageKey(userId));
@@ -85,13 +91,18 @@ const isKeptMessage = (event: MatrixEvent): boolean => {
   return content.file === undefined || isRecord(content['io.mindroom.long_text']);
 };
 
-const isOnServer = (room: Room, txnId: string): boolean => {
-  const sentHere = (event: MatrixEvent) => event.getUnsigned().transaction_id === txnId;
-  return (
-    room.getLiveTimeline().getEvents().some(sentHere) ||
-    room.getThreads().some((thread) => thread.liveTimeline.getEvents().some(sentHere))
+const someTimelineEvent = (room: Room, matches: (event: MatrixEvent) => boolean): boolean =>
+  room.getLiveTimeline().getEvents().some(matches) ||
+  room.getThreads().some((thread) => thread.liveTimeline.getEvents().some(matches));
+
+/** Local echoes a reload drops: still going out, or failed and not saved for retry. */
+export const holdsUnsentMessages = (room: Room, userId: string | null): boolean =>
+  someTimelineEvent(
+    room,
+    (event) =>
+      SENDING_STATUSES.has(event.status) ||
+      (event.status === EventStatus.NOT_SENT && (!userId || !wasUnsentMessageKept(event, userId)))
   );
-};
 
 /** Puts an unsent message back as an unsent local echo, the way the SDK adds one when sending. */
 const restoreUnsent = (room: Room, message: UnsentMessage, userId: string) => {
@@ -128,7 +139,8 @@ export const keepUnsentMessages = (mx: MatrixClient): (() => void) => {
   let waitingUploads = false;
 
   const warnBeforeLeaving = (event: BeforeUnloadEvent) => {
-    if (sending.size === 0 && mx.getCurrentUploads().length === 0) return;
+    if (isLeavingForTabHandoff() || (sending.size === 0 && mx.getCurrentUploads().length === 0))
+      return;
     event.preventDefault();
     // Older Safari and Firefox ask only when a return value is set.
     // eslint-disable-next-line no-param-reassign
@@ -168,7 +180,8 @@ export const keepUnsentMessages = (mx: MatrixClient): (() => void) => {
       // A room this start does not know yet keeps its messages for a later one.
       if (!room) return true;
       if (room.getEventForTxnId(message.txnId)) return true;
-      if (isOnServer(room, message.txnId)) return false;
+      if (someTimelineEvent(room, (event) => event.getUnsigned().transaction_id === message.txnId))
+        return false;
       restoreUnsent(room, message, userId);
       return true;
     });

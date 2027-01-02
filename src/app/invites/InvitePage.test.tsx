@@ -7,6 +7,7 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { ClientEvent, RoomEvent } from 'matrix-js-sdk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { InvitePage } from './InvitePage';
+import { liveTabWouldLoseWork } from '../ui/liveTabWork';
 import { startClaim, type ClaimOutcome } from './inviteClaim';
 import { getHomeRoomPath } from '../routes/pathUtils';
 
@@ -149,7 +150,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  renderer?.unmount();
+  act(() => renderer?.unmount());
   window.history.replaceState(null, '', '/');
   renderer = undefined;
   vi.useRealTimers();
@@ -171,6 +172,7 @@ describe('InvitePage', () => {
   it('removes the fragment from the address bar', async () => {
     await renderPage();
     expect(window.location.hash).toBe('');
+    expect(liveTabWouldLoseWork()).toBe(true);
     expect(textOf()).not.toContain('secret-code');
     await click('Join');
     expect(startClaimMock).toHaveBeenCalledWith(
@@ -179,10 +181,16 @@ describe('InvitePage', () => {
       expect.any(Function)
     );
     expect(textOf()).toContain('Claiming the invitation');
+    openLink('');
+    await act(async () => {
+      window.dispatchEvent(new HashChangeEvent('hashchange'));
+    });
+    expect(liveTabWouldLoseWork()).toBe(false);
   });
 
   it('shows invalid for a bad fragment, and removes it too', async () => {
     await renderPage('#r=router&c=secret-code');
+    expect(liveTabWouldLoseWork()).toBe(false);
     expect(textOf()).toContain(
       'This invite link is incomplete. Open the link from the mail again.'
     );
@@ -222,6 +230,7 @@ describe('InvitePage', () => {
     try {
       await renderPage();
       expect(textOf()).toContain('Open this page in its own tab to use the invitation.');
+      expect(liveTabWouldLoseWork()).toBe(false);
       expect(buttons()).toEqual([]);
     } finally {
       Object.defineProperty(window, 'top', { value: originalTop, configurable: true });
@@ -235,6 +244,7 @@ describe('InvitePage', () => {
     await outcome({ status: 'invited', roomId: ROOM });
     expect(mx.joinRoom).toHaveBeenCalledWith(ROOM, { viaServers: ['example.org'] });
     expect(textOf()).toContain(ROOM_PATH);
+    expect(liveTabWouldLoseWork()).toBe(false);
   });
 
   it('opens the room when already joined', async () => {
@@ -293,8 +303,9 @@ describe('InvitePage', () => {
     await outcome({ status: 'rejected' });
     expect(textOf()).toContain('This invitation is no longer valid. Ask for a new one.');
     expect(buttons()).toEqual([]);
+    expect(liveTabWouldLoseWork()).toBe(false);
 
-    renderer?.unmount();
+    act(() => renderer?.unmount());
     await renderPage();
     await click('Join');
     await outcome({ status: 'retry' });

@@ -36,7 +36,8 @@ import { observeNewForkLinks } from '../threads/links/observeNewForkLinks';
 import { observeSecondThreadRoom } from '../room/secondThreadSelection';
 import { clearSecretStorageKeys } from '../matrix/client/secretStorageKeys';
 import { initClient, logoutSessionWithoutStores } from '../account/lifecycle/initMatrix';
-import { leavePage } from '../../boot/inviteFragment';
+import { watchLiveTabWork } from '../ui/liveTabWork';
+import { isLeavingForTabHandoff, leavePage } from '../../boot/inviteFragment';
 import {
   clearAllCacheAndReload,
   logoutClient,
@@ -417,6 +418,7 @@ type AccountProvidersProps = {
 function AccountProviders({ mx, engine, sync, children }: AccountProvidersProps) {
   const store = useStore();
   const wouldLoseWork = useCallback(() => reloadWouldLoseWork(store, mx), [store, mx]);
+  useEffect(() => watchLiveTabWork(wouldLoseWork), [wouldLoseWork]);
   return (
     <ServerConfigsLoader mx={mx}>
       {(serverConfigs) => (
@@ -687,6 +689,7 @@ export function ClientRoot({ children }: { children: ReactNode }) {
   const store = useStore();
   useEffect(() => {
     const warn = (event: BeforeUnloadEvent) => {
+      if (isLeavingForTabHandoff()) return;
       if (
         !hasPendingUploadWork(store) &&
         ![...store.get(detachedDictationSendsAtom).values()].some((send) => send.warnBeforeUnload)

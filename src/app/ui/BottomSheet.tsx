@@ -85,6 +85,8 @@ export function BottomSheet({
     // Consume Escape even when busy so Android Back cannot fall through to navigation.
     modalProps.onKeyDown?.(event);
   };
+  // useDialog omits aria-modal for Safari focus behavior. The sheet marks its modality for
+  // tab handoff, which must distinguish it from a non-modal dialog.
   // useDialog focuses the sheet itself, without bringing up a keyboard for editable headers.
   const { dialogProps } = useDialog({ 'aria-label': title }, dialogRef);
   // Global shortcuts wait while it is open: a layer they opened over it would be inert.
@@ -126,6 +128,7 @@ export function BottomSheet({
       <FocusScope contain restoreFocus>
         <div
           ref={dialogRef}
+          data-modal-sheet=""
           className={css.SheetContainer}
           {...mergeProps(dialogProps, { ...modalProps, onKeyDown })}
         >

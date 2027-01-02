@@ -1,3 +1,4 @@
+import { accountOperationInFlight } from '../../lifecycle/accountOperation';
 import { describe, expect, it, vi } from 'vitest';
 import { createMatrixClient } from '../../../matrix/client/matrixClientFactory';
 import {
@@ -18,6 +19,27 @@ const PASSWORD_LOGIN = {
   identifier: { type: 'm.id.user', user: 'alice' },
   password: 'secret',
 };
+
+it.each([false, true])('is busy until the login request settles (reject: %s)', async (reject) => {
+  const response = Promise.withResolvers<Awaited<ReturnType<typeof login>>['response']>();
+  const loginRequest = vi.fn(() => response.promise);
+  vi.mocked(createMatrixClient).mockReturnValue({ loginRequest } as never);
+
+  const done = login('https://example.org', PASSWORD_LOGIN);
+  expect(accountOperationInFlight()).toBe(true);
+  if (reject) {
+    response.reject(new Error('Network failure'));
+    await expect(done).rejects.toBeInstanceOf(LoginFailure);
+  } else {
+    response.resolve({
+      access_token: 'access',
+      device_id: 'DEVICE',
+      user_id: '@alice:example.org',
+    });
+    await expect(done).resolves.toMatchObject({ baseUrl: 'https://example.org' });
+  }
+  expect(accountOperationInFlight()).toBe(false);
+});
 
 const loginWithWellKnown = async (baseUrl: string, wellKnownBaseUrl?: unknown) => {
   const loginRequest = vi.fn().mockResolvedValue({
