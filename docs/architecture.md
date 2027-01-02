@@ -292,7 +292,19 @@ A live side thread uses the source room's providers, and only its visible view p
 App-owned thread slots remember the reading event across Home and Space lobbies while the account holds the pin, though the offset can change when the text wraps differently.
 Unsent replies and files instead belong to the session, room and canonical thread, so they survive closing the view or stepping to another thread.
 These replies and file bytes are not saved to disk; staged files stay in memory until removed, sent or the session ends.
-Preparation still blocks Full steps.
+
+Full-thread Previous and Next do not take over a focused composer containing text, but the shortcut can step with focus on Back and park the draft for return.
+Attachment preparation and open message edits, including media edits waiting on a save, can hold stepping.
+A nonblank free-text workflow answer in a mounted editor holds stepping while the question is open, even during submission.
+Stepping is unavailable while a distinct kept thread is active.
+Back and a committed phone swipe leave the thread with the draft recoverable.
+Unsent workflow answers and staged media edits are editor-local, not recoverable composer drafts.
+Leaving the room or thread view can stop a replacement edit before it sends, but an upload already in progress may finish and a send already issued cannot be undone.
+Opening another main thread, going Back or following a room link can leave the side editor mounted without its answer blocking those actions.
+Moving between a room and All threads restores the kept thread's pin and composer draft.
+An unsent workflow answer or an open message edit in the kept thread blocks pinning a different thread in its place; a recoverable draft alone does not.
+Explicitly closing the kept thread removes the pin without a navigation hold or discarding work in the main editor.
+
 Editing a reopened draft does not remove paste attachments claimed by an in-flight send.
 A paste whose preparation finishes offscreen does not create a saved copy of its plaintext.
 A failed batch from a newly sent root waits separately until the thread has no unrelated draft work.

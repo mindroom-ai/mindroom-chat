@@ -1,7 +1,8 @@
 import { setComposerFiles } from '../helpers/attachFiles';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page, type Request } from '@playwright/test';
 import { DISPOSABLE_HOMESERVER as HOMESERVER } from '../helpers/disposableAccounts';
 import { sendRoomMessage, threadRelation } from '../helpers/matrix';
+import { deferred, settlePaint } from '../helpers/threadHistory';
 import { selectThreadLayout, threadOverview } from '../helpers/threadOverview';
 import {
   TINY_PNG,
@@ -239,42 +240,116 @@ test('full-screen stepping is only available without a kept thread', async ({ pa
   await expect.poll(() => openThread(page)).toBe(neighbor);
 });
 
-test('full-screen stepping leaves an inline media edit in place', async ({ page }) => {
+test('full-screen stepping waits for an inline media edit to be cancelled or saved', async ({
+  page,
+}) => {
   test.setTimeout(180_000);
   const [first, neighbor] = (await openOrchard(page, 'inline_edit', 1280)) as [string, string];
+  const roomId = new URL(page.url()).pathname.split('/')[2]!;
   await card(page, first).click();
   await expect(banner(page)).toBeVisible();
   const column = page.getByTestId('thread-column');
   const image = (name: string) => ({ name, mimeType: 'image/png', buffer: TINY_PNG });
   await setComposerFiles(page, image('orchard-original.png'), column);
   await expect(column.getByText('orchard-original.png', { exact: true })).toBeVisible();
+  const isMessagePut = (request: Request) =>
+    request.method() === 'PUT' &&
+    new URL(request.url()).pathname.includes(`/rooms/${roomId}/send/m.room.message/`);
+  const waitForMessageSent = () =>
+    page.waitForResponse((response) => isMessagePut(response.request()), { timeout: 30_000 });
+  const sent = waitForMessageSent();
   await column.getByRole('button', { name: 'Send message', exact: true }).click();
-  const original = column.locator('[data-message-id^="$"]').filter({
-    has: page.getByRole('img', { name: 'orchard-original.png', exact: true }),
+  const sentResponse = await sent;
+  expect(sentResponse.ok(), `Send HTTP status ${sentResponse.status()}`).toBe(true);
+  const { event_id: id } = (await sentResponse.json()) as { event_id: string };
+  let editSends = 0;
+  page.on('request', (request) => {
+    if (isMessagePut(request)) editSends += 1;
   });
-  await expect(original).toBeVisible({ timeout: 30_000 });
-  const id = await original.getAttribute('data-message-id');
   const row = column.locator(`[data-message-id="${id}"]`);
-  await row.hover();
-  await row.getByRole('button', { name: 'Edit Message', exact: true }).click();
   const caption = row.locator('[data-editable-name="MediaMessageEditor"]');
-  await expect(caption).toBeFocused();
-  await page.keyboard.insertText('Keep this orchard caption');
-  const picker = page.waitForEvent('filechooser');
-  await column.getByRole('button', { name: 'Replace image', exact: true }).click();
-  await (await picker).setFiles(image('orchard-replacement.png'));
+  const captionText = 'Keep this orchard caption';
   const replacement = row.getByText('orchard-replacement.png', { exact: true });
-  await expect(replacement).toBeVisible();
-
-  await banner(page).getByRole('button', { name: 'Thread options', exact: true }).focus();
-  await page.keyboard.press('ControlOrMeta+Alt+ArrowDown');
-  await settle(page);
-  expect(openThread(page)).toBe(first);
-  await expect(caption).toHaveText('Keep this orchard caption');
+  const expectOriginal = async () => {
+    await expect(row.getByRole('img', { name: 'orchard-original.png', exact: true })).toBeVisible();
+    await expect(row.locator('[data-find-searchable="caption"]')).toHaveCount(0);
+    expect(editSends).toBe(0);
+  };
+  const edit = async () => {
+    await row.hover();
+    await row.getByRole('button', { name: 'Edit Message', exact: true }).click();
+    await expect(caption).toBeFocused();
+    await page.keyboard.insertText(captionText);
+    const picker = page.waitForEvent('filechooser');
+    await row.getByRole('button', { name: 'Replace image', exact: true }).click();
+    await (await picker).setFiles(image('orchard-replacement.png'));
+    await expect(replacement).toBeVisible();
+  };
+  const next = async () => {
+    await backButton(page).focus();
+    await page.keyboard.press('ControlOrMeta+Alt+ArrowDown');
+  };
+  const expectNoStep = async () => {
+    await next();
+    await settlePaint(page);
+    expect(openThread(page)).toBe(first);
+    await expect(caption).toHaveText(captionText);
+  };
+  await edit();
+  await expectNoStep();
   await expect(replacement).toBeVisible();
   await row.getByRole('button', { name: 'Cancel', exact: true }).click();
-  await page.keyboard.press('ControlOrMeta+Alt+ArrowDown');
+  await expect(caption).toHaveCount(0);
+  await expectOriginal();
+  await next();
   await expect.poll(() => openThread(page)).toBe(neighbor);
+  await backButton(page).focus();
+  await page.keyboard.press('ControlOrMeta+Alt+ArrowUp');
+  await expect.poll(() => openThread(page)).toBe(first);
+
+  await edit();
+  await backButton(page).click();
+  await expect.poll(() => openThread(page)).toBeNull();
+  await expect(banner(page)).toHaveCount(0);
+  await card(page, first).click();
+  await expect.poll(() => openThread(page)).toBe(first);
+  await expectOriginal();
+
+  await edit();
+  const { promise: hold, resolve: release } = deferred<void>();
+  const upload = '**/_matrix/media/*/upload**';
+  await page.route(upload, async (route) => {
+    await hold;
+    await route.continue();
+  });
+  try {
+    const saving = page.waitForRequest(
+      (request) =>
+        request.method() === 'POST' && new URL(request.url()).pathname.endsWith('/upload'),
+      { timeout: 30_000 }
+    );
+    await row.getByRole('button', { name: 'Save', exact: true }).click();
+    await saving;
+    await expect(caption).toHaveAttribute('contenteditable', 'false');
+    await expectNoStep();
+    expect(editSends).toBe(0);
+    const saved = waitForMessageSent();
+    release();
+    const savedResponse = await saved;
+    expect(savedResponse.ok(), `Save HTTP status ${savedResponse.status()}`).toBe(true);
+    const content: unknown = savedResponse.request().postDataJSON();
+    expect(content).toMatchObject({
+      'm.relates_to': { rel_type: 'm.replace', event_id: id },
+      'm.new_content': { body: captionText, filename: 'orchard-replacement.png' },
+    });
+  } finally {
+    release();
+    await page.unroute(upload);
+  }
+  await expect(caption).toHaveCount(0);
+  await next();
+  await expect.poll(() => openThread(page)).toBe(neighbor);
+  expect(editSends).toBe(1);
 });
 
 test('All threads steps across rooms in its opening order and returns to the reordered list', async ({
