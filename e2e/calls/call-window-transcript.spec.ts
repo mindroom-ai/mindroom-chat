@@ -24,10 +24,11 @@ const openWindow = async (
   width: number,
   height: number,
   video = false,
-  agent = false
+  agent = false,
+  zoom = 100
 ) => {
   await page.goto(
-    `/e2e/fixtures/call-window-transcript.html?width=${width}&height=${height}&video=${video}&agent=${agent}`
+    `/e2e/fixtures/call-window-transcript.html?width=${width}&height=${height}&video=${video}&agent=${agent}&zoom=${zoom}`
   );
   await page.locator('body[data-fixture-ready]').waitFor({ state: 'attached' });
   const callWindow = page.getByTestId('call-window');
@@ -216,21 +217,46 @@ test('a short video window keeps its subtitle over the stage', async ({ page }) 
 
 const fullSpeechLines = (log: Locator) =>
   log.evaluate((body) => {
-    const { top, bottom } = body.getBoundingClientRect();
+    let top = 0;
+    let left = 0;
+    let bottom = window.innerHeight;
+    let right = window.innerWidth;
+    // The transcript and the outer call body can both clip an otherwise complete line.
+    for (let clip: Element | null = body; clip; clip = clip.parentElement) {
+      const { overflowX, overflowY } = getComputedStyle(clip);
+      const rect = clip.getBoundingClientRect();
+      const x = rect.left + clip.clientLeft;
+      const y = rect.top + clip.clientTop;
+      if (overflowX !== 'visible') {
+        left = Math.max(left, x);
+        right = Math.min(right, x + clip.clientWidth);
+      }
+      if (overflowY !== 'visible') {
+        top = Math.max(top, y);
+        bottom = Math.min(bottom, y + clip.clientHeight);
+      }
+    }
     const range = document.createRange();
     const rows = new Set<number>();
     for (const text of body.querySelectorAll('[data-live-transcript-text]')) {
       range.selectNodeContents(text);
       for (const line of range.getClientRects()) {
-        if (line.top >= top && line.bottom <= bottom) rows.add(line.top);
+        if (line.top >= top && line.bottom <= bottom && line.left >= left && line.right <= right) {
+          rows.add(line.top);
+        }
       }
     }
     return rows.size;
   });
 
-for (const [width, height] of [
-  [400, 480],
-  [360, 430],
+const startAgentCamera = async (page: Page, callWindow: Locator) => {
+  await callWindow.getByRole('button', { name: 'Start Camera' }).click();
+  await page.getByRole('button', { name: 'Share camera', exact: true }).click();
+};
+
+for (const [width, height, lines] of [
+  [400, 480, 4],
+  [360, 430, 3],
 ] as const) {
   test(`an agent's transcript stays readable with the camera on at ${width}×${height}`, async ({
     page,
@@ -251,18 +277,18 @@ for (const [width, height] of [
     const targetSize = (button: Locator) =>
       button.evaluate((el: HTMLButtonElement) => [el.offsetWidth, el.offsetHeight]);
     const target = await targetSize(start);
+    expect(target).toEqual([48, 48]);
 
-    await start.click();
-    await page.getByRole('button', { name: 'Share camera', exact: true }).click();
+    await startAgentCamera(page, callWindow);
     await expect(status).toBeVisible();
     await expect(preview).toBeInViewport({ ratio: 1 });
     await expect
       .poll(() => preview.evaluate((video: HTMLVideoElement) => video.videoWidth))
       .toBe(160);
-    await expect.poll(() => fullSpeechLines(log)).toBeGreaterThanOrEqual(3);
+    await expect.poll(() => fullSpeechLines(log)).toBeGreaterThanOrEqual(lines);
     await expect.poll(async () => (await scrollOf(log)).fromEnd).toBeLessThanOrEqual(1);
     await expect(split).toHaveAttribute('data-call-transcript-layout', 'stacked');
-    await expect(divider).toHaveAttribute('aria-valuenow', '60');
+    await expectSplit(parts, 60);
     await expect(avatar).toBeInViewport({ ratio: 1 });
     expect((await boxOf(avatar)).height).toBeGreaterThanOrEqual(24);
     const cameraBox = await boxOf(preview);
@@ -297,6 +323,93 @@ for (const [width, height] of [
     await expect.poll(async () => (await boxOf(log)).height).toBe(withoutCamera);
   });
 }
+
+test('the camera divider moves with keys and the pointer at 360×430', async ({ page }) => {
+  const parts = await openWindow(page, 360, 430, false, true);
+  const { callWindow, divider, split } = parts;
+  await startAgentCamera(page, callWindow);
+  await divider.press('End');
+  await expect(divider).toHaveAttribute('aria-valuenow', '80');
+  const endY = (await boxOf(divider)).y;
+  await divider.press('ArrowUp');
+  await expectSplit(parts, 75);
+  expect(await storedSplit(page)).toBe(0.75);
+  expect((await boxOf(divider)).y).toBeLessThan(endY);
+
+  await split.locator('..').evaluate((body) => {
+    body.scrollTop = body.scrollHeight;
+  });
+  await divider.scrollIntoViewIfNeeded();
+  const grip = await boxOf(divider);
+  await pressAndMove(page, divider, {
+    x: grip.x + grip.width / 2,
+    y: grip.y + grip.height / 2 - 18,
+  });
+  await page.mouse.up();
+  // The splitter snaps to whole percentages, so allow a few pixels of rounding.
+  expect(Math.abs((await boxOf(divider)).y - (grip.y - 18))).toBeLessThan(5);
+});
+
+for (const [width, height, zoom] of [
+  [400, 480, 125],
+  [360, 430, 125],
+  [400, 480, 150],
+] as const) {
+  test(`camera transcript lines are reachable at ${width}×${height} and ${zoom}% zoom`, async ({
+    page,
+  }) => {
+    const { callWindow, split, log, divider } = await openWindow(
+      page,
+      width,
+      height,
+      false,
+      true,
+      zoom
+    );
+    await startAgentCamera(page, callWindow);
+    const status = callWindow.getByRole('status').filter({ hasText: 'OpenAI live view: camera' });
+    const flip = callWindow.getByRole('button', { name: 'Switch front/back camera' });
+    await expect(status).toBeInViewport({ ratio: 1 });
+    await flip.click({ trial: true });
+
+    const scrollTop = await split.locator('..').evaluate((body) => {
+      body.scrollTop = body.scrollHeight;
+      return body.scrollTop;
+    });
+    // The outer scroll reveals the pane without scrolling through the transcript itself.
+    expect(scrollTop).toBeGreaterThan(0);
+    expect(scrollTop).toBeLessThan(height);
+    await expect.poll(() => fullSpeechLines(log)).toBeGreaterThanOrEqual(2);
+    await expect(divider).toHaveAttribute('aria-valuenow', '60');
+    expect(await storedSplit(page)).toBeUndefined();
+    await callWindow.getByRole('button', { name: 'Stop Camera' }).click({ trial: true });
+  });
+}
+
+test.describe('a touch pointer', () => {
+  test.use({ hasTouch: true });
+
+  for (const width of [360, 352]) {
+    test(`the ${width} px camera toolbar leaves at least 44 px of End hittable`, async ({
+      page,
+    }) => {
+      const { callWindow } = await openWindow(page, width, 430, false, true);
+      await startAgentCamera(page, callWindow);
+      expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
+      const end = callWindow.getByRole('toolbar').getByRole('button', { name: 'End', exact: true });
+      const usableWidth = await end.evaluate((button) => {
+        const { left, width, top, height } = button.getBoundingClientRect();
+        let hits = 0;
+        for (let offset = 0.5; offset < width; offset += 1) {
+          const target = document.elementFromPoint(left + offset, top + height / 2);
+          if (button.contains(target)) hits += 1;
+        }
+        return hits;
+      });
+      expect(usableWidth).toBeGreaterThanOrEqual(44);
+    });
+  }
+});
 
 test('the divider follows the pointer, also off the window, and keeps where it was let go', async ({
   page,

@@ -386,12 +386,24 @@ export const Controls = style(
 // Seven full-size targets fit at 360px. Below that, or at higher zoom, the toolbar still wraps.
 export const FloatingCameraControlBar = style([
   ControlBar,
-  { '@container': { [COMPACT_CALL]: { selectors: { '&&': { paddingInline: space.S100 } } } } },
+  {
+    '@container': {
+      [COMPACT_CALL]: {
+        selectors: { '&&': { paddingInline: space.S100 } },
+        // The touch side grip reaches 10 px inward; 8 px of padding leaves at most 2 px under it.
+        '@media': { '(pointer: coarse)': { selectors: { '&&': { paddingInline: space.S200 } } } },
+      },
+    },
+  },
 ]);
 globalStyle(`${FloatingCameraControlBar} > ${Controls}`, {
   '@container': {
     [COMPACT_CALL]: { columnGap: space.S100 },
-    [`${COMPACT_CALL} and (width < ${toRem(368)})`]: { columnGap: toRem(2) },
+    [`${COMPACT_CALL} and (width < ${toRem(368)})`]: {
+      columnGap: toRem(2),
+      // Keep the outer buttons clear of more of the touch resize grips.
+      '@media': { '(pointer: coarse)': { columnGap: toRem(1) } },
+    },
   },
 });
 
