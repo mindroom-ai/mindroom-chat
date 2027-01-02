@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { watchLiveTabWork } from '../account/lifecycle/liveTabWork';
+import { watchLiveTabWork } from '../ui/liveTabWork';
 import { leavePage } from '../../boot/inviteFragment';
 import { fakeWebLocks, holdLockInOtherTab, settleLocks } from '../../test/utils/fakeWebLocks';
 import { createLiveTab, LIVE_TAB_LOCK, PAUSED_TAB_KEY } from './liveTab';
@@ -283,23 +283,23 @@ describe('one live tab', () => {
     unwatch();
   });
 
-  it('cancels a busy bid, and ignores a busy reply when forced', async () => {
+  it('cancels a busy bid and ignores a late reply to it during a forced bid', async () => {
     const held = holdLockInOtherTab(locks, LIVE_TAB_LOCK);
     const tab = start();
-    const busy = () => {
-      const ask = tab.channel.postMessage.mock.lastCall?.[0] as { id: string };
-      tab.channel.receive({ type: 'busy', id: ask.id });
-    };
+    const askId = () => (tab.channel.postMessage.mock.lastCall?.[0] as { id: string }).id;
+    const busy = (id: string) => tab.channel.receive({ type: 'busy', id });
     await settleLocks();
     sessionStorage.setItem('mindroom.call.resume', '{}');
-    busy();
+    const softId = askId();
+    busy(softId);
     expect(tab.getSnapshot()).toBe('busy');
     expect(sessionStorage.getItem('mindroom.call.resume')).toBeNull();
     expect((history.state as Record<string, unknown> | null)?.[PAUSED_TAB_KEY]).toBe('alice');
     expect((await locks.query()).pending).toEqual([]);
     tab.bid(true);
     await settleLocks();
-    busy();
+    expect(askId()).not.toBe(softId);
+    busy(softId);
     expect(tab.getSnapshot()).toBe('starting');
     await held.release();
     await settleLocks();

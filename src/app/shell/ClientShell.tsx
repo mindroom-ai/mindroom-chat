@@ -45,7 +45,7 @@ import {
   hasTransientWork,
   UnsavedAnswersContext,
 } from '../navigation/unsavedMessageAnswers';
-import { watchLiveTabWork } from '../account/lifecycle/liveTabWork';
+import { watchLiveTabWork } from '../ui/liveTabWork';
 
 const PersonalStatusHost = lazyPart(() => import('../account/status/PersonalStatusHost'));
 const MeetingCaptureOwner = lazy(() => import('../calls/transcription/MeetingCaptureOwner'));

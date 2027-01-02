@@ -1,6 +1,6 @@
 import { leavePage } from '../../boot/inviteFragment';
 import { accountOperationInFlight } from '../account/lifecycle/accountOperation';
-import { liveTabWouldLoseWork } from '../account/lifecycle/liveTabWork';
+import { liveTabWouldLoseWork } from '../ui/liveTabWork';
 import { forgetCallResume } from '../lib/callResumeStorage';
 
 export const LIVE_TAB_LOCK = 'mindroom-live-tab';
@@ -111,7 +111,7 @@ export const createLiveTab = (
 
   channel?.addEventListener('message', (event: MessageEvent<Message | null>) => {
     const message = event.data;
-    if (message?.type === 'busy' && pending?.id === message.id && !pending.force) {
+    if (message?.type === 'busy' && pending?.id === message.id) {
       cancelBid();
       update('busy');
     }

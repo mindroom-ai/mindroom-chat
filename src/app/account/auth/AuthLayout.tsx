@@ -26,7 +26,7 @@ import { AutoDiscoveryInfoProvider } from '../../matrix/hooks/useAutoDiscoveryIn
 import { useClientConfig } from '../../config/useClientConfig';
 import { useActiveSession } from '../../matrix/session/useSessionStore';
 import { getActiveSession } from '../../matrix/session/sessions';
-import { watchLiveTabWork } from '../lifecycle/liveTabWork';
+import { watchLiveTabWork } from '../../ui/liveTabWork';
 import { useDeploymentBranding } from '../../ui/branding/deploymentBranding';
 import { BrandLogo } from './BrandLogo';
 import { createMatrixFetchFn } from '../../matrix/client/matrixClientFactory';

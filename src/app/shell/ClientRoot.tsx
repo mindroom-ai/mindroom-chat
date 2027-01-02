@@ -36,7 +36,7 @@ import { observeNewForkLinks } from '../threads/links/observeNewForkLinks';
 import { observeSecondThreadRoom } from '../room/secondThreadSelection';
 import { clearSecretStorageKeys } from '../matrix/client/secretStorageKeys';
 import { initClient, logoutSessionWithoutStores } from '../account/lifecycle/initMatrix';
-import { watchLiveTabWork } from '../account/lifecycle/liveTabWork';
+import { watchLiveTabWork } from '../ui/liveTabWork';
 import { isLeavingForTabHandoff, leavePage } from '../../boot/inviteFragment';
 import {
   clearAllCacheAndReload,

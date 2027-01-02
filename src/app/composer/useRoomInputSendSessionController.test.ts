@@ -6,7 +6,7 @@ import {
 } from '../matrix/protocol/threadModel';
 import { act, create } from 'react-test-renderer';
 import type { Descendant } from 'slate';
-import { EventStatus, IContent, MatrixError, RelationType } from 'matrix-js-sdk';
+import { EventStatus, IContent, MatrixError, RelationType, type MatrixClient } from 'matrix-js-sdk';
 import { beforeEach, describe, expect, it, onTestFinished, vi, type Mock } from 'vitest';
 import { MID_TURN_MODE_KEY } from '../matrix/protocol/midTurn';
 import { getDefaultStore } from 'jotai';
@@ -19,6 +19,7 @@ import { roomUploadAtomFamily, updateClaimedItem } from './roomInputAttachmentSt
 import { claimPendingUpload, type PendingUploadSend } from './pendingUploadSend';
 import { settleUploadDraft } from './recoverUploadDraft';
 import { closeClient, markClientDeactivated } from '../matrix/client/closeClient';
+import { liveTabWouldLoseWork } from '../ui/liveTabWork';
 import {
   ConversationDraftViewContext,
   ConversationViewContext,
@@ -2044,6 +2045,15 @@ describe('useRoomInputSendSessionController optimistic room roots', () => {
   });
 });
 
+// These sends use the real tab work registry, but do not render a browser document.
+const watchTestSend = (mx: unknown) => {
+  vi.stubGlobal('document', { querySelectorAll: () => [] });
+  onTestFinished(() => {
+    markClientDeactivated(mx as MatrixClient);
+    vi.unstubAllGlobals();
+  });
+};
+
 describe('useRoomInputSendSessionController sends that cannot go out yet', () => {
   beforeEach(() => {
     mocks.resetEditor.mockReset();
@@ -2133,6 +2143,71 @@ describe('useRoomInputSendSessionController sends that cannot go out yet', () =>
     expect(mx.sendMessage).toHaveBeenCalledTimes(2);
     expect(mx.sendMessage.mock.calls[1]![1]).toMatchObject({ body: 'tide-table.txt' });
     expect(api.hasActiveSendSession()).toBe(false);
+  });
+
+  it('protects queued text until it is handed to Matrix', async () => {
+    const { api, mx } = renderHarness();
+    const first = createDeferred<{ event_id: string }>();
+    const second = createDeferred<{ event_id: string }>();
+    mx.sendMessage.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    watchTestSend(mx);
+    const send = (body: string) =>
+      api.startSendSession({ textContent: { msgtype: 'm.text', body } });
+
+    let sending!: Promise<void>;
+    await act(async () => {
+      sending = send('one');
+    });
+    expect(textBodies(mx)).toEqual(['one']);
+    expect(liveTabWouldLoseWork()).toBe(false);
+    await act(async () => send('two'));
+    expect(textBodies(mx)).toEqual(['one']);
+    expect(liveTabWouldLoseWork()).toBe(true);
+    await act(async () => {
+      first.resolve({ event_id: '$one' });
+      await sending;
+    });
+    expect(textBodies(mx)).toEqual(['one', 'two']);
+    expect(liveTabWouldLoseWork()).toBe(false);
+    await act(async () => second.resolve({ event_id: '$two' }));
+    expect(api.hasActiveSendSession()).toBe(false);
+    expect(liveTabWouldLoseWork()).toBe(false);
+  });
+
+  it('protects text preparing beside a stalled upload even after the upload session ends', async () => {
+    const { api, mx, unmount } = renderHarness();
+    const file = createFile('tide-table.txt');
+    api.selectedFilesRef.current = [createUploadItem(file)];
+    api.uploadsRef.current = [prepErrorUpload(file)];
+    const sidecar = createDeferred<{ content_uri: string }>();
+    mx.uploadContent.mockReturnValueOnce(sidecar.promise);
+    watchTestSend(mx);
+    await act(async () => api.startSendSession());
+    expect(api.hasActiveSendSession()).toBe(true);
+    expect(liveTabWouldLoseWork()).toBe(false);
+
+    let sending!: Promise<void>;
+    await act(async () => {
+      sending = api.startSendSession({
+        textContent: { msgtype: 'm.text', body: 'Long follow-up '.repeat(4_000) },
+      });
+    });
+    expect(mx.uploadContent).toHaveBeenCalledOnce();
+    expect(mx.sendMessage).not.toHaveBeenCalled();
+    expect(liveTabWouldLoseWork()).toBe(true);
+    api.uploadsRef.current = [successUpload(file)];
+    await act(async () => api.processSendSession());
+    expect(api.hasActiveSendSession()).toBe(false);
+    unmount();
+    expect(liveTabWouldLoseWork()).toBe(true);
+
+    // Refusing the sidecar's send restores its text without leaving the tab busy.
+    await act(async () => {
+      sidecar.reject(new Error('sidecar upload failed'));
+      await sending;
+    });
+    expect(textBodies(mx)).toEqual([]);
+    expect(liveTabWouldLoseWork()).toBe(false);
   });
 
   it('sends the texts held behind an upload in progress, in order, once that upload fails', async () => {
