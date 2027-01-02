@@ -464,7 +464,7 @@
     "clientRoot": {
       "pausedTabTitle": "Le chat est en pause dans cet onglet",
       "pausedTab": "Le chat est ouvert dans un autre onglet.",
-      "pausedTabBusy": "Une action est en cours dans un autre onglet. Utiliser le chat ici risque de vous faire perdre ce travail.",
+      "pausedTabBusy": "Quelque chose est encore ouvert dans un autre onglet. Si vous utilisez le chat ici, vous risquez de perdre le travail non enregistré dans cet onglet.",
       "pausedTabWaiting": "L’autre onglet n’a pas répondu. Fermez-le pour continuer ici.",
       "useHere": "Utiliser ici",
       "useHereAnyway": "Utiliser ici quand même",

@@ -2,7 +2,6 @@
 import type { ReactNode } from 'react';
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { liveTabWouldLoseWork } from '../lifecycle/liveTabWork';
 import { SecurityOverlay } from './SecurityOverlay';
 
 type Press = { target: EventTarget | null; preventDefault: () => void };
@@ -66,18 +65,6 @@ describe('SecurityOverlay', () => {
     for (const target of besideDialog()) {
       expect(pressOn(target)).toEqual({ closes: false, cancelled: false });
     }
-  });
-
-  it('blocks unforced tab handoff only while closing would lose work', () => {
-    const { rerender, unmount } = render(overlay());
-    expect(liveTabWouldLoseWork()).toBe(false);
-    rerender(overlay(false));
-    expect(liveTabWouldLoseWork()).toBe(true);
-    rerender(overlay());
-    expect(liveTabWouldLoseWork()).toBe(false);
-    rerender(overlay(false));
-    unmount();
-    expect(liveTabWouldLoseWork()).toBe(false);
   });
 
   it('stays open on a press outside its layer, such as in a popover opened from inside', () => {

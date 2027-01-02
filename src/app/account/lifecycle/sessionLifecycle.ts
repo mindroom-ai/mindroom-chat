@@ -290,7 +290,7 @@ const removeClientAndReload = async (
   reloadAppAt(nextHref);
 };
 
-const removeStored = async (session: StoredSession): Promise<void> => {
+export const removeStoredSession = async (session: StoredSession): Promise<void> => {
   const activeSession = getActiveSession();
   if (activeSession?.sessionId === session.sessionId) {
     await removeAndReload(session);
@@ -388,6 +388,5 @@ const logout = async (mx: MatrixClient, allowMeetingLoss = true): Promise<void> 
 
 export const removeSessionAndReload = trackAccountOperation(removeAndReload);
 export const removeCurrentClientSessionAndReload = trackAccountOperation(removeClientAndReload);
-export const removeStoredSession = trackAccountOperation(removeStored);
 export const clearAllCacheAndReload = trackAccountOperation(clearCache);
 export const logoutClient = trackAccountOperation(logout);

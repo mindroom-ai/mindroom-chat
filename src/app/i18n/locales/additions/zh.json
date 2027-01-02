@@ -446,7 +446,7 @@
     "clientRoot": {
       "pausedTabTitle": "此标签页中的聊天已暂停",
       "pausedTab": "聊天已在另一个标签页中打开。",
-      "pausedTabBusy": "另一个标签页中有正在进行的操作。在此处使用聊天可能会丢失这些操作。",
+      "pausedTabBusy": "另一个标签页中还有内容未关闭。在此处使用聊天可能会丢失该标签页中未保存的工作。",
       "pausedTabWaiting": "另一个标签页未响应。请关闭它以在此处继续。",
       "useHere": "在此处使用",
       "useHereAnyway": "仍在此处使用",

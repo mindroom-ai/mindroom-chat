@@ -8553,7 +8553,7 @@
       "question": "How do I approve a tool call, auto-approve for a time, or stop auto-approval?"
     },
     {
-      "answer": "In a paused browser tab, press “Use here” to move Chat here. If the other tab has work in progress, only press “Use here anyway” if you are willing to lose that work.",
+      "answer": "In a paused browser tab, press “Use here” to move Chat here. If something is still open in another tab, press “Use here anyway” only if you are willing to lose unsaved work there.",
       "group": "navigation",
       "id": "use-chat-in-this-tab",
       "keywords": [

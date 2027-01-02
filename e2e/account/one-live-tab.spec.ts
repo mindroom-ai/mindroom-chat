@@ -75,13 +75,15 @@ const oneLiveTab = async (context: BrowserContext, first: Page, engine: string) 
   const [second, third, fourth] = await Promise.all([openBehind(), openBehind(), openBehind()]);
   expect([second, third, fourth].map((tab) => syncs.get(tab) ?? 0)).toEqual([0, 0, 0]);
 
-  await pressPaletteShortcut(first);
-  const emptyPalette = first.getByRole('dialog', { name: 'Command palette' });
-  await expect(emptyPalette.getByRole('combobox')).toHaveValue('');
+  // A normal phone layout, with the closed navigation drawer still mounted, must yield.
+  const desktop = first.viewportSize();
+  await first.setViewportSize({ width: 390, height: 844 });
+  await expect(first.locator('#phone-nav-drawer')).toHaveAttribute('inert', '');
   await hereButton(second).click();
   await expect(reply(second)).toBeVisible({ timeout: 60_000 });
   await expect(second).toHaveURL((url) => url.searchParams.get('threadId') === thread.rootId);
   await expect(paused(first)).toBeVisible();
+  if (desktop) await first.setViewportSize(desktop);
   await first.goBack();
   await expect(first).toHaveURL(/\/login\/$/);
   await expect(paused(first)).toBeVisible();
@@ -133,6 +135,13 @@ const oneLiveTab = async (context: BrowserContext, first: Page, engine: string) 
   await expect(createRoomDialog).toHaveAttribute('aria-modal', 'true');
   const roomName = createRoomDialog.getByRole('textbox', { name: 'Name' });
   await roomName.fill('A room not yet created');
+  // Keep the request pending so the form stays disabled until handoff.
+  await second.route('**/createRoom', () => undefined, { times: 1 });
+  await Promise.all([
+    second.waitForRequest('**/createRoom'),
+    createRoomDialog.getByRole('button', { name: 'Create', exact: true }).click(),
+  ]);
+  await expect(roomName).toBeDisabled();
   await hereButton(third).click();
   const force = third.getByRole('button', { name: 'Use here anyway' });
   await expect(force).toBeVisible();

@@ -68,13 +68,10 @@ export const createLiveTab = (
     }
     update('live');
   };
-  const leaveForHandoff = () => {
+  const yieldTab = (markEntry = true) => {
+    if (markEntry && readMarker() === undefined) writeMarker(activeSessionId() ?? '');
     forgetCallResume();
     leavePage(undefined, { tabHandoff: true });
-  };
-  const yieldTab = () => {
-    if (readMarker() === undefined) writeMarker(activeSessionId() ?? '');
-    leaveForHandoff();
   };
 
   const request = (signal?: AbortSignal) => {
@@ -136,7 +133,7 @@ export const createLiveTab = (
       }
     });
     window.addEventListener('pageshow', (event) => {
-      if (event.persisted && status === 'live') leaveForHandoff();
+      if (event.persisted && status === 'live') yieldTab(false);
     });
     if (visible() && !marked) bid();
     else request();

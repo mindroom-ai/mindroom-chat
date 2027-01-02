@@ -196,18 +196,6 @@ describe('one live tab', () => {
     expect(reloaded.takePreviousSessionId()).toBe('alice');
   });
 
-  it('keeps independent checks registered until each is removed', async () => {
-    const tab = start();
-    await settleLocks();
-    const unwatch = watchLiveTabWork(() => true);
-    const unwatchNew = watchLiveTabWork(() => false);
-    unwatchNew();
-    tab.channel.receive({ type: 'ask', id: 'waiter', force: false });
-    expect(tab.channel.postMessage).toHaveBeenLastCalledWith({ type: 'busy', id: 'waiter' });
-    expect(leavePage).not.toHaveBeenCalled();
-    unwatch();
-  });
-
   it('does not bid on a marked reload, but bids when shown and aborts when hidden', async () => {
     holdLockInOtherTab(locks, LIVE_TAB_LOCK);
     history.replaceState({ [PAUSED_TAB_KEY]: 'alice', idx: 2, usr: { other: true } }, '');

@@ -464,7 +464,7 @@
     "clientRoot": {
       "pausedTabTitle": "El chat está en pausa en esta pestaña",
       "pausedTab": "El chat está abierto en otra pestaña.",
-      "pausedTabBusy": "Hay trabajo en curso en otra pestaña. Si usas el chat aquí, podrías perderlo.",
+      "pausedTabBusy": "Hay algo abierto en otra pestaña. Si usas el chat aquí, podrías perder los cambios que no hayas guardado allí.",
       "pausedTabWaiting": "La otra pestaña no respondió. Ciérrala para continuar aquí.",
       "useHere": "Usar aquí",
       "useHereAnyway": "Usar aquí de todos modos",

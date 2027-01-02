@@ -244,7 +244,7 @@ Dismiss the keyboard to bring the top bars and full title back.`,
       'use-chat-in-this-tab',
       'navigation',
       'How do I move Chat to a paused tab?',
-      `In a paused browser tab, press “${t('sharedUi.clientRoot.useHere')}” to move Chat here. If the other tab has work in progress, only press “${t('sharedUi.clientRoot.useHereAnyway')}” if you are willing to lose that work.`,
+      `In a paused browser tab, press “${t('sharedUi.clientRoot.useHere')}” to move Chat here. If something is still open in another tab, press “${t('sharedUi.clientRoot.useHereAnyway')}” only if you are willing to lose unsaved work there.`,
       ['paused tab', 'other tab', 'use here']
     ),
     guide(

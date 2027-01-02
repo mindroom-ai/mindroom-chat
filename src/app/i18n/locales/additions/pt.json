@@ -464,7 +464,7 @@
     "clientRoot": {
       "pausedTabTitle": "O chat está em pausa neste separador",
       "pausedTab": "O chat está aberto noutro separador.",
-      "pausedTabBusy": "Há trabalho em curso noutro separador. Se usar o chat aqui, poderá perder esse trabalho.",
+      "pausedTabBusy": "Ainda há algo aberto noutro separador. Se usar o chat aqui, poderá perder o trabalho que não guardou nesse separador.",
       "pausedTabWaiting": "O outro separador não respondeu. Feche-o para continuar aqui.",
       "useHere": "Usar aqui",
       "useHereAnyway": "Usar aqui mesmo assim",

@@ -455,7 +455,7 @@
     "clientRoot": {
       "pausedTabTitle": "Sohbet bu sekmede duraklatıldı",
       "pausedTab": "Sohbet başka bir sekmede açık.",
-      "pausedTabBusy": "Başka bir sekmede devam eden bir işlem var. Sohbeti burada kullanırsanız bu işlem kaybolabilir.",
+      "pausedTabBusy": "Başka bir sekmede hâlâ açık olan bir şey var. Sohbeti burada kullanırsanız o sekmedeki kaydedilmemiş çalışmalar kaybolabilir.",
       "pausedTabWaiting": "Diğer sekme yanıt vermedi. Burada devam etmek için onu kapatın.",
       "useHere": "Burada kullan",
       "useHereAnyway": "Yine de burada kullan",
