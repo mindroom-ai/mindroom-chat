@@ -250,10 +250,15 @@ private enum OverlayTests {
             var gate = ClickGate(visibleSince: 11)
             gate.press(down)
             let approved = gate.release(up)
-            check(!gate.release(edge(false)), "release consumes down")
+            check(!gate.release(edge(false, number: down?.number ?? 95)), "release consumes down")
             return approved
         }
         check(attempt(edge(true), edge(false)), "deliberate click")
+        for number in [-32768, -1] as [Int64] {
+            check(attempt(edge(true, number: number), edge(false, number: number)), "matched signed click \(number)")
+            check(!attempt(edge(true, number: number), edge(false, number: 65535)), "different raw event numbers")
+        }
+        check(!attempt(edge(true, number: 0), edge(false, number: 0)), "zero is not a pairing identifier")
         check(!attempt(edge(true), edge(false, number: 96)), "mismatched release")
         check(!attempt(edge(true), edge(false, time: 11.9)), "stale release")
         check(!attempt(edge(true, time: 11.01), edge(false)), "click-through on presentation")
