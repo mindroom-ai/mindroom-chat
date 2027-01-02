@@ -2182,10 +2182,10 @@ describe('silent scheduled audits', () => {
     const unsubscribe = subscribeLoadedThreadSilentRuns(room, ROOT, changes);
     const { result } = renderHook(() => useThreadSilentRuns(room, ROOT));
     expect(ids(result.current)).toEqual(['$initial-live']);
-    const initial = result.current;
     await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
     expect(changes).toHaveBeenCalledOnce();
-    expect(result.current).toBe(initial);
+    // Rows take the newest page at once and the older ones together.
+    expect(ids(result.current)).toEqual(['$initial-live', '$first-page']);
     expect(getLoadedThreadSilentRuns(room, ROOT).complete).toBe(false);
     expect(ids(getLoadedThreadSilentRuns(room, ROOT).events)).toEqual([
       '$first-page',
@@ -2206,7 +2206,7 @@ describe('silent scheduled audits', () => {
       mx.emit(ClientEvent.Event, run('$new-live', 40, {}, reference()));
     });
     expect(changes).toHaveBeenCalledTimes(3);
-    expect(ids(result.current)).toEqual(['$initial-live', '$new-live']);
+    expect(ids(result.current)).toEqual(['$initial-live', '$first-page', '$new-live']);
     await act(async () => lastKey.resolve());
     expect(changes).toHaveBeenCalledTimes(4);
     const loaded = getLoadedThreadSilentRuns(room, ROOT);
@@ -2221,6 +2221,25 @@ describe('silent scheduled audits', () => {
     ]);
     expect(ids(result.current).sort()).toEqual(ids(loaded.events).sort());
     unsubscribe();
+  });
+
+  it('shows the newest runs while the rest of their page still decrypts', async () => {
+    const { mx, room } = fixture();
+    const decode = mockAuditDecrypt(mx);
+    const decrypt = decode.getMockImplementation()!;
+    const rest = defer<void>();
+    decode.mockImplementation((item) =>
+      item.getId() === '$run-0' ? rest.promise.then(() => decrypt(item)) : decrypt(item)
+    );
+    const newestFirst = Array.from({ length: 21 }, (_, i) =>
+      wire(cipher(`$run-${20 - i}`, 20 - i, reference()))
+    );
+    vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: newestFirst });
+    const { result } = renderHook(() => useThreadSilentRuns(room, ROOT));
+    await waitFor(() => expect(result.current).toHaveLength(20));
+    expect(ids(result.current)).toEqual(newestFirst.slice(0, 20).map((raw) => raw.event_id));
+    await act(async () => rest.resolve());
+    expect(result.current).toHaveLength(21);
   });
 
   it('publishes empty exhaustion and follows unreadable live and detached candidates', async () => {
@@ -2534,7 +2553,82 @@ describe('silent scheduled audits', () => {
     hook.unmount();
     expect(getLoadedThreadSilentRuns(room, ROOT)).toEqual({ events: [], complete: false });
     expect(room.getKnownEvent('$detached')).toBeUndefined();
-    expect(room.getKnownEvent('$retained')).toBeUndefined();
+  });
+
+  it('reopens a thread with the runs of its last visit, without those deleted meanwhile', async () => {
+    const { mx, room } = fixture();
+    const runs = ['$kept', '$deleted', '$gone'].map((id, i) => run(id, i, {}, reference()));
+    const fetch = vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk: runs.map(wire) });
+    const first = renderHook(() => useThreadSilentRuns(room, ROOT));
+    const second = renderHook(() => useThreadSilentRuns(room, ROOT));
+    await waitFor(() => expect(first.result.current).toHaveLength(3));
+    await waitFor(() => expect(second.result.current).toHaveLength(3));
+    first.unmount();
+    second.unmount();
+    const redaction = new MatrixEvent({
+      ...wire(event('$redaction', 20, 'm.room.redaction')),
+      redacts: '$deleted',
+    });
+    room.tryApplyRedaction(redaction, [redaction]);
+
+    const page = deferPage();
+    fetch.mockReturnValue(page.promise);
+    const seen = new Set<string>();
+    const again = renderHook(() => {
+      const events = useThreadSilentRuns(room, ROOT);
+      seen.add(String(ids(events)));
+      return events;
+    });
+    expect([...seen]).toEqual(['$gone,$kept']);
+    await act(async () => page.resolve({ chunk: [wire(runs[0]!)] }));
+    expect(ids(again.result.current)).toEqual(['$kept']);
+    expect(room.getKnownEvent('$kept')).toBeDefined();
+    expect(room.getKnownEvent('$deleted')).toBeUndefined();
+    expect(room.getKnownEvent('$gone')).toBeUndefined();
+  });
+
+  it.each([
+    { runs: 'the room forgot', left: '$live', change: (room: Room) => room.clearKnownEvents() },
+    { runs: 'precede a gap', left: '', change: (room: Room) => room.resetLiveTimeline('before') },
+    {
+      runs: 'precede a gap that was still loading on close',
+      left: '',
+      isOpen: true,
+      change: (room: Room) => room.resetLiveTimeline('before'),
+    },
+  ])('reopens without the runs that $runs', async ({ left, isOpen, change }) => {
+    const { mx, room } = fixture();
+    const live = run('$live', 1, {}, reference());
+    room.getUnfilteredTimelineSet().addLiveEvent(live, { addToState: false });
+    const fetch = vi.spyOn(mx, 'fetchRelations');
+    fetch.mockResolvedValue({ chunk: [wire(run('$detached', 0, {}, reference()))] });
+    const first = renderHook(() => useThreadSilentRuns(room, ROOT));
+    await waitFor(() => expect(first.result.current).toHaveLength(2));
+    fetch.mockReturnValue(deferPage().promise);
+    if (isOpen) act(() => change(room));
+    first.unmount();
+    if (!isOpen) change(room);
+
+    fetch.mockRejectedValue(new Error('offline'));
+    const seen = new Set<string>();
+    renderHook(() => seen.add(String(ids(useThreadSilentRuns(room, ROOT)))));
+    await act(async () => undefined);
+    expect([...seen]).toEqual([left]);
+  });
+
+  it('keeps only the newest runs of a closed thread', async () => {
+    const { mx, room } = fixture();
+    const chunk = Array.from({ length: 101 }, (_, i) => wire(run(`$run-${i}`, i, {}, reference())));
+    const fetch = vi.spyOn(mx, 'fetchRelations').mockResolvedValue({ chunk });
+    const first = renderHook(() => useThreadSilentRuns(room, ROOT));
+    await waitFor(() => expect(first.result.current).toHaveLength(101));
+    first.unmount();
+    expect(room.getKnownEvent('$run-0')).toBeUndefined();
+    expect(room.getKnownEvent('$run-1')).toBeDefined();
+
+    fetch.mockReturnValue(deferPage().promise);
+    const again = renderHook(() => useThreadSilentRuns(room, ROOT));
+    expect(again.result.current).toHaveLength(100);
   });
 
   it('keeps detached recovery redaction working after the first thread view closes', async () => {
