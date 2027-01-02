@@ -74,7 +74,7 @@ vi.mock('../../computer/mindroomTransport', async (importOriginal) => ({
   directMindroomTransport: (_mx: unknown, url: string) => transportFor(url),
 }));
 vi.mock('../dictation/dictationAudioCapture', () => ({
-  createDefaultDictationCaptureFactory: () => capture,
+  startDictationAudioCapture: capture,
 }));
 vi.mock('../../ui/IconTooltip', () => ({
   IconTooltip: ({ children }: { children: (ref: () => void) => React.ReactNode }) =>
